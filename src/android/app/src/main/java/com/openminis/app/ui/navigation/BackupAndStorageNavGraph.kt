@@ -274,6 +274,9 @@ internal fun NavGraphBuilder.addBackupAndStorageRoutes(
             onOpenPacketCapture = {
                 navController.safeNavigate(Routes.PACKET_CAPTURE)
             },
+            onOpenTempRoot = {
+                navController.safeNavigate(Routes.TEMP_ROOT)
+            },
         )
     }
 

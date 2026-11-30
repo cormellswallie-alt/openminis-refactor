@@ -62,6 +62,7 @@ fun RootfsManagementScreen(
     onBrowseFiles: () -> Unit,
     onMirrorCategoryClick: (MirrorCategory) -> Unit = {},
     onOpenPacketCapture: () -> Unit = {},
+    onOpenTempRoot: () -> Unit = {},
     viewModel: RootfsManagementViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -156,7 +157,10 @@ fun RootfsManagementScreen(
         }
 
         // --- Root Sandbox Auto-Takeover & Real Packet Capture ---
-        RootSandboxStatusCard(onOpenPacketCapture = onOpenPacketCapture)
+        RootSandboxStatusCard(
+            onOpenPacketCapture = onOpenPacketCapture,
+            onOpenTempRoot = onOpenTempRoot,
+        )
 
         // --- Container Network section ---
         SettingsSection(title = stringResource(R.string.rootfs_network_section)) {

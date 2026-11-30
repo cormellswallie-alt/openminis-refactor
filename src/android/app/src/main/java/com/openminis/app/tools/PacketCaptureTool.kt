@@ -126,16 +126,24 @@ object PacketCaptureTool {
             ?: return ToolExecutionResult("Error: invalid JSON arguments", false, toolTitle = NAME)
         val toolTitle = args.optString("tool_title", NAME).ifBlank { NAME }
         val action = args.optString("action", "").trim().lowercase()
+        val prefs = com.openminis.app.capture.PacketCapturePrefs.load(context)
+        if (!prefs.toolEnabled) {
+            return ToolExecutionResult(
+                "Error: packet_capture tool is disabled in Settings → Permissions → Real Packet Capture Settings.",
+                false,
+                toolTitle = toolTitle,
+            )
+        }
 
         PacketCaptureManager.init(context)
 
         return when (action) {
-            "status" -> handleStatus(toolTitle)
+            "status" -> handleStatus(toolTitle, prefs)
             "interfaces" -> handleInterfaces(toolTitle)
             "install_ca" -> handleInstallCa(toolTitle)
             "uninstall_ca" -> handleUninstallCa(toolTitle)
-            "start_pcap" -> handleStartPcap(args, toolTitle)
-            "start_mitm" -> handleStartMitm(args, toolTitle)
+            "start_pcap" -> handleStartPcap(args, toolTitle, prefs)
+            "start_mitm" -> handleStartMitm(args, toolTitle, prefs)
             "stop" -> handleStop(args, toolTitle)
             "inspect" -> handleInspect(args, toolTitle)
             else -> ToolExecutionResult(
@@ -146,7 +154,10 @@ object PacketCaptureTool {
         }
     }
 
-    private fun handleStatus(toolTitle: String): ToolExecutionResult {
+    private fun handleStatus(
+        toolTitle: String,
+        prefs: com.openminis.app.capture.PacketCaptureSettings,
+    ): ToolExecutionResult {
         val s = PacketCaptureManager.refreshStatus()
         val guestPcap = PacketCaptureManager.toGuestPath(s.pcapPath)
         val guestFlows = PacketCaptureManager.toGuestPath(s.flowsPath)
@@ -155,6 +166,7 @@ object PacketCaptureTool {
         val out = buildString {
             appendLine("=== Packet Capture Status ===")
             appendLine("Root active: ${RootSandboxManager.isRootActive}")
+            appendLine("Configured defaults: mode=${prefs.defaultMode}, iface=${prefs.defaultInterface}, mitmPorts=${prefs.defaultMitmPorts.joinToString(",")}, package=${prefs.defaultPackageFilter.ifBlank { "all" }}, maxPackets=${prefs.defaultMaxPackets}, autoInstallCa=${prefs.autoInstallCaOnMitm}")
             appendLine("PCAP running: ${s.pcapRunning} (packets captured: ${s.packetCount})")
             appendLine("MITM running: ${s.mitmRunning} (HTTP/TLS flows: ${s.flowCount})")
             if (s.activeMitmConfig != null) {
@@ -213,15 +225,23 @@ object PacketCaptureTool {
         return ToolExecutionResult(out, !status.installedInSystem, toolTitle = toolTitle)
     }
 
-    private fun handleStartPcap(args: JSONObject, toolTitle: String): ToolExecutionResult {
+    private fun handleStartPcap(
+        args: JSONObject,
+        toolTitle: String,
+        prefs: com.openminis.app.capture.PacketCaptureSettings,
+    ): ToolExecutionResult {
         val config = PcapCaptureConfig(
-            iface = args.optString("iface", "any").ifBlank { "any" },
+            iface = args.optString("iface", "").trim().ifEmpty { prefs.defaultInterface },
             port = args.optInt("port", 0).coerceAtLeast(0),
             host = args.optString("host", "").trim(),
             protocol = args.optString("protocol", "all").ifBlank { "all" },
             bpfFilter = args.optString("bpf_filter", "").trim(),
-            packageName = args.optString("package_name", "").trim(),
-            maxPackets = args.optInt("max_packets", 5000).coerceAtLeast(0),
+            packageName = args.optString("package_name", "").trim().ifEmpty { prefs.defaultPackageFilter },
+            maxPackets = if (args.has("max_packets")) {
+                args.optInt("max_packets", prefs.defaultMaxPackets).coerceAtLeast(0)
+            } else {
+                prefs.defaultMaxPackets
+            },
             durationSec = args.optInt("duration_sec", 0).coerceAtLeast(0),
         )
         val res = PacketCaptureManager.startPcap(config)
@@ -247,11 +267,18 @@ object PacketCaptureTool {
         )
     }
 
-    private fun handleStartMitm(args: JSONObject, toolTitle: String): ToolExecutionResult {
-        val ports = parsePortsList(args)
+    private fun handleStartMitm(
+        args: JSONObject,
+        toolTitle: String,
+        prefs: com.openminis.app.capture.PacketCaptureSettings,
+    ): ToolExecutionResult {
+        if (prefs.autoInstallCaOnMitm && !PacketCaptureManager.refreshStatus().caStatus.installedInSystem) {
+            PacketCaptureManager.installSystemCa()
+        }
+        val ports = if (args.has("ports")) parsePortsList(args) else prefs.defaultMitmPorts
         val config = MitmCaptureConfig(
             ports = ports,
-            packageName = args.optString("package_name", "").trim(),
+            packageName = args.optString("package_name", "").trim().ifEmpty { prefs.defaultPackageFilter },
         )
         val res = PacketCaptureManager.startMitm(config)
         return res.fold(

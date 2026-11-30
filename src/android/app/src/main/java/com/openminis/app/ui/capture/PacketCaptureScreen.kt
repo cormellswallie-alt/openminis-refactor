@@ -1,70 +1,56 @@
 package com.openminis.app.ui.capture
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.widget.Toast
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -74,20 +60,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openminis.app.capture.CaInstallStatus
-import com.openminis.app.capture.CapturedHttpFlow
-import com.openminis.app.capture.CapturedPacket
-import com.openminis.app.capture.MitmCaptureConfig
-import com.openminis.app.capture.MitmProxyServer
+import com.openminis.app.capture.CaptureMode
 import com.openminis.app.capture.PacketCaptureManager
-import com.openminis.app.capture.PcapCaptureConfig
+import com.openminis.app.capture.PacketCapturePrefs
+import com.openminis.app.capture.PacketCaptureSettings
+import com.openminis.app.capture.PacketCaptureState
 import com.openminis.app.sandbox.root.RootSandboxManager
+import com.openminis.app.sandbox.root.RootSandboxSnapshot
 import com.openminis.app.sandbox.root.SandboxRuntimeStatus
+import com.openminis.app.ui.components.ExpressiveArticulatedSeam
+import com.openminis.app.ui.settings.ExpressiveTopBarActionButton
+import com.openminis.app.ui.settings.SettingsCardBlock
+import com.openminis.app.ui.settings.SettingsRow
+import com.openminis.app.ui.settings.SettingsScaffold
+import com.openminis.app.ui.settings.SettingsSection
+import com.openminis.app.ui.settings.SettingsSwitchRow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
-private val PCAP_PROTOCOLS = listOf("all", "tcp", "udp", "icmp")
+private val MAX_PACKET_OPTIONS = listOf(1000, 5000, 20000)
+private const val SANDBOX_CAPTURES_PATH = "/var/minis/shared/captures/"
 
 @Composable
 private fun isZhLocale(): Boolean {
@@ -97,42 +91,60 @@ private fun isZhLocale(): Boolean {
 }
 
 /**
- * Real Packet Capture center providing:
- * - Root status gate & one-tap system CA trust installation (Android 14+ APEX + legacy cacerts)
- * - Tab 0: Transparent HTTPS MITM decryption with live flow list, detail sheet & Copy cURL
- * - Tab 1: Raw L3/L4 PCAP capture (`libminis_pcap.so` / `tcpdump`) with BPF/interface/protocol filters
+ * Packet Capture Settings & AI Tool Configuration Screen.
+ *
+ * In OpenMinis, real packet capture is driven primarily by the AI Agent via the
+ * `packet_capture` tool. This screen configures tool policy, Root/live capture status,
+ * System Root CA trust for transparent HTTPS MITM, default capture parameters inherited
+ * by the AI tool, and artifact storage management.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PacketCaptureScreen(
     onBack: () -> Unit,
+    onLaunchAiCaptureChat: (prompt: String, sessionTitle: String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val zh = isZhLocale()
+    val isZh = isZhLocale()
 
     val rootSnapshot by RootSandboxManager.snapshot.collectAsStateWithLifecycle()
     val captureState by PacketCaptureManager.state.collectAsStateWithLifecycle()
     val rootActive = rootSnapshot.status == SandboxRuntimeStatus.ACTIVE_ROOT
+    val anyCaptureRunning = captureState.pcapRunning || captureState.mitmRunning
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var settings by remember { mutableStateOf(PacketCapturePrefs.load(context)) }
+    var ifaceInput by remember { mutableStateOf(settings.defaultInterface) }
+    var portsInput by remember { mutableStateOf(settings.defaultMitmPorts.joinToString(",")) }
+    var packageInput by remember { mutableStateOf(settings.defaultPackageFilter) }
+
+    var busyRefresh by remember { mutableStateOf(false) }
     var busyCa by remember { mutableStateOf(false) }
-    var busyMitm by remember { mutableStateOf(false) }
-    var busyPcap by remember { mutableStateOf(false) }
-    var busyRootProbe by remember { mutableStateOf(false) }
+    var busyStop by remember { mutableStateOf(false) }
+    var feedbackMessage by remember { mutableStateOf<String?>(null) }
 
-    // MITM filter state
-    var mitmPackage by remember { mutableStateOf("") }
-    var mitmPorts by remember { mutableStateOf("80,443") }
-    var selectedFlow by remember { mutableStateOf<CapturedHttpFlow?>(null) }
+    fun showFeedback(msg: String) {
+        feedbackMessage = msg
+    }
 
-    // PCAP filter state
-    var selectedIface by remember { mutableStateOf("any") }
-    var selectedProto by remember { mutableStateOf("all") }
-    var pcapPort by remember { mutableStateOf("") }
-    var pcapHost by remember { mutableStateOf("") }
-    var pcapBpf by remember { mutableStateOf("") }
-    var pcapPackage by remember { mutableStateOf("") }
+    fun persistSettings(updated: PacketCaptureSettings, message: String? = null) {
+        settings = updated
+        PacketCapturePrefs.save(context, updated)
+        if (message != null) {
+            showFeedback(message)
+        }
+    }
+
+    fun buildSettingsFromInputs(): PacketCaptureSettings {
+        val parsedPorts = PacketCapturePrefs.parsePortsCsv(portsInput).ifEmpty { listOf(80, 443) }
+        val normalizedIface = ifaceInput.trim().ifEmpty { "any" }
+        val normalizedPackage = packageInput.trim()
+        return settings.copy(
+            defaultInterface = normalizedIface,
+            defaultMitmPorts = parsedPorts,
+            defaultPackageFilter = normalizedPackage,
+        )
+    }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -142,96 +154,158 @@ fun PacketCaptureScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = if (zh) "真抓包" else "Packet Capture",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        val subtitle = buildString {
-                            append("MITM: ${captureState.flowCount}")
-                            append(" · ")
-                            append("PCAP: ${captureState.packetCount}")
-                        }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = if (zh) "返回" else "Back",
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { PacketCaptureManager.clearCaptured() }) {
-                        Icon(
-                            imageVector = Icons.Filled.Delete,
-                            contentDescription = if (zh) "清空" else "Clear",
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            scope.launch {
+    LaunchedEffect(feedbackMessage) {
+        if (feedbackMessage != null) {
+            delay(2800L)
+            feedbackMessage = null
+        }
+    }
+
+    SettingsScaffold(
+        title = if (isZh) "真抓包设置" else "Packet Capture Settings",
+        onBack = onBack,
+        actions = {
+            ExpressiveTopBarActionButton(
+                onClick = {
+                    if (!busyRefresh) {
+                        busyRefresh = true
+                        scope.launch {
+                            try {
                                 withContext(Dispatchers.IO) {
                                     RootSandboxManager.refresh(context)
                                     PacketCaptureManager.refreshStatus()
                                     PacketCaptureManager.listInterfaces()
                                 }
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = if (zh) "刷新" else "Refresh",
-                        )
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            // Root gate banner when uid=0 root is unavailable
-            if (!rootActive) {
-                RootGateCard(
-                    zh = zh,
-                    probing = busyRootProbe,
-                    detail = rootSnapshot.lastError,
-                    onReprobe = {
-                        if (!busyRootProbe) {
-                            busyRootProbe = true
-                            scope.launch {
-                                try {
-                                    RootSandboxManager.refresh(context)
-                                    withContext(Dispatchers.IO) {
-                                        PacketCaptureManager.refreshStatus()
-                                        PacketCaptureManager.listInterfaces()
-                                    }
-                                } finally {
-                                    busyRootProbe = false
-                                }
+                                showFeedback(if (isZh) "已刷新 Root 沙盒与网卡状态" else "Refreshed Root Sandbox & interfaces")
+                            } finally {
+                                busyRefresh = false
                             }
                         }
-                    },
-                )
+                    }
+                },
+                icon = Icons.Filled.Refresh,
+                contentDescription = if (isZh) "刷新状态" else "Refresh status",
+                enabled = !busyRefresh,
+            )
+        },
+    ) {
+        // Subtle transient feedback banner
+        AnimatedVisibility(visible = feedbackMessage != null) {
+            val msg = feedbackMessage.orEmpty()
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
+        }
 
-            // System CA trust store status bar
-            SystemCaCertificateBar(
-                zh = zh,
+        // =====================================================================
+        // Section 1: Agent 工具调用与实时状态 (AI Tool Policy & Live Status)
+        // =====================================================================
+        SettingsSection(
+            header = if (isZh) "Agent 工具调用与实时状态" else "AI Tool Policy & Live Status",
+            footer = if (isZh) {
+                "开启后，AI Agent 可在对话中自主调用 packet_capture 工具完成 L3/L4 原始抓包、HTTPS 透明 MITM 解密与流量汇总分析。"
+            } else {
+                "When enabled, the AI Agent can invoke the `packet_capture` tool during chat for raw L3/L4 PCAP, transparent HTTPS MITM, and live traffic analysis."
+            },
+        ) {
+            SettingsSwitchRow(
+                title = if (isZh) "允许 AI 调用 packet_capture 工具" else "Enable AI packet_capture Tool",
+                subtitle = if (isZh) {
+                    if (settings.toolEnabled) "已启用：AI 可根据下方默认参数启动真抓包" else "已禁用：AI 无法调用真抓包工具"
+                } else {
+                    if (settings.toolEnabled) "Enabled: AI can start captures using defaults below" else "Disabled: AI tool invocation is blocked"
+                },
+                checked = settings.toolEnabled,
+                onCheckedChange = { enabled ->
+                    persistSettings(
+                        updated = settings.copy(toolEnabled = enabled),
+                        message = if (isZh) {
+                            if (enabled) "已允许 AI 调用 packet_capture 工具" else "已禁止 AI 调用 packet_capture 工具"
+                        } else {
+                            if (enabled) "AI packet_capture tool enabled" else "AI packet_capture tool disabled"
+                        },
+                    )
+                },
+                icon = Icons.Filled.AutoAwesome,
+                iconColor = MaterialTheme.colorScheme.primary,
+                showDivider = true,
+            )
+
+            LiveRuntimeStatusBlock(
+                isZh = isZh,
+                rootSnapshot = rootSnapshot,
+                rootActive = rootActive,
+                captureState = captureState,
+                anyCaptureRunning = anyCaptureRunning,
+                busyStop = busyStop,
+                toolEnabled = settings.toolEnabled,
+                onStopAndClean = {
+                    if (!busyStop) {
+                        busyStop = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    PacketCaptureManager.stopAll()
+                                    PacketCaptureManager.refreshStatus()
+                                }
+                                showFeedback(
+                                    if (isZh) "已停止所有抓包并清理 iptables 规则" else "Stopped capture & cleaned iptables rules",
+                                )
+                            } finally {
+                                busyStop = false
+                            }
+                        }
+                    }
+                },
+                onLaunchAiChat = {
+                    val committed = buildSettingsFromInputs()
+                    ifaceInput = committed.defaultInterface
+                    portsInput = committed.defaultMitmPorts.joinToString(",")
+                    packageInput = committed.defaultPackageFilter
+                    persistSettings(committed)
+                    val prompt = PacketCapturePrefs.buildAiCaptureStarterPrompt(committed, isZh)
+                    val title = if (isZh) "AI 真抓包分析" else "AI Packet Capture"
+                    onLaunchAiCaptureChat(prompt, title)
+                },
+            )
+        }
+
+        // =====================================================================
+        // Section 2: HTTPS 系统根证书管理 (System Root CA for MITM)
+        // =====================================================================
+        SettingsSection(
+            header = if (isZh) "HTTPS 系统根证书管理" else "System Root CA for MITM",
+            footer = if (isZh) {
+                "透明 MITM 解密 HTTPS 流量需要将自签名根证书写入系统信任库。Android 8–13 使用 /system/etc/security/cacerts，Android 14+ 使用 Conscrypt APEX 信任目录。"
+            } else {
+                "Decrypting HTTPS via transparent MITM requires installing the root CA into the system trust store: /system/etc/security/cacerts on Android 8–13, or the Conscrypt APEX store on Android 14+."
+            },
+        ) {
+            SystemCaManagementBlock(
+                isZh = isZh,
                 caStatus = captureState.caStatus,
                 rootActive = rootActive,
                 busy = busyCa,
@@ -240,9 +314,18 @@ fun PacketCaptureScreen(
                         busyCa = true
                         scope.launch {
                             try {
-                                withContext(Dispatchers.IO) {
+                                val res = withContext(Dispatchers.IO) {
                                     PacketCaptureManager.installSystemCa()
                                 }
+                                showFeedback(
+                                    if (res.installedInSystem) {
+                                        if (isZh) "系统 CA 证书安装成功" else "System CA installed"
+                                    } else {
+                                        res.detail.ifBlank {
+                                            if (isZh) "系统 CA 安装失败" else "System CA install failed"
+                                        }
+                                    },
+                                )
                             } finally {
                                 busyCa = false
                             }
@@ -254,9 +337,18 @@ fun PacketCaptureScreen(
                         busyCa = true
                         scope.launch {
                             try {
-                                withContext(Dispatchers.IO) {
+                                val res = withContext(Dispatchers.IO) {
                                     PacketCaptureManager.uninstallSystemCa()
                                 }
+                                showFeedback(
+                                    if (!res.installedInSystem) {
+                                        if (isZh) "已卸载系统 CA 证书" else "System CA uninstalled"
+                                    } else {
+                                        res.detail.ifBlank {
+                                            if (isZh) "卸载系统 CA 失败" else "System CA uninstall failed"
+                                        }
+                                    },
+                                )
                             } finally {
                                 busyCa = false
                             }
@@ -265,329 +357,545 @@ fun PacketCaptureScreen(
                 },
             )
 
-            // Last error banner (if any)
-            captureState.lastError?.takeIf { it.isNotBlank() }?.let { err ->
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            ExpressiveArticulatedSeam()
+
+            SettingsSwitchRow(
+                title = if (isZh) "AI 启动 MITM 时自动安装系统 CA" else "Auto-install CA on AI MITM start",
+                subtitle = if (isZh) {
+                    "若系统尚未信任 MITM 根证书，AI 启动 HTTPS 解密前自动执行安装"
+                } else {
+                    "Automatically install the System Root CA before AI starts MITM if not yet trusted"
+                },
+                checked = settings.autoInstallCaOnMitm,
+                onCheckedChange = { checked ->
+                    persistSettings(
+                        updated = settings.copy(autoInstallCaOnMitm = checked),
+                        message = if (isZh) "已更新自动安装 CA 策略" else "Updated CA auto-install policy",
                     )
-                }
-            }
+                },
+                icon = Icons.Filled.VerifiedUser,
+                iconColor = MaterialTheme.colorScheme.tertiary,
+                showDivider = false,
+            )
+        }
 
-            // Mode Tabs
-            PrimaryTabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = {
-                        Text(
-                            text = if (zh) "HTTPS 明文抓包 (MITM)" else "HTTPS MITM",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = {
-                        Text(
-                            text = if (zh) "底层 PCAP 抓包" else "Raw PCAP",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                )
-            }
-
-            if (selectedTab == 0) {
-                MitmCaptureTab(
-                    zh = zh,
-                    rootActive = rootActive,
-                    running = captureState.mitmRunning,
-                    busy = busyMitm,
-                    proxyPort = captureState.activeMitmConfig?.proxyPort ?: 0,
-                    flowsPath = captureState.flowsPath,
-                    flows = captureState.flows,
-                    packageInput = mitmPackage,
-                    onPackageChange = { mitmPackage = it },
-                    portsInput = mitmPorts,
-                    onPortsChange = { mitmPorts = it },
-                    onStart = {
-                        if (!busyMitm) {
-                            busyMitm = true
-                            val parsedPorts = parsePortsList(mitmPorts)
-                            val cfg = MitmCaptureConfig(
-                                ports = parsedPorts,
-                                packageName = mitmPackage.trim(),
-                            )
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        PacketCaptureManager.startMitm(cfg)
-                                    }
-                                } finally {
-                                    busyMitm = false
-                                }
-                            }
-                        }
-                    },
-                    onStop = {
-                        if (!busyMitm) {
-                            busyMitm = true
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        PacketCaptureManager.stopMitm()
-                                    }
-                                } finally {
-                                    busyMitm = false
-                                }
-                            }
-                        }
-                    },
-                    onSelectFlow = { selectedFlow = it },
-                )
-            } else {
-                val ifaceChoices = remember(captureState.interfaces) {
-                    buildList {
-                        add("any")
-                        captureState.interfaces.forEach { info ->
-                            if (info.name.isNotBlank() && info.name != "any" && info.name !in this) {
-                                add(info.name)
-                            }
-                        }
+        // =====================================================================
+        // Section 3: 默认抓包参数（AI 工具自动继承）
+        // =====================================================================
+        val parsedPortsPreview = remember(portsInput) { PacketCapturePrefs.parsePortsCsv(portsInput) }
+        val interfaceChips = remember(captureState.interfaces) {
+            buildList {
+                add("any")
+                captureState.interfaces.forEach { info ->
+                    if (info.name.isNotBlank() && info.name !in this) {
+                        add(info.name)
                     }
                 }
-                PcapCaptureTab(
-                    zh = zh,
-                    rootActive = rootActive,
-                    running = captureState.pcapRunning,
-                    busy = busyPcap,
-                    pcapPath = captureState.pcapPath,
-                    packets = captureState.packets,
-                    ifaceChoices = ifaceChoices,
-                    selectedIface = selectedIface,
-                    onSelectIface = { selectedIface = it },
-                    selectedProto = selectedProto,
-                    onSelectProto = { selectedProto = it },
-                    portInput = pcapPort,
-                    onPortChange = { pcapPort = it },
-                    hostInput = pcapHost,
-                    onHostChange = { pcapHost = it },
-                    bpfInput = pcapBpf,
-                    onBpfChange = { pcapBpf = it },
-                    packageInput = pcapPackage,
-                    onPackageChange = { pcapPackage = it },
-                    onStart = {
-                        if (!busyPcap) {
-                            busyPcap = true
-                            val cfg = PcapCaptureConfig(
-                                iface = selectedIface,
-                                port = pcapPort.trim().toIntOrNull() ?: 0,
-                                host = pcapHost.trim(),
-                                protocol = selectedProto,
-                                bpfFilter = pcapBpf.trim(),
-                                packageName = pcapPackage.trim(),
-                            )
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        PacketCaptureManager.startPcap(cfg)
-                                    }
-                                } finally {
-                                    busyPcap = false
-                                }
-                            }
-                        }
-                    },
-                    onStop = {
-                        if (!busyPcap) {
-                            busyPcap = true
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        PacketCaptureManager.stopPcap()
-                                    }
-                                } finally {
-                                    busyPcap = false
-                                }
-                            }
-                        }
-                    },
-                    onCopyPath = { path ->
-                        copyToClipboard(context, "PCAP Path", path)
-                        Toast.makeText(
-                            context,
-                            if (zh) "已复制路径" else "Path copied",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    },
-                )
             }
         }
-    }
 
-    // Flow inspection ModalBottomSheet
-    selectedFlow?.let { flow ->
-        HttpFlowDetailSheet(
-            zh = zh,
-            flow = flow,
-            onDismiss = { selectedFlow = null },
-            onCopyCurl = {
-                val curl = MitmProxyServer.formatAsCurl(flow)
-                copyToClipboard(context, "cURL", curl)
-                Toast.makeText(
-                    context,
-                    if (zh) "已复制 cURL 命令" else "Copied cURL command",
-                    Toast.LENGTH_SHORT,
-                ).show()
+        SettingsSection(
+            header = if (isZh) "默认抓包参数（AI 工具自动继承）" else "Default Capture Parameters for AI Tool",
+            footer = if (isZh) {
+                "当 AI 调用 packet_capture 未显式指定参数时，将自动继承此处的默认模式、网卡、端口与过滤规则。"
+            } else {
+                "When the AI calls `packet_capture` without explicit arguments, these default mode, interface, ports, and filters are inherited automatically."
             },
-        )
+        ) {
+            SettingsCardBlock {
+                // Default Capture Mode
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = if (isZh) "默认抓包模式" else "Default Capture Mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(CaptureMode.MITM, CaptureMode.PCAP, CaptureMode.BOTH).forEach { mode ->
+                        val label = when (mode) {
+                            CaptureMode.MITM -> "MITM"
+                            CaptureMode.PCAP -> "PCAP"
+                            CaptureMode.BOTH -> "BOTH"
+                        }
+                        FilterChip(
+                            selected = settings.defaultMode == mode,
+                            onClick = {
+                                persistSettings(
+                                    updated = settings.copy(defaultMode = mode),
+                                    message = if (isZh) "默认模式已设为 $label" else "Default mode set to $label",
+                                )
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Default Network Interface
+                Text(
+                    text = if (isZh) "默认抓取网卡 (PCAP)" else "Default Network Interface (PCAP)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    interfaceChips.forEach { ifaceName ->
+                        FilterChip(
+                            selected = ifaceInput.trim().equals(ifaceName, ignoreCase = false),
+                            onClick = {
+                                ifaceInput = ifaceName
+                                persistSettings(
+                                    updated = settings.copy(defaultInterface = ifaceName),
+                                    message = if (isZh) "默认网卡已设为 $ifaceName" else "Default interface set to $ifaceName",
+                                )
+                            },
+                            label = { Text(ifaceName, fontFamily = FontFamily.Monospace) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = ifaceInput,
+                    onValueChange = { next ->
+                        ifaceInput = next
+                        val trimmed = next.trim()
+                        if (trimmed.isNotEmpty()) {
+                            persistSettings(settings.copy(defaultInterface = trimmed))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text(if (isZh) "自定义网卡名称" else "Custom interface name") },
+                    placeholder = { Text("any / wlan0 / rmnet_data0 / tun0") },
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Default MITM Redirect TCP Ports
+                OutlinedTextField(
+                    value = portsInput,
+                    onValueChange = { next ->
+                        portsInput = next
+                        val parsed = PacketCapturePrefs.parsePortsCsv(next)
+                        if (parsed.isNotEmpty()) {
+                            persistSettings(settings.copy(defaultMitmPorts = parsed))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    label = { Text(if (isZh) "默认 MITM 劫持 TCP 端口" else "Default MITM Redirect TCP Ports") },
+                    placeholder = { Text("80,443,8080") },
+                    supportingText = {
+                        Text(
+                            text = if (parsedPortsPreview.isEmpty()) {
+                                if (isZh) "无效端口列表，保存时将回退为 80,443" else "No valid ports parsed; will fall back to 80,443"
+                            } else {
+                                if (isZh) {
+                                    "已解析端口：${parsedPortsPreview.joinToString(", ")}"
+                                } else {
+                                    "Parsed ports: ${parsedPortsPreview.joinToString(", ")}"
+                                }
+                            },
+                        )
+                    },
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Default Target App Package Name
+                OutlinedTextField(
+                    value = packageInput,
+                    onValueChange = { next ->
+                        packageInput = next
+                        persistSettings(settings.copy(defaultPackageFilter = next.trim()))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text(if (isZh) "默认目标应用包名（可选）" else "Default Target App Package (Optional)") },
+                    placeholder = { Text("com.example.app") },
+                    supportingText = {
+                        Text(
+                            if (isZh) "留空则抓取全部应用流量" else "Leave blank to capture traffic from all apps",
+                        )
+                    },
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Default Max Packets
+                Text(
+                    text = if (isZh) "默认最大抓包数 (Max Packets)" else "Default Max Packets",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MAX_PACKET_OPTIONS.forEach { limit ->
+                        FilterChip(
+                            selected = settings.defaultMaxPackets == limit,
+                            onClick = {
+                                persistSettings(
+                                    updated = settings.copy(defaultMaxPackets = limit),
+                                    message = if (isZh) "默认最大抓包数已设为 $limit" else "Default max packets set to $limit",
+                                )
+                            },
+                            label = { Text(limit.toString()) },
+                        )
+                    }
+                }
+            }
+
+            ExpressiveArticulatedSeam()
+
+            SettingsSwitchRow(
+                title = if (isZh) "停止时自动清理 iptables 转发链" else "Auto-cleanup iptables on stop",
+                subtitle = if (isZh) {
+                    "结束 MITM 时立即移除 OPENMINIS_MITM 链，避免断网或流量异常"
+                } else {
+                    "Immediately remove the OPENMINIS_MITM chain on stop to keep device traffic clean"
+                },
+                checked = settings.autoCleanupIptablesOnStop,
+                onCheckedChange = { checked ->
+                    persistSettings(
+                        updated = settings.copy(autoCleanupIptablesOnStop = checked),
+                        message = if (isZh) "已更新 iptables 清理策略" else "Updated iptables cleanup policy",
+                    )
+                },
+                icon = Icons.Filled.Security,
+                iconColor = MaterialTheme.colorScheme.secondary,
+                showDivider = true,
+            )
+
+            SettingsCardBlock {
+                FilledTonalButton(
+                    onClick = {
+                        val committed = buildSettingsFromInputs()
+                        ifaceInput = committed.defaultInterface
+                        portsInput = committed.defaultMitmPorts.joinToString(",")
+                        packageInput = committed.defaultPackageFilter
+                        persistSettings(
+                            updated = committed,
+                            message = if (isZh) "默认抓包参数已保存" else "Default capture settings saved",
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Save,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (isZh) "保存默认参数" else "Save Default Parameters")
+                }
+            }
+        }
+
+        // =====================================================================
+        // Section 4: 抓包产物与存储 (Capture Artifacts)
+        // =====================================================================
+        SettingsSection(
+            header = if (isZh) "抓包产物与存储" else "Capture Artifacts",
+            footer = if (isZh) {
+                "PCAP 原始数据包（capture.pcap）与解密后的 HTTP/HTTPS 流（flows.jsonl）直接写入沙盒共享目录，AI 可用命令或脚本直接读取分析。"
+            } else {
+                "Raw PCAP files (capture.pcap) and decrypted HTTP/HTTPS flows (flows.jsonl) are written to the sandbox shared directory so the AI can read them directly."
+            },
+        ) {
+            SettingsRow(
+                title = if (isZh) "沙盒产物目录" else "Sandbox Artifacts Directory",
+                subtitle = buildString {
+                    append(SANDBOX_CAPTURES_PATH)
+                    val sessionId = captureState.sessionId
+                    if (!sessionId.isNullOrBlank()) {
+                        append("\n")
+                        append(if (isZh) "最近会话：" else "Latest session: ")
+                        append(sessionId)
+                    }
+                },
+                icon = Icons.Filled.FolderOpen,
+                iconColor = MaterialTheme.colorScheme.primary,
+                showChevron = false,
+                showDivider = true,
+            )
+
+            SettingsRow(
+                title = if (isZh) "清空内存缓存记录" else "Clear In-Memory Records",
+                subtitle = if (isZh) {
+                    "当前缓存：${captureState.packetCount} 个数据包 · ${captureState.flowCount} 条 MITM 流（不影响磁盘产物）"
+                } else {
+                    "Cached: ${captureState.packetCount} packets · ${captureState.flowCount} MITM flows (disk artifacts are kept)"
+                },
+                icon = Icons.Filled.DeleteOutline,
+                iconColor = MaterialTheme.colorScheme.error,
+                onClick = {
+                    PacketCaptureManager.clearCaptured()
+                    showFeedback(if (isZh) "已清空内存抓包缓存" else "Cleared in-memory capture records")
+                },
+                showChevron = false,
+                showDivider = false,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
 @Composable
-private fun RootGateCard(
-    zh: Boolean,
-    probing: Boolean,
-    detail: String?,
-    onReprobe: () -> Unit,
+private fun LiveRuntimeStatusBlock(
+    isZh: Boolean,
+    rootSnapshot: RootSandboxSnapshot,
+    rootActive: Boolean,
+    captureState: PacketCaptureState,
+    anyCaptureRunning: Boolean,
+    busyStop: Boolean,
+    toolEnabled: Boolean,
+    onStopAndClean: () -> Unit,
+    onLaunchAiChat: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+    SettingsCardBlock {
+        // Root Sandbox Status Pill Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = if (zh) "需要真实 Root (uid=0) 权限" else "Real Root (uid=0) Required",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
-            Text(
-                text = if (zh) {
-                    "透明 iptables HTTPS 解密与 AF_PACKET 底层抓包需要 uid=0 Root 权限（Magisk / KernelSU / Sui / 临时 Root）。"
-                } else {
-                    "Transparent iptables HTTPS MITM and raw AF_PACKET capture require uid=0 root privileges."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .background(
+                        color = if (rootActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        shape = CircleShape,
+                    ),
             )
-            if (!detail.isNullOrBlank()) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = detail,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                    text = if (rootActive) {
+                        val provider = rootSnapshot.providerName.ifBlank { "Root" }
+                        if (isZh) "Root 沙盒已就绪 (uid=0 · $provider)" else "Root Sandbox Active (uid=0 · $provider)"
+                    } else {
+                        if (isZh) "Root 沙盒不可用（当前为 PRoot 模式）" else "Root Sandbox Unavailable (PRoot mode)"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (rootActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                )
+                val rootHint = if (rootActive) {
+                    if (isZh) "支持底层原始 PCAP 抓包与 iptables 透明 MITM 转发" else "Supports raw PCAP capture & transparent iptables MITM"
+                } else {
+                    rootSnapshot.lastError?.takeIf { it.isNotBlank() }
+                        ?: if (isZh) "真抓包需要 uid=0 Root 权限（su / Sui / 临时 Root）" else "Real packet capture requires uid=0 Root (su / Sui / temp-root)"
+                }
+                Text(
+                    text = rootHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            OutlinedButton(
-                onClick = onReprobe,
-                enabled = !probing,
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Live Capture State Summary Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = if (anyCaptureRunning) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (probing) {
-                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Icon(
-                        imageVector = Icons.Filled.Refresh,
+                        imageVector = if (anyCaptureRunning) Icons.Outlined.Dns else Icons.Filled.CheckCircle,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                        tint = if (anyCaptureRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = when {
+                            captureState.pcapRunning && captureState.mitmRunning ->
+                                if (isZh) "AI 抓包运行中：PCAP + MITM" else "Active AI Capture: PCAP + MITM"
+                            captureState.mitmRunning ->
+                                if (isZh) "AI 抓包运行中：HTTPS MITM" else "Active AI Capture: HTTPS MITM"
+                            captureState.pcapRunning ->
+                                if (isZh) "AI 抓包运行中：原始 PCAP" else "Active AI Capture: Raw PCAP"
+                            else ->
+                                if (isZh) "当前空闲：无正在运行的抓包任务" else "Idle: No active capture session"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(if (zh) "重新检测 Root" else "Re-probe Root")
+
+                val metricsLine = buildString {
+                    append("PCAP: ${captureState.packetCount}")
+                    append("  ·  ")
+                    append("MITM: ${captureState.flowCount}")
+                    val activePorts = captureState.activeMitmConfig?.ports.orEmpty()
+                    if (captureState.mitmRunning && activePorts.isNotEmpty()) {
+                        append("  ·  ")
+                        append(if (isZh) "端口 " else "Ports ")
+                        append(activePorts.joinToString(","))
+                    }
+                    val activeIface = captureState.activePcapConfig?.iface
+                    if (captureState.pcapRunning && !activeIface.isNullOrBlank()) {
+                        append("  ·  ")
+                        append(activeIface)
+                    }
+                }
+                Text(
+                    text = metricsLine,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                val err = captureState.lastError
+                if (!err.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
+        }
+
+        // Emergency Stop & Clean iptables button when any capture is active
+        if (anyCaptureRunning) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onStopAndClean,
+                enabled = !busyStop,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) {
+                if (busyStop) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onError,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.StopCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (isZh) "一键停止抓包并清理 iptables" else "Stop & Clean iptables")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Prominent CTA button: Launch AI Capture in Chat
+        Button(
+            onClick = onLaunchAiChat,
+            enabled = toolEnabled,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(if (isZh) "在对话中让 AI 抓包" else "Launch AI Capture in Chat")
         }
     }
 }
 
 @Composable
-private fun SystemCaCertificateBar(
-    zh: Boolean,
+private fun SystemCaManagementBlock(
+    isZh: Boolean,
     caStatus: CaInstallStatus,
     rootActive: Boolean,
     busy: Boolean,
     onInstall: () -> Unit,
     onUninstall: () -> Unit,
 ) {
-    val installed = caStatus.installedInSystem
-    val accent = if (installed) Color(0xFF1B873F) else MaterialTheme.colorScheme.tertiary
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-    ) {
+    SettingsCardBlock {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
-                imageVector = if (installed) Icons.Filled.CheckCircle else Icons.Outlined.Security,
+                imageVector = if (caStatus.installedInSystem) Icons.Filled.VerifiedUser else Icons.Filled.Warning,
                 contentDescription = null,
-                tint = accent,
+                tint = if (caStatus.installedInSystem) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
                 modifier = Modifier.size(22.dp),
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (installed) {
-                        if (zh) "系统 CA 证书已信任" else "System CA Installed"
+                    text = if (caStatus.installedInSystem) {
+                        if (isZh) "系统根证书已安装并受信任" else "System Root CA Installed & Trusted"
                     } else {
-                        if (zh) "系统 CA 证书未安装" else "System CA Not Installed"
+                        if (isZh) "系统根证书尚未安装" else "System Root CA Not Installed"
                     },
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 val meta = buildString {
                     if (caStatus.certHash.isNotBlank()) {
-                        append("${caStatus.certHash}.0")
+                        append("Hash: ${caStatus.certHash}")
                     }
                     if (caStatus.installMethod.isNotBlank()) {
                         if (isNotEmpty()) append(" · ")
                         append(caStatus.installMethod)
-                    }
-                    if (isEmpty() && caStatus.detail.isNotBlank()) {
-                        append(caStatus.detail)
                     }
                 }
                 if (meta.isNotBlank()) {
@@ -596,776 +904,60 @@ private fun SystemCaCertificateBar(
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                    )
+                }
+                if (caStatus.detail.isNotBlank()) {
+                    Text(
+                        text = caStatus.detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-
-            if (installed) {
-                OutlinedButton(
-                    onClick = onUninstall,
-                    enabled = rootActive && !busy,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    if (busy) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text(if (zh) "卸载 CA" else "Uninstall CA")
-                    }
-                }
-            } else {
-                Button(
-                    onClick = onInstall,
-                    enabled = rootActive && !busy,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    if (busy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Text(if (zh) "安装系统 CA" else "Install System CA")
-                    }
-                }
-            }
         }
-    }
-}
 
-@Composable
-private fun MitmCaptureTab(
-    zh: Boolean,
-    rootActive: Boolean,
-    running: Boolean,
-    busy: Boolean,
-    proxyPort: Int,
-    flowsPath: String?,
-    flows: List<CapturedHttpFlow>,
-    packageInput: String,
-    onPackageChange: (String) -> Unit,
-    portsInput: String,
-    onPortsChange: (String) -> Unit,
-    onStart: () -> Unit,
-    onStop: () -> Unit,
-    onSelectFlow: (CapturedHttpFlow) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // Filter controls
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = if (isZh) {
+                "兼容路径：Android 8–13 (/system/etc/security/cacerts) · Android 14+ (Conscrypt APEX)"
+            } else {
+                "Targets: Android 8–13 (/system/etc/security/cacerts) · Android 14+ (Conscrypt APEX)"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            OutlinedTextField(
-                value = packageInput,
-                onValueChange = onPackageChange,
-                label = { Text(if (zh) "目标 App 包名 (可选)" else "Target Package (opt)") },
-                singleLine = true,
-                enabled = !running,
-                modifier = Modifier.weight(1.4f),
-            )
-            OutlinedTextField(
-                value = portsInput,
-                onValueChange = onPortsChange,
-                label = { Text(if (zh) "端口" else "Ports") },
-                singleLine = true,
-                enabled = !running,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                modifier = Modifier.weight(0.8f),
-            )
-        }
-
-        // Start / Stop button
-        Button(
-            onClick = if (running) onStop else onStart,
-            enabled = (rootActive || running) && !busy,
-            colors = if (running) {
-                ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-            } else {
-                ButtonDefaults.buttonColors()
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (busy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                )
-            } else {
-                Icon(
-                    imageVector = if (running) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = if (running) {
-                    if (zh) "停止 HTTPS MITM 抓包 (:$proxyPort)" else "Stop MITM Capture (:$proxyPort)"
-                } else {
-                    if (zh) "启动 HTTPS 明文抓包" else "Start HTTPS MITM Capture"
-                },
-            )
-        }
-
-        if (!flowsPath.isNullOrBlank()) {
-            Text(
-                text = "JSONL: $flowsPath",
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        // Live HTTP/HTTPS flows list
-        if (flows.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center,
+            FilledTonalButton(
+                onClick = onInstall,
+                enabled = rootActive && !busy,
+                modifier = Modifier.weight(1f),
             ) {
-                Text(
-                    text = if (running) {
-                        if (zh) "正在监听 HTTPS/HTTP 流量..." else "Listening for HTTP/HTTPS traffic..."
-                    } else {
-                        if (zh) "暂无抓包请求，启动 MITM 后将实时显示明文流" else "No HTTP flows captured yet"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            val reversed = remember(flows) { flows.asReversed() }
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                items(items = reversed, key = { "${it.id}-${it.timestampMs}" }) { flow ->
-                    HttpFlowCard(flow = flow, onClick = { onSelectFlow(flow) })
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HttpFlowCard(
-    flow: CapturedHttpFlow,
-    onClick: () -> Unit,
-) {
-    val statusColor = statusCodeColor(flow.statusCode, flow.error != null)
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                // Method badge
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Text(
-                        text = flow.method.ifBlank { "HTTP" },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-
-                // Status code badge
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = statusColor.copy(alpha = 0.15f),
-                ) {
-                    Text(
-                        text = if (flow.statusCode > 0) flow.statusCode.toString() else flow.statusReason.ifBlank { "ERR" },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = statusColor,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-
-                if (flow.scheme.equals("https", ignoreCase = true)) {
-                    Icon(
-                        imageVector = Icons.Outlined.Lock,
-                        contentDescription = null,
-                        tint = Color(0xFF1B873F),
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-
-                Text(
-                    text = "${flow.host}${flow.path}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = flow.packageName.ifBlank { if (flow.uid >= 0) "uid:${flow.uid}" else flow.scheme },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "${flow.durationMs}ms · ↑${formatBytes(flow.requestBytes)} ↓${formatBytes(flow.responseBytes)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            if (!flow.error.isNullOrBlank()) {
-                Text(
-                    text = flow.error,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HttpFlowDetailSheet(
-    zh: Boolean,
-    flow: CapturedHttpFlow,
-    onDismiss: () -> Unit,
-    onCopyCurl: () -> Unit,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "${flow.method} · ${if (flow.statusCode > 0) "${flow.statusCode} ${flow.statusReason}" else flow.statusReason}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                Button(
-                    onClick = onCopyCurl,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ContentCopy,
-                        contentDescription = null,
+                if (busy) {
+                    CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (zh) "复制 cURL" else "Copy cURL")
                 }
+                Text(if (isZh) "安装系统 CA" else "Install System CA")
             }
 
-            SelectionContainer {
-                Text(
-                    text = flow.url,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
-            Text(
-                text = buildString {
-                    append("${flow.durationMs}ms")
-                    append(" · ↑${formatBytes(flow.requestBytes)} ↓${formatBytes(flow.responseBytes)}")
-                    if (flow.packageName.isNotBlank()) append(" · ${flow.packageName}")
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            if (!flow.error.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = flow.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(10.dp),
-                    )
-                }
-            }
-
-            HorizontalDivider()
-
-            FlowDetailCodeBlock(
-                title = if (zh) "请求头 (Request Headers)" else "Request Headers",
-                content = formatHeadersMap(flow.requestHeaders),
-            )
-
-            FlowDetailCodeBlock(
-                title = if (zh) "请求体 (Request Body)" else "Request Body",
-                content = flow.requestBodyPreview.ifBlank { if (zh) "(空)" else "(empty)" },
-            )
-
-            FlowDetailCodeBlock(
-                title = if (zh) "响应头 (Response Headers)" else "Response Headers",
-                content = formatHeadersMap(flow.responseHeaders),
-            )
-
-            FlowDetailCodeBlock(
-                title = if (zh) "响应体 (Response Body)" else "Response Body",
-                content = flow.responseBodyPreview.ifBlank { if (zh) "(空)" else "(empty)" },
-            )
-        }
-    }
-}
-
-@Composable
-private fun FlowDetailCodeBlock(
-    title: String,
-    content: String,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            SelectionContainer {
-                Text(
-                    text = content,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(10.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PcapCaptureTab(
-    zh: Boolean,
-    rootActive: Boolean,
-    running: Boolean,
-    busy: Boolean,
-    pcapPath: String?,
-    packets: List<CapturedPacket>,
-    ifaceChoices: List<String>,
-    selectedIface: String,
-    onSelectIface: (String) -> Unit,
-    selectedProto: String,
-    onSelectProto: (String) -> Unit,
-    portInput: String,
-    onPortChange: (String) -> Unit,
-    hostInput: String,
-    onHostChange: (String) -> Unit,
-    bpfInput: String,
-    onBpfChange: (String) -> Unit,
-    packageInput: String,
-    onPackageChange: (String) -> Unit,
-    onStart: () -> Unit,
-    onStop: () -> Unit,
-    onCopyPath: (String) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // Network interfaces chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = if (zh) "网卡:" else "Iface:",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            ifaceChoices.forEach { iface ->
-                FilterChip(
-                    selected = selectedIface == iface,
-                    onClick = { if (!running) onSelectIface(iface) },
-                    enabled = !running,
-                    label = { Text(iface, fontFamily = FontFamily.Monospace) },
-                )
-            }
-        }
-
-        // Protocol chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = if (zh) "协议:" else "Proto:",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            PCAP_PROTOCOLS.forEach { proto ->
-                FilterChip(
-                    selected = selectedProto == proto,
-                    onClick = { if (!running) onSelectProto(proto) },
-                    enabled = !running,
-                    label = { Text(proto.uppercase(Locale.US)) },
-                )
-            }
-        }
-
-        // Port & Host filter inputs
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedTextField(
-                value = portInput,
-                onValueChange = onPortChange,
-                label = { Text(if (zh) "端口" else "Port") },
-                singleLine = true,
-                enabled = !running,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(0.75f),
-            )
-            OutlinedTextField(
-                value = hostInput,
-                onValueChange = onHostChange,
-                label = { Text(if (zh) "主机/IP" else "Host / IP") },
-                singleLine = true,
-                enabled = !running,
-                modifier = Modifier.weight(1.25f),
-            )
-        }
-
-        // BPF filter & target package inputs
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedTextField(
-                value = bpfInput,
-                onValueChange = onBpfChange,
-                label = { Text(if (zh) "BPF 过滤器 (可选)" else "BPF Filter (opt)") },
-                singleLine = true,
-                enabled = !running,
+            OutlinedButton(
+                onClick = onUninstall,
+                enabled = rootActive && !busy && caStatus.installedInSystem,
                 modifier = Modifier.weight(1f),
-            )
-            OutlinedTextField(
-                value = packageInput,
-                onValueChange = onPackageChange,
-                label = { Text(if (zh) "目标包名 (可选)" else "Package (opt)") },
-                singleLine = true,
-                enabled = !running,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        // Start / Stop PCAP button
-        Button(
-            onClick = if (running) onStop else onStart,
-            enabled = (rootActive || running) && !busy,
-            colors = if (running) {
-                ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-            } else {
-                ButtonDefaults.buttonColors()
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (busy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                )
-            } else {
-                Icon(
-                    imageVector = if (running) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = if (running) {
-                    if (zh) "停止 PCAP 抓包" else "Stop PCAP Capture"
-                } else {
-                    if (zh) "启动底层 PCAP 抓包" else "Start Raw PCAP Capture"
-                },
-            )
-        }
-
-        // Saved .pcap path banner
-        if (!pcapPath.isNullOrBlank()) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onCopyPath(pcapPath) },
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "PCAP: $pcapPath",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = Icons.Filled.ContentCopy,
-                        contentDescription = if (zh) "复制路径" else "Copy path",
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
-
-        // Live CapturedPacket list
-        if (packets.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (running) {
-                        if (zh) "正在捕获底层数据包..." else "Capturing raw packets..."
-                    } else {
-                        if (zh) "暂无数据包，启动 PCAP 抓包后将实时滚动显示" else "No packets captured yet"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            val reversed = remember(packets) { packets.asReversed() }
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                items(items = reversed, key = { "${it.seq}-${it.timestampMs}" }) { packet ->
-                    CapturedPacketRow(packet = packet)
-                }
+                Text(if (isZh) "卸载 CA" else "Uninstall CA")
             }
         }
     }
-}
-
-@Composable
-private fun CapturedPacketRow(packet: CapturedPacket) {
-    val protoColor = when (packet.protocol.uppercase(Locale.US)) {
-        "TCP" -> Color(0xFF1967D2)
-        "UDP" -> Color(0xFF1B873F)
-        "ICMP", "ICMPV6" -> Color(0xFFC77700)
-        "ARP" -> Color(0xFF7B1FA2)
-        else -> MaterialTheme.colorScheme.secondary
-    }
-
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(5.dp),
-                    color = protoColor.copy(alpha = 0.14f),
-                ) {
-                    Text(
-                        text = packet.protocol.ifBlank { "RAW" },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = protoColor,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-
-                if (packet.direction.isNotBlank()) {
-                    Text(
-                        text = packet.direction.uppercase(Locale.US),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                val endpoints = "${formatEndpoint(packet.srcIp, packet.srcPort)} -> ${formatEndpoint(packet.dstIp, packet.dstPort)}"
-                Text(
-                    text = endpoints,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-
-                Text(
-                    text = "${packet.length}B",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            if (packet.flags.isNotBlank() || packet.packageName.isNotBlank()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = packet.flags.ifBlank { packet.iface },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    if (packet.packageName.isNotBlank()) {
-                        Text(
-                            text = packet.packageName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            if (packet.preview.isNotBlank()) {
-                Text(
-                    text = packet.preview,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-private fun statusCodeColor(statusCode: Int, hasError: Boolean): Color = when {
-    hasError || statusCode >= 500 -> Color(0xFFC5221F)
-    statusCode in 200..299 -> Color(0xFF1B873F)
-    statusCode in 300..399 -> Color(0xFF1967D2)
-    statusCode in 400..499 -> Color(0xFFC77700)
-    else -> Color(0xFF5F6368)
-}
-
-private fun parsePortsList(raw: String): List<Int> =
-    raw.split(',', ' ', ';')
-        .mapNotNull { it.trim().toIntOrNull() }
-        .filter { it in 1..65535 }
-        .distinct()
-        .ifEmpty { listOf(80, 443) }
-
-private fun formatHeadersMap(headers: Map<String, String>): String =
-    if (headers.isEmpty()) {
-        "(none)"
-    } else {
-        headers.entries.joinToString("\n") { (k, v) -> "$k: $v" }
-    }
-
-private fun formatEndpoint(ip: String, port: Int): String = when {
-    ip.isBlank() && port <= 0 -> "-"
-    port <= 0 -> ip
-    ip.contains(':') -> "[$ip]:$port"
-    else -> "$ip:$port"
-}
-
-private fun formatBytes(bytes: Int): String = when {
-    bytes < 1024 -> "${bytes}B"
-    bytes < 1024 * 1024 -> String.format(Locale.US, "%.1fKB", bytes / 1024.0)
-    else -> String.format(Locale.US, "%.1fMB", bytes / (1024.0 * 1024.0))
-}
-
-private fun copyToClipboard(context: Context, label: String, text: String) {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    cm.setPrimaryClip(ClipData.newPlainText(label, text))
 }

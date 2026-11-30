@@ -43,6 +43,7 @@ import com.openminis.app.ui.settings.SystemPermissionsScreen
 import com.openminis.app.ui.settings.UsageStatsScreen
 import com.openminis.app.ui.terminal.TerminalScreen
 import java.net.URLDecoder
+import kotlinx.coroutines.launch
 
 internal fun NavGraphBuilder.addSettingsAndToolsRoutes(
     navController: NavHostController,
@@ -78,12 +79,37 @@ internal fun NavGraphBuilder.addSettingsAndToolsRoutes(
             onMountedFoldersClick = { navController.safeNavigate(Routes.MOUNTED_FOLDERS) },
             onSharedFoldersClick = { navController.safeNavigate(Routes.SHARED_FOLDERS) },
             onPacketCaptureClick = { navController.safeNavigate(Routes.PACKET_CAPTURE) },
+            onTempRootClick = { navController.safeNavigate(Routes.TEMP_ROOT) },
         )
     }
 
     composable(Routes.PACKET_CAPTURE) {
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
         com.openminis.app.ui.capture.PacketCaptureScreen(
             onBack = { navController.safePopBackStack() },
+            onLaunchAiCaptureChat = { prompt, title ->
+                scope.launch {
+                    val modelId = providerRepository.allVisibleEntries().firstOrNull()?.model?.id ?: "unknown"
+                    val session = chatRepository.createSession(modelId = modelId, title = title)
+                    com.openminis.app.ui.chat.ChatPromptLaunchBus.enqueue(session.id, prompt, autoSend = true)
+                    navController.safeNavigate(Routes.chat(session.id))
+                }
+            },
+        )
+    }
+
+    composable(Routes.TEMP_ROOT) {
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        com.openminis.app.ui.sandbox.TempRootScreen(
+            onBack = { navController.safePopBackStack() },
+            onLaunchAiChat = { prompt, title ->
+                scope.launch {
+                    val modelId = providerRepository.allVisibleEntries().firstOrNull()?.model?.id ?: "unknown"
+                    val session = chatRepository.createSession(modelId = modelId, title = title)
+                    com.openminis.app.ui.chat.ChatPromptLaunchBus.enqueue(session.id, prompt, autoSend = true)
+                    navController.safeNavigate(Routes.chat(session.id))
+                }
+            },
         )
     }
 

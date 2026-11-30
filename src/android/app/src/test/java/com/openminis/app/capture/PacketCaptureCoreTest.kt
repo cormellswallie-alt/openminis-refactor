@@ -346,4 +346,59 @@ class PacketCaptureCoreTest {
 
         assertNull(PcapCaptureRunner.parseTcpdumpLine("listening on any, link-type LINUX_SLL", seq = 9L))
     }
+
+    // -------------------------------------------------------------------------
+    // PacketCapturePrefs
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun packetCapturePrefs_parsePortsCsvHandlesDelimitersDedupAndInvalidValues() {
+        assertEquals(listOf(80, 443), PacketCapturePrefs.parsePortsCsv("80,443"))
+        assertEquals(listOf(80, 443, 8080, 8443), PacketCapturePrefs.parsePortsCsv(" 80, 443; 8080 8443 "))
+        assertEquals(listOf(443, 80, 8080), PacketCapturePrefs.parsePortsCsv("443,80,443,8080;80"))
+        assertEquals(
+            listOf(1, 443, 65535),
+            PacketCapturePrefs.parsePortsCsv("0, -1, 1, abc, 443, 65536, 99999, 65535, , ;"),
+        )
+        assertEquals(emptyList<Int>(), PacketCapturePrefs.parsePortsCsv("   , ; invalid 0 70000 "))
+    }
+
+    @Test
+    fun packetCapturePrefs_buildAiCaptureStarterPromptIncludesDefaultsForZhAndEn() {
+        val baseSettings = PacketCaptureSettings(
+            defaultMode = CaptureMode.BOTH,
+            defaultInterface = "wlan0",
+            defaultMitmPorts = listOf(80, 443, 8080),
+            defaultPackageFilter = "",
+        )
+
+        val zhNoPkg = PacketCapturePrefs.buildAiCaptureStarterPrompt(baseSettings, isZh = true)
+        assertTrue(zhNoPkg.contains("packet_capture"))
+        assertTrue(zhNoPkg.contains("BOTH"))
+        assertTrue(zhNoPkg.contains("wlan0"))
+        assertTrue(zhNoPkg.contains("80,443,8080"))
+        assertFalse(zhNoPkg.contains("默认目标包名"))
+
+        val enNoPkg = PacketCapturePrefs.buildAiCaptureStarterPrompt(baseSettings, isZh = false)
+        assertTrue(enNoPkg.contains("packet_capture"))
+        assertTrue(enNoPkg.contains("mode=BOTH"))
+        assertTrue(enNoPkg.contains("iface=wlan0"))
+        assertTrue(enNoPkg.contains("MITM ports=80,443,8080"))
+        assertFalse(enNoPkg.contains("target package="))
+
+        val targetedSettings = baseSettings.copy(
+            defaultMode = CaptureMode.MITM,
+            defaultInterface = "tun0",
+            defaultPackageFilter = "com.example.target",
+        )
+        val zhWithPkg = PacketCapturePrefs.buildAiCaptureStarterPrompt(targetedSettings, isZh = true)
+        assertTrue(zhWithPkg.contains("MITM"))
+        assertTrue(zhWithPkg.contains("tun0"))
+        assertTrue(zhWithPkg.contains("默认目标包名：com.example.target"))
+
+        val enWithPkg = PacketCapturePrefs.buildAiCaptureStarterPrompt(targetedSettings, isZh = false)
+        assertTrue(enWithPkg.contains("mode=MITM"))
+        assertTrue(enWithPkg.contains("iface=tun0"))
+        assertTrue(enWithPkg.contains("target package=com.example.target"))
+    }
 }

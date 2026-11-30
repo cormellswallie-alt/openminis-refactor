@@ -97,6 +97,7 @@ fun SettingsScreen(
     onSoulClick: () -> Unit = {},
     onPermissionsClick: () -> Unit = {},
     onPacketCaptureClick: () -> Unit = {},
+    onTempRootClick: () -> Unit = {},
     onUsageClick: () -> Unit = {},
     onAppearanceClick: () -> Unit = {},
     onLogsClick: () -> Unit = {},
@@ -280,6 +281,14 @@ fun SettingsScreen(
                 title = stringResource(R.string.settings_packet_capture_title),
                 subtitle = stringResource(R.string.settings_packet_capture_subtitle),
                 onClick = onPacketCaptureClick,
+                showDivider = true,
+            )
+            SettingsRow(
+                icon = Icons.Outlined.Lock,
+                iconColor = accentEmerald,
+                title = stringResource(R.string.settings_temp_root_title),
+                subtitle = stringResource(R.string.settings_temp_root_subtitle),
+                onClick = onTempRootClick,
                 showDivider = false,
             )
         }

@@ -308,6 +308,18 @@ internal fun ChatScreenSessionEffects(
     urlClickHandler: (String) -> Unit,
     onOpenPinnedHtmlPreview: (File, String) -> Unit,
 ) {
+    // OpenMinis Next 2.5: consume seamless one-shot prompts launched from
+    // Diagnostics / Temp-Root / Packet Capture Settings screens.
+    val launchPromptVersion by ChatPromptLaunchBus.version.collectAsStateWithLifecycle()
+    LaunchedEffect(sessionId, launchPromptVersion) {
+        val pendingLaunch = ChatPromptLaunchBus.consumeFor(sessionId) ?: return@LaunchedEffect
+        if (pendingLaunch.autoSend) {
+            viewModel.sendMessage(pendingLaunch.prompt)
+        } else {
+            viewModel.setInputText(pendingLaunch.prompt)
+        }
+    }
+
     // T51: Drain pending Android share buffer.
     val shareBufferVersion by ShareCoordinator.bufferVersion.collectAsStateWithLifecycle()
     LaunchedEffect(shareBufferVersion) {

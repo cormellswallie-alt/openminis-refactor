@@ -72,6 +72,7 @@ private fun isZhLocale(): Boolean {
 @Composable
 fun RootSandboxStatusCard(
     onOpenPacketCapture: () -> Unit = {},
+    onOpenTempRoot: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -284,11 +285,28 @@ fun RootSandboxStatusCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (zh) "真抓包中心" else "Packet Capture",
+                        text = if (zh) "抓包设置" else "Capture Config",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = onOpenTempRoot,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Security,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (zh) "设备内核体检与临时 Root 桥接" else "Kernel Diagnostics & Temp Root Bridge",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

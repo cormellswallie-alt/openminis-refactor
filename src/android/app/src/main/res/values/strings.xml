@@ -2431,6 +2431,8 @@
     <string name="tutorial_section_how">How to use</string>
 
     <!-- Root Sandbox & Real Packet Capture (Next 2.5) -->
-    <string name="settings_packet_capture_title">Real Packet Capture (Root)</string>
-    <string name="settings_packet_capture_subtitle">L3/L4 raw PCAP capture &amp; iptables transparent HTTPS MITM decryption</string>
+    <string name="settings_packet_capture_title">Packet Capture Settings (AI Tool)</string>
+    <string name="settings_packet_capture_subtitle">Configure AI packet_capture tool switch, System CA &amp; default PCAP/MITM options</string>
+    <string name="settings_temp_root_title">Kernel Diagnostics &amp; Temp Root</string>
+    <string name="settings_temp_root_subtitle">Inspect kernel/KMI compatibility, launch AI setup guide &amp; bridge external temp root</string>
 </resources>
