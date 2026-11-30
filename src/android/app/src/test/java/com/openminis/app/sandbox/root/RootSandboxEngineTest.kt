@@ -232,4 +232,54 @@ class RootSandboxEngineTest {
         assertTrue(script.contains("/var/minis/workspace"))
         assertTrue(script.contains("MINIS_ROOT_SANDBOX"))
     }
+
+    // ── RootSandboxPromptBuilder ─────────────────────────────────────────
+
+    @Test
+    fun promptBuilder_standardProotModePreservesUpstreamWording() {
+        val snap = RootSandboxSnapshot(status = SandboxRuntimeStatus.STANDARD_PROOT)
+
+        assertFalse(RootSandboxPromptBuilder.isRootActive(snap))
+        assertEquals("Alpine Linux via PRoot, aarch64", RootSandboxPromptBuilder.identityEnvironmentPhrase(snap))
+        assertEquals("Alpine Linux, aarch64", RootSandboxPromptBuilder.helperEnvironmentPhrase(snap))
+        assertTrue(RootSandboxPromptBuilder.networkAndIcmpGuideline(snap).contains("ICMP is blocked by the PRoot sandbox"))
+        assertEquals("", RootSandboxPromptBuilder.fileToolsRootScopeSuffix(snap))
+        assertEquals("", RootSandboxPromptBuilder.packetCaptureToolBullet(snap, isHelper = false))
+        assertEquals("", RootSandboxPromptBuilder.androidRootCliBullet(snap))
+        assertEquals("", RootSandboxPromptBuilder.buildRootDifferencesSection(snap, isHelper = false))
+    }
+
+    @Test
+    fun promptBuilder_activeRootModeSwitchesEnvironmentAndDocumentsDifferences() {
+        val snap = RootSandboxSnapshot(
+            status = SandboxRuntimeStatus.ACTIVE_ROOT,
+            providerId = "su_binary",
+            providerName = "Magisk su",
+            suPath = "/sbin/su",
+            uid = 0,
+            selinuxContext = "u:r:magisk:s0",
+            hostRootMounted = true,
+        )
+
+        assertTrue(RootSandboxPromptBuilder.isRootActive(snap))
+        assertTrue(RootSandboxPromptBuilder.identityEnvironmentPhrase(snap).contains("real uid=0"))
+        assertFalse(RootSandboxPromptBuilder.identityEnvironmentPhrase(snap).contains("PRoot"))
+        assertTrue(RootSandboxPromptBuilder.helperEnvironmentPhrase(snap).contains("real uid=0"))
+        assertTrue(RootSandboxPromptBuilder.shellExecuteIntro(snap).contains("CAP_NET_RAW"))
+        assertTrue(RootSandboxPromptBuilder.networkAndIcmpGuideline(snap).contains("PRoot restrictions do NOT apply"))
+        assertFalse(RootSandboxPromptBuilder.networkAndIcmpGuideline(snap).contains("ICMP is blocked"))
+        assertTrue(RootSandboxPromptBuilder.packetCaptureToolBullet(snap, isHelper = false).contains("packet_capture"))
+        assertEquals("", RootSandboxPromptBuilder.packetCaptureToolBullet(snap, isHelper = true))
+        assertTrue(RootSandboxPromptBuilder.androidRootCliBullet(snap).contains("android-root-cli"))
+
+        val diffSection = RootSandboxPromptBuilder.buildRootDifferencesSection(snap, isHelper = false)
+        assertTrue(diffSection.contains("<root_sandbox>"))
+        assertTrue(diffSection.contains("Magisk su"))
+        assertTrue(diffSection.contains("/host"))
+        assertTrue(diffSection.contains("/system"))
+        assertTrue(diffSection.contains("remount-rw"))
+        assertTrue(diffSection.contains("host-exec"))
+        assertTrue(diffSection.contains("packet_capture"))
+        assertTrue(diffSection.contains("OPENMINIS_MITM"))
+    }
 }

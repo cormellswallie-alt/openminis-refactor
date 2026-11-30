@@ -538,7 +538,7 @@ object SystemPromptBuilder {
      * Android chat hits this line.
      */
     private const val IDENTITY_TEMPLATE =
-        "You are {name}, a capable AI assistant running on an Android device with a fully functional Linux sandbox (Alpine Linux via PRoot, aarch64). "
+        "You are {name}, a capable AI assistant running on an Android device with a fully functional Linux sandbox ({env}). "
 
     /**
      * Render the identity sentence (template + name) and optionally
@@ -565,7 +565,11 @@ object SystemPromptBuilder {
      * sentence alone is the safe fallback when SOUL.md is missing or
      * empty, matching pre-SOUL behavior.
      */
-    fun identitySection(context: Context): String {
+    fun identitySection(
+        context: Context,
+        rootSnapshot: com.openminis.app.sandbox.root.RootSandboxSnapshot =
+            com.openminis.app.sandbox.root.RootSandboxManager.snapshot.value,
+    ): String {
         val file = SoulStore.load(context)
         val name = (file?.metadata?.name ?: SoulMetadata.DEFAULT.name)
             .trim()
@@ -573,7 +577,10 @@ object SystemPromptBuilder {
 
         val style = (file?.metadata?.style ?: "").trim()
 
-        val identity = IDENTITY_TEMPLATE.replace("{name}", name)
+        val envPhrase = com.openminis.app.sandbox.root.RootSandboxPromptBuilder.identityEnvironmentPhrase(rootSnapshot)
+        val identity = IDENTITY_TEMPLATE
+            .replace("{name}", name)
+            .replace("{env}", envPhrase)
         val identityTrimmed = identity.trimEnd()
 
         // [T-soul-hint] Fixed hint telling the model how SOUL fields can be
