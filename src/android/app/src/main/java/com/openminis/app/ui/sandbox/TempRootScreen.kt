@@ -291,17 +291,30 @@ fun TempRootScreen(
                         value = "${currentReport.brand} ${currentReport.model} (${currentReport.device})",
                     )
                     DiagnosticRow(
-                        label = if (zh) "芯片 / 架构" else "SoC / ABI",
-                        value = "${currentReport.soc} · ${currentReport.abi}",
+                        label = if (zh) "芯片 / 架构 / 页" else "SoC / ABI / Page",
+                        value = "${currentReport.soc} · ${currentReport.abi} · ${currentReport.pageSizeKb}KB",
                     )
                     DiagnosticRow(
                         label = if (zh) "系统 / 补丁" else "Android / Patch",
                         value = "Android ${currentReport.androidRelease} (API ${currentReport.sdkInt}) · ${currentReport.securityPatch}",
                     )
                     DiagnosticRow(
+                        label = "Build ID",
+                        value = currentReport.buildDisplayId,
+                        monospace = true,
+                    )
+                    DiagnosticRow(
                         label = "uname -r",
                         value = currentReport.kernel.raw.ifBlank { "unknown" },
                         monospace = true,
+                    )
+                    DiagnosticRow(
+                        label = if (zh) "命中窗口" else "Kernel Windows",
+                        value = if (currentReport.eligibleRoutes.isEmpty()) {
+                            if (zh) "无已知临时 Root 窗口" else "No known temp-root window"
+                        } else {
+                            currentReport.eligibleRoutes.joinToString(" · ") { it.shortLabel }
+                        },
                     )
                     DiagnosticRow(
                         label = "Bootloader",
@@ -348,25 +361,63 @@ fun TempRootScreen(
         }
 
         // =====================================================================
-        // Section 2: Matched Open-Source Projects & AI Collaboration
+        // Section 2: Matched Temporary-Root Projects & AI Collaboration
         // =====================================================================
+        val matchedCount = report?.matchedProjects?.size ?: 0
         SettingsSection(
-            header = if (zh) "匹配开源项目 & 一键跳转 AI 协同" else "Matched Open-Source Projects & AI Advisor",
-            footer = if (zh) {
-                "点击「发给 AI 助手」会自动带上本机内核/KMI/Bootloader 诊断指纹与官方仓库地址，协助你核对兼容性与配置流程。"
+            header = if (zh) {
+                if (report != null && matchedCount > 0) {
+                    "匹配到的临时 Root 项目 ($matchedCount)"
+                } else {
+                    "匹配到的临时 Root 项目"
+                }
             } else {
-                "Tap \"Ask AI\" to open a guided chat pre-filled with this device's kernel/KMI fingerprint and the official repository."
+                if (report != null && matchedCount > 0) {
+                    "Matched Temp-Root Projects ($matchedCount)"
+                } else {
+                    "Matched Temp-Root Projects"
+                }
+            },
+            footer = if (zh) {
+                "仅展示与本机型号、品牌、内核补丁窗口或 Bootloader 状态精确匹配的临时 Root 项目；点击「发给 AI 辅助适配」将携带完整指纹核对上游支持表。"
+            } else {
+                "Shows only temporary-root projects specifically matched to this device's model, brand, kernel patch window, or Bootloader state."
             },
         ) {
             val currentReport = report
             if (currentReport == null) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = if (zh) "等待体检完成后生成项目匹配列表..." else "Waiting for diagnostics scan...",
+                        text = if (zh) "等待体检完成后按本机指纹精确匹配..." else "Waiting for diagnostics scan...",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            } else if (currentReport.matchedProjects.isEmpty()) {
+                NoMatchedTempRootCard(
+                    report = currentReport,
+                    zh = zh,
+                    onAskAiSearch = {
+                        val prompt = TempRootDiagnostics.buildAiSearchPrompt(
+                            report = currentReport,
+                            isZh = zh,
+                        )
+                        val title = if (zh) "检索临时 Root 兼容项目" else "Search Temp-Root Compatibility"
+                        onLaunchAiChat(prompt, title)
+                    },
+                    onOpenTracker = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(TempRootDiagnostics.UPSTREAM_TRACKER_URL))
+                            context.startActivity(intent)
+                        }.onFailure {
+                            Toast.makeText(
+                                context,
+                                if (zh) "无法打开浏览器" else "Unable to open URL",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                )
             } else {
                 Column(
                     modifier = Modifier
@@ -828,6 +879,77 @@ private fun DiagnosticRow(
 }
 
 @Composable
+private fun NoMatchedTempRootCard(
+    report: DeviceKernelReport,
+    zh: Boolean,
+    onAskAiSearch: () -> Unit,
+    onOpenTracker: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = if (zh) "当前设备暂无精确匹配的临时 Root 项目" else "No Exact Temp-Root Project Matched",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Text(
+            text = if (zh) {
+                "根据本机型号 (${report.brand} ${report.model})、内核 (${report.kernel.raw.ifBlank { "unknown" }}) 与 Bootloader 状态，未命中本地规则库中的具体临时 Root 窗口。为避免干扰，已隐藏所有无关项目。"
+            } else {
+                "No specific temporary-root project matched ${report.brand} ${report.model} (${report.kernel.raw.ifBlank { "unknown" }}) in the current Bootloader state. Unrelated projects are hidden."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = onAskAiSearch,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (zh) "发给 AI 检索最新适配" else "Ask AI to Search",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            OutlinedButton(onClick = onOpenTracker) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (zh) "社区列表" else "Index")
+            }
+        }
+    }
+}
+
+@Composable
 private fun MatchedProjectCard(
     project: RootEcosystemProject,
     zh: Boolean,
@@ -835,33 +957,33 @@ private fun MatchedProjectCard(
     onOpenRepo: () -> Unit,
 ) {
     val (badgeLabel, badgeContainer, badgeContent) = when (project.matchLevel) {
-        CompatibilityMatchLevel.RECOMMENDED -> Triple(
-            if (zh) "推荐" else "Recommended",
+        CompatibilityMatchLevel.EXACT_DEVICE -> Triple(
+            if (zh) "机型精配" else "Exact Device",
             Color(0xFF1B873F).copy(alpha = 0.16f),
             Color(0xFF1B873F),
         )
-        CompatibilityMatchLevel.COMPATIBLE -> Triple(
-            if (zh) "兼容" else "Compatible",
+        CompatibilityMatchLevel.BRAND_KERNEL -> Triple(
+            if (zh) "品牌+内核" else "Brand + Kernel",
             MaterialTheme.colorScheme.primaryContainer,
             MaterialTheme.colorScheme.onPrimaryContainer,
         )
-        CompatibilityMatchLevel.CONDITIONAL -> Triple(
-            if (zh) "有条件" else "Conditional",
+        CompatibilityMatchLevel.TETHERED_TEMP_BOOT -> Triple(
+            if (zh) "BL 临时引导" else "BL Temp-Boot",
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        CompatibilityMatchLevel.KERNEL_GENERIC -> Triple(
+            if (zh) "内核候选" else "Kernel Match",
             MaterialTheme.colorScheme.tertiaryContainer,
             MaterialTheme.colorScheme.onTertiaryContainer,
-        )
-        CompatibilityMatchLevel.INFO_ONLY -> Triple(
-            if (zh) "参考" else "Reference",
-            MaterialTheme.colorScheme.surfaceContainerHighest,
-            MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
     val categoryLabel = when (project.category) {
-        ProjectCategory.KERNEL_ROOT -> if (zh) "内核级 Root" else "Kernel Root"
-        ProjectCategory.TETHERED_TEMP_BOOT -> if (zh) "临时引导" else "Temp-Boot"
-        ProjectCategory.ROOTLESS_BRIDGE -> if (zh) "免 Root 桥接" else "Rootless Bridge"
-        ProjectCategory.ECOSYSTEM_DOCS -> if (zh) "生态目录" else "Docs"
+        ProjectCategory.ON_DEVICE_TEMP_ROOT -> if (zh) "设备端" else "On-Device"
+        ProjectCategory.SHIZUKU_TEMP_ROOT -> "Shizuku"
+        ProjectCategory.ADB_PC_TEMP_ROOT -> "PC ADB"
+        ProjectCategory.TETHERED_TEMP_BOOT -> "Fastboot"
     }
 
     Surface(
@@ -903,7 +1025,13 @@ private fun MatchedProjectCard(
             }
 
             Text(
-                text = "$categoryLabel · ${if (zh) project.summaryZh else project.summaryEn}",
+                text = "$categoryLabel · ${project.routeLabel} · ${if (zh) project.transportLabelZh else project.transportLabelEn}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+
+            Text(
+                text = if (zh) project.summaryZh else project.summaryEn,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -945,7 +1073,7 @@ private fun MatchedProjectCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (zh) "发给 AI 助手" else "Ask AI",
+                        text = if (zh) "发给 AI 辅助适配" else "Ask AI",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
