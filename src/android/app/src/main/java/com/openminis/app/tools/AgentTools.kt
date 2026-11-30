@@ -81,7 +81,7 @@ object AgentTools {
         }
         if (!isHelper &&
             com.openminis.app.sandbox.root.RootSandboxManager.isRootActive &&
-            com.openminis.app.capture.PacketCapturePrefs.isToolEnabled(context)
+            com.openminis.app.capture.PacketCapturePrefs.isToolEnabledCached
         ) {
             add(PacketCaptureTool.definition())
         }

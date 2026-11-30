@@ -459,6 +459,7 @@ class MinisApp : Application(), ImageLoaderFactory {
         com.openminis.app.offload.ShizukuManager.init(this)
         com.openminis.app.sandbox.root.TempRootBridge.restoreIfSaved(this)
         com.openminis.app.sandbox.root.RootSandboxManager.init(this)
+        com.openminis.app.capture.PacketCapturePrefs.load(this)
         com.openminis.app.capture.PacketCaptureManager.init(this)
 
         if (BuildConfig.DEV_TOOLS) {

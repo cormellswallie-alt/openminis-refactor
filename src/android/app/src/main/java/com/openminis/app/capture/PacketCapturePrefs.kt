@@ -33,6 +33,12 @@ object PacketCapturePrefs {
     private const val KEY_AUTO_INSTALL_CA = "auto_install_ca_on_mitm"
     private const val KEY_AUTO_CLEANUP_IPTABLES = "auto_cleanup_iptables"
 
+    @Volatile
+    private var cachedToolEnabled: Boolean = true
+
+    val isToolEnabledCached: Boolean
+        get() = cachedToolEnabled
+
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -43,8 +49,10 @@ object PacketCapturePrefs {
             .getOrDefault(CaptureMode.BOTH)
         val ports = parsePortsCsv(p.getString(KEY_DEFAULT_MITM_PORTS, "80,443").orEmpty())
             .ifEmpty { listOf(80, 443) }
+        val enabled = p.getBoolean(KEY_TOOL_ENABLED, true)
+        cachedToolEnabled = enabled
         return PacketCaptureSettings(
-            toolEnabled = p.getBoolean(KEY_TOOL_ENABLED, true),
+            toolEnabled = enabled,
             defaultMode = mode,
             defaultInterface = p.getString(KEY_DEFAULT_IFACE, "any")?.trim().orEmpty().ifEmpty { "any" },
             defaultMitmPorts = ports,
@@ -56,9 +64,10 @@ object PacketCapturePrefs {
     }
 
     fun isToolEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_TOOL_ENABLED, true)
+        prefs(context).getBoolean(KEY_TOOL_ENABLED, true).also { cachedToolEnabled = it }
 
     fun save(context: Context, settings: PacketCaptureSettings) {
+        cachedToolEnabled = settings.toolEnabled
         val portsCsv = settings.defaultMitmPorts
             .filter { it in 1..65535 }
             .distinct()
