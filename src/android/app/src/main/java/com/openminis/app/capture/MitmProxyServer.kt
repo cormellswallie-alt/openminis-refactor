@@ -192,7 +192,13 @@ class MitmProxyServer(
 
         try {
             val leafContext = caManager.getOrCreateLeafSslContext(sniHost)
-            sslClient = leafContext.socketFactory.createSocket(clientSocket, clientPbIn, true) as SSLSocket
+            val prefixedSocket = PrefixedInputSocket(clientSocket, clientPbIn)
+            sslClient = leafContext.socketFactory.createSocket(
+                prefixedSocket,
+                sniHost,
+                targetPort,
+                true,
+            ) as SSLSocket
             sslClient.useClientMode = false
             sslClient.soTimeout = SOCKET_TIMEOUT_MS
             applyHttp11Alpn(sslClient)
@@ -1061,5 +1067,38 @@ class MitmProxyServer(
 
         private fun shellSingleQuote(value: String): String =
             "'" + value.replace("'", "'\\''") + "'"
+    }
+
+    /**
+     * Socket wrapper exposing an already-peeked [PushbackInputStream] while
+     * delegating I/O and metadata to [delegate]. Because this subclass uses the
+     * no-arg [Socket] constructor (no raw fd), Android Conscrypt selects its
+     * stream-backed engine socket and replays the peeked TLS ClientHello bytes
+     * cleanly across API 26–36.
+     */
+    private class PrefixedInputSocket(
+        private val delegate: Socket,
+        private val prefixedIn: InputStream,
+    ) : Socket() {
+        override fun getInputStream(): InputStream = prefixedIn
+        override fun getOutputStream(): OutputStream = delegate.getOutputStream()
+        override fun getInetAddress(): InetAddress? = delegate.inetAddress
+        override fun getLocalAddress(): InetAddress = delegate.localAddress
+        override fun getPort(): Int = delegate.port
+        override fun getLocalPort(): Int = delegate.localPort
+        override fun getRemoteSocketAddress() = delegate.remoteSocketAddress
+        override fun getLocalSocketAddress() = delegate.localSocketAddress
+        override fun setSoTimeout(timeout: Int) { delegate.soTimeout = timeout }
+        override fun getSoTimeout(): Int = delegate.soTimeout
+        override fun setTcpNoDelay(on: Boolean) { delegate.tcpNoDelay = on }
+        override fun getTcpNoDelay(): Boolean = delegate.tcpNoDelay
+        override fun isConnected(): Boolean = delegate.isConnected
+        override fun isBound(): Boolean = delegate.isBound
+        override fun isClosed(): Boolean = delegate.isClosed
+        override fun isInputShutdown(): Boolean = delegate.isInputShutdown
+        override fun isOutputShutdown(): Boolean = delegate.isOutputShutdown
+        override fun shutdownInput() = delegate.shutdownInput()
+        override fun shutdownOutput() = delegate.shutdownOutput()
+        override fun close() = delegate.close()
     }
 }

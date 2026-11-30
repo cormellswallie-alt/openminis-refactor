@@ -173,7 +173,7 @@ internal class ChatToolDispatcher(
                 }
             PacketCaptureTool.NAME ->
                 if (!isHelper()) {
-                    PacketCaptureTool.execute(argsJson, sessionId, context)
+                    PacketCaptureTool.execute(argsJson, context)
                 } else {
                     toolDisabledResult(PacketCaptureTool.NAME)
                 }
