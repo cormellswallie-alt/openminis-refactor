@@ -93,6 +93,11 @@ jobs:
           fi
           ls -la src/android/app/src/main/jniLibs/arm64-v8a/
 
+      - name: Build root sandbox & capture binaries
+        run: |
+          bash deps/build_root_tools.sh
+          ls -la src/android/app/src/main/jniLibs/arm64-v8a/
+
       # ---------- Alpine rootfs ----------
       - name: Cache Alpine rootfs
         uses: actions/cache@v4

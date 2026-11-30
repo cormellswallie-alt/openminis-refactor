@@ -343,6 +343,19 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
             if (!isHelper && activeGoal != null && activeGoal.isActive) {
                 append(com.openminis.app.agent.GoalModeEngine.buildSystemPromptFragment(activeGoal))
             }
+            val rootSnap = com.openminis.app.sandbox.root.RootSandboxManager.snapshot.value
+            if (rootSnap.status == com.openminis.app.sandbox.root.SandboxRuntimeStatus.ACTIVE_ROOT) {
+                append(
+                    "\n\n<root_sandbox>\n" +
+                        "Real Root Sandbox ACTIVE (uid=0, provider=${rootSnap.providerName}).\n" +
+                        "- `shell_execute` runs inside real uid=0 Alpine chroot (no PRoot overhead) with full Android host filesystem mounted at `/host` and directly at `/system`, `/vendor`, `/product`, `/system_ext`, `/apex`, `/data`, `/sdcard`, `/storage`, `/mnt`, `/proc`, `/sys`, `/dev`.\n" +
+                        "- `file_read`, `file_write`, `file_edit`, and `file_search` automatically bridge root privileges for Android host/system paths.\n" +
+                        "- Use `host-exec <cmd>` (or `android-root-cli host-exec <cmd>`) to run native Android host commands (`am`, `pm`, `dumpsys`, `iptables`, `ip`, `getprop`, `setprop`, `logcat`) in the host namespace.\n" +
+                        "- Use `remount-rw [path]` (or `android-root-cli remount-rw [path]`) if modifying a read-only system partition.\n" +
+                        "- Use the `packet_capture` tool for real root packet capture: L3/L4 raw PCAP (`start_pcap`, no VPN needed) and L7 transparent HTTP/HTTPS decryption (`install_ca` + `start_mitm` via iptables REDIRECT). Captured `.pcap` and `flows.jsonl` files are saved under `/var/minis/shared/captures/`.\n" +
+                        "</root_sandbox>",
+                )
+            }
         }
     }
 

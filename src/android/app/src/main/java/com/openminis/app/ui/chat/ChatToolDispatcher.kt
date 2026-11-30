@@ -27,6 +27,7 @@ import com.openminis.app.tools.FileSearchTool
 import com.openminis.app.tools.FileWriteTool
 import com.openminis.app.tools.FinishGoalTool
 import com.openminis.app.tools.MemoryTools
+import com.openminis.app.tools.PacketCaptureTool
 import com.openminis.app.tools.ReadImageTool
 import com.openminis.app.tools.RepoMapTool
 import com.openminis.app.tools.ToolExecutionResult
@@ -169,6 +170,12 @@ internal class ChatToolDispatcher(
                     result
                 } else {
                     toolDisabledResult(FinishGoalTool.NAME)
+                }
+            PacketCaptureTool.NAME ->
+                if (!isHelper()) {
+                    PacketCaptureTool.execute(argsJson, sessionId, context)
+                } else {
+                    toolDisabledResult(PacketCaptureTool.NAME)
                 }
             "memory_write" -> executeMemoryWriteTool(argsJson)
             // [T-sub-agents-v1] One tool, five actions. The legacy names are

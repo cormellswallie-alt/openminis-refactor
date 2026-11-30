@@ -271,6 +271,9 @@ internal fun NavGraphBuilder.addBackupAndStorageRoutes(
             onMirrorCategoryClick = { category ->
                 navController.safeNavigate(Routes.mirrorCategoryDetail(category.key))
             },
+            onOpenPacketCapture = {
+                navController.safeNavigate(Routes.PACKET_CAPTURE)
+            },
         )
     }
 

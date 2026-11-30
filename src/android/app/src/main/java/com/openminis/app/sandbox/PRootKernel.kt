@@ -224,6 +224,16 @@ object PRootKernel {
         // the execve before it runs.
         installHandlerStubs(rootfsManager.rootfsDir)
 
+        // OpenMinis Next 2.5: auto-detect real Root (su / Sui / TempRoot) and
+        // install root-chroot helpers (host-exec, remount-rw, offload stubs).
+        com.openminis.app.sandbox.root.RootSandboxManager.probeSyncIfUnchecked(context)
+        com.openminis.app.sandbox.root.RootChrootEngine.installRootHelpers(
+            rootfsDir = rootfsManager.rootfsDir,
+            nativeLibDir = nativeLibDir,
+            offloadSocketName = NativeOffloadServer.socketName,
+            registeredHandlers = NativeOffloadServer.registeredHandlers,
+        )
+
         // T219-6: now that rootfs is on disk, materialize /var/minis/mounts/<name>
         // placeholder dirs that PRoot's `-b` needs as bind targets. The earlier
         // applyMountedFoldersSnapshot in MinisApp.onCreate ran before boot and
@@ -808,6 +818,16 @@ object PRootKernel {
                 val rest = linuxPath.removePrefix("/var/minis/")
                 Log.d(TAG, "legacy session resolve $linuxPath -> session $sid")
                 return File(filesDir, "minis-sessions/$sid/$rest")
+            }
+        }
+
+        // OpenMinis Next 2.5: in Root Sandbox mode, Android host paths
+        // (/system, /vendor, /data, /sdcard, /proc, /sys, /host/...) resolve
+        // directly to the real Android filesystem instead of Alpine rootfs.
+        if (com.openminis.app.sandbox.root.RootSandboxManager.isRootActive) {
+            val hostTarget = com.openminis.app.sandbox.root.RootPathResolver.resolveHostTargetPath(linuxPath)
+            if (hostTarget != null) {
+                return File(hostTarget)
             }
         }
 

@@ -77,6 +77,13 @@ internal fun NavGraphBuilder.addSettingsAndToolsRoutes(
             onTutorialClick = { navController.safeNavigate(Routes.TUTORIAL) },
             onMountedFoldersClick = { navController.safeNavigate(Routes.MOUNTED_FOLDERS) },
             onSharedFoldersClick = { navController.safeNavigate(Routes.SHARED_FOLDERS) },
+            onPacketCaptureClick = { navController.safeNavigate(Routes.PACKET_CAPTURE) },
+        )
+    }
+
+    composable(Routes.PACKET_CAPTURE) {
+        com.openminis.app.ui.capture.PacketCaptureScreen(
+            onBack = { navController.safePopBackStack() },
         )
     }
 

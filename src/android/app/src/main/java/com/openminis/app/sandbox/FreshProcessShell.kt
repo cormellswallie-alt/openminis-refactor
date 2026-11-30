@@ -252,13 +252,26 @@ internal class FreshProcessShell(
         Pair(output.toString(), exitCode)
     }
 
-    /** Build the argv and environment via [PRootLaunchSpec]. */
+    /** Build the argv and environment via [RootChrootEngine] (when rooted) or [PRootLaunchSpec]. */
     private fun spawn(command: String, envVars: Map<String, String>, statusGuestPath: String): Process {
-        val pb = PRootLaunchSpec.buildProcessBuilder(
+        val guestArgs = ForegroundCommandGroup.wrapForFreshProcess(command, statusGuestPath)
+        val rootPb = if (com.openminis.app.sandbox.root.RootSandboxManager.isRootActive) {
+            com.openminis.app.sandbox.root.RootChrootEngine.buildProcessBuilder(
+                context = context,
+                sessionId = sessionId,
+                sessionBindMounts = sessionBindMounts,
+                guestArgs = guestArgs,
+                extraEnv = envVars,
+                redirectErrorStream = !SEPARATE_STDERR,
+            )
+        } else {
+            null
+        }
+        val pb = rootPb ?: PRootLaunchSpec.buildProcessBuilder(
             context = context,
             sessionId = sessionId,
             sessionBindMounts = sessionBindMounts,
-            guestArgs = ForegroundCommandGroup.wrapForFreshProcess(command, statusGuestPath),
+            guestArgs = guestArgs,
             extraEnv = envVars,
             useNoSeccomp = useNoSeccomp,
             redirectErrorStream = !SEPARATE_STDERR,

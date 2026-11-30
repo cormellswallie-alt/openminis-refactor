@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Terminal
@@ -95,6 +96,7 @@ fun SettingsScreen(
     // the route yet.
     onSoulClick: () -> Unit = {},
     onPermissionsClick: () -> Unit = {},
+    onPacketCaptureClick: () -> Unit = {},
     onUsageClick: () -> Unit = {},
     onAppearanceClick: () -> Unit = {},
     onLogsClick: () -> Unit = {},
@@ -270,6 +272,14 @@ fun SettingsScreen(
                 title = stringResource(R.string.settings_section_permissions),
                 subtitle = stringResource(R.string.settings_permissions_subtitle),
                 onClick = onPermissionsClick,
+                showDivider = true,
+            )
+            SettingsRow(
+                icon = Icons.Outlined.Radar,
+                iconColor = Color(0xFFDC2626),
+                title = stringResource(R.string.settings_packet_capture_title),
+                subtitle = stringResource(R.string.settings_packet_capture_subtitle),
+                onClick = onPacketCaptureClick,
                 showDivider = false,
             )
         }

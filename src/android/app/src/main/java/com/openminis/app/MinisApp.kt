@@ -452,7 +452,13 @@ class MinisApp : Application(), ImageLoaderFactory {
         NativeOffloadServer.register("minis-sessions-cli", SessionsOffloadHandler(chatRepository))
         NativeOffloadServer.register("minis-scheduled", com.openminis.app.sandbox.offload.ScheduledTaskOffloadHandler(this))
         NativeOffloadServer.register("android-shizuku-cli", ShizukuOffloadHandler(this))
+        NativeOffloadServer.register(
+            com.openminis.app.sandbox.offload.RootSandboxOffloadHandler.NAME,
+            com.openminis.app.sandbox.offload.RootSandboxOffloadHandler(this),
+        )
         com.openminis.app.offload.ShizukuManager.init(this)
+        com.openminis.app.sandbox.root.RootSandboxManager.init(this)
+        com.openminis.app.capture.PacketCaptureManager.init(this)
 
         if (BuildConfig.DEV_TOOLS) {
             NativeOffloadServer.register("minis-debug", com.openminis.app.sandbox.offload.DebugOffloadHandler(this))

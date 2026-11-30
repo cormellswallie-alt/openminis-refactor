@@ -62,6 +62,7 @@ internal fun toolAccentColor(toolName: String): Color = when (toolName) {
     "ask_user" -> Color(0xFF6366F1)
     "update_steps" -> Color(0xFF0D9488)
     "finish_goal" -> Color(0xFF059669)
+    "packet_capture" -> Color(0xFFDC2626)
     "subagent_task", "delegate_task", "agent_status" -> HelperAccentStatic
     else -> Color(0xFF64748B)
 }
@@ -80,6 +81,7 @@ internal fun toolIconFor(toolName: String) = when (toolName) {
     "ask_user" -> Icons.Outlined.ChecklistRtl
     "update_steps" -> Icons.Outlined.ChecklistRtl
     "finish_goal" -> Icons.Default.Flag
+    "packet_capture" -> Icons.Default.Language
     "subagent_task", "delegate_task", "agent_status" -> Icons.Default.Groups
     else -> Icons.Default.Build
 }
@@ -126,6 +128,8 @@ internal fun toolDisplayName(toolName: String): String = when (toolName) {
     "web_search" -> "search"
     "ask_user" -> "questionnaire"
     "update_steps" -> "task checklist"
+    "finish_goal" -> "goal"
+    "packet_capture" -> "packet capture"
     "subagent_task", "delegate_task", "agent_status" -> "agent"
     else -> toolName
 }
@@ -143,6 +147,8 @@ internal fun toolTitleLabel(toolName: String): String = when (toolName) {
     "web_search" -> "Minis is using Search"
     "ask_user" -> "Minis is asking Questions"
     "update_steps" -> "Minis is updating Steps"
+    "finish_goal" -> "Minis is completing Goal"
+    "packet_capture" -> "Minis is capturing Traffic"
     "subagent_task", "delegate_task", "agent_status" -> "Minis is using an Agent"
     else -> "Minis is using ${toolDisplayName(toolName)}"
 }

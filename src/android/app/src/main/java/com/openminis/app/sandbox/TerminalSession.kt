@@ -411,8 +411,14 @@ class TerminalSession(private val context: Context) {
      * belongs to no chat, and saying so up front prevents "I saved it in the
      * terminal and the agent can't see it".
      */
-    private fun banner(sessionId: String?): String =
-        if (sessionId != null) {
+    private fun banner(sessionId: String?): String {
+        val rootSnap = com.openminis.app.sandbox.root.RootSandboxManager.snapshot.value
+        val rootPrefix = if (rootSnap.status == com.openminis.app.sandbox.root.SandboxRuntimeStatus.ACTIVE_ROOT) {
+            "\u001b[1;32m[Root Sandbox uid=0 · ${rootSnap.providerName}]\u001b[0m Full Android host mounted at /host, /system, /data, /sdcard (use `host-exec` / `remount-rw`).\r\n"
+        } else {
+            ""
+        }
+        val base = if (sessionId != null) {
             "\u001b[2m[Minis] /var/minis/{workspace,attachments,offloads,browser} are this chat's " +
                 "(session ${sessionId.take(8)}) — the agent in that chat sees the same files.\u001b[0m\r\n"
         } else {
@@ -420,9 +426,19 @@ class TerminalSession(private val context: Context) {
                 "any chat's workspace; open the terminal from a chat's menu to work in its files. " +
                 "Shared: /var/minis/{shared,memory,skills}.\u001b[0m\r\n"
         }
+        return rootPrefix + base
+    }
 
     private fun buildInteractiveCommand(sessionId: String?): List<String> {
         check(PRootKernel.isBooted) { "PRootKernel must be booted" }
+        val sessionMounts = SessionMounts.forContext(context, sessionId).mounts
+        if (com.openminis.app.sandbox.root.RootSandboxManager.isRootActive) {
+            com.openminis.app.sandbox.root.RootChrootEngine.buildInteractivePtyCommand(
+                context = context,
+                sessionId = sessionId,
+                sessionBindMounts = sessionMounts,
+            )?.let { return it }
+        }
         val rootfsManager = RootfsManager.getInstance(context)
         val cmd = mutableListOf<String>()
         cmd.add(rootfsManager.prootBinary.absolutePath)

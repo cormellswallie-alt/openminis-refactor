@@ -91,6 +91,46 @@ object FileWriteTool {
                 return ToolExecutionResult("Error: Content is not valid UTF-8", false, toolTitle = toolTitle)
             }
 
+            // OpenMinis Next 2.5: in Root Sandbox mode, route Android host/system
+            // paths (or paths non-writable by app uid) through RootFileBridge.
+            val rootActive = com.openminis.app.sandbox.root.RootSandboxManager.isRootActive
+            val needsRootBridge = rootActive && (
+                com.openminis.app.sandbox.root.RootPathResolver.isAndroidHostPath(path) ||
+                    (file.exists() && !file.canWrite()) ||
+                    (!file.exists() && file.parentFile?.let { it.exists() && !it.canWrite() } == true)
+            )
+            if (needsRootBridge) {
+                val previousContent = if (!append) {
+                    com.openminis.app.sandbox.root.RootFileBridge.readFullText(
+                        hostPath = file.absolutePath,
+                        maxBytes = 256 * 1024L,
+                    ).getOrNull()
+                } else {
+                    null
+                }
+                val writeResult = com.openminis.app.sandbox.root.RootFileBridge.writeText(
+                    hostPath = file.absolutePath,
+                    content = content,
+                    append = append,
+                    createDirs = true,
+                )
+                return writeResult.fold(
+                    onSuccess = { bytes ->
+                        val action = if (append) "Appended to" else if (previousContent != null) "Wrote" else "Created"
+                        val diffBlock = if (!append && previousContent != null) {
+                            val diff = UnifiedDiffGenerator.generate(path = path, before = previousContent, after = content)
+                            if (diff.unifiedText.isNotEmpty()) "\n\n${diff.unifiedText}" else ""
+                        } else {
+                            ""
+                        }
+                        ToolExecutionResult("$action $path ($bytes bytes, root)$diffBlock", true, toolTitle = toolTitle)
+                    },
+                    onFailure = { err ->
+                        ToolExecutionResult("Error writing file (root): ${err.message}", false, toolTitle = toolTitle)
+                    },
+                )
+            }
+
             // T123: mirror iOS AIChatViewModel L8339 — auto-create the
             // parent dir whenever it doesn't exist, regardless of the
             // create_dirs flag. Per-session subdirs (workspace, etc.) are

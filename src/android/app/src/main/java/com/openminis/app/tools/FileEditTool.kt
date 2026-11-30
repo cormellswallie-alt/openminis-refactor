@@ -69,11 +69,21 @@ object FileEditTool {
             val file = PRootKernel.resolveSessionHostPath(sessionId, path, context)
                 ?: return ToolExecutionResult("Error: Cannot resolve path: $path", false, toolTitle = toolTitle)
 
-            if (!file.exists()) {
-                return ToolExecutionResult("Error: File not found: $path", false, toolTitle = toolTitle)
-            }
+            val useRootBridge = com.openminis.app.sandbox.root.RootSandboxManager.isRootActive && (
+                com.openminis.app.sandbox.root.RootPathResolver.isAndroidHostPath(path) ||
+                    !file.exists() || !file.canRead() || !file.canWrite()
+            )
 
-            val content = file.readText()
+            val content = if (useRootBridge) {
+                com.openminis.app.sandbox.root.RootFileBridge.readFullText(file.absolutePath).getOrElse { err ->
+                    return ToolExecutionResult("Error reading file (root): ${err.message}", false, toolTitle = toolTitle)
+                }
+            } else {
+                if (!file.exists()) {
+                    return ToolExecutionResult("Error: File not found: $path", false, toolTitle = toolTitle)
+                }
+                file.readText()
+            }
 
             // Count occurrences
             var count = 0
@@ -103,7 +113,18 @@ object FileEditTool {
                 content.replaceFirst(oldString, newString)
             }
 
-            file.writeText(newContent)
+            if (useRootBridge) {
+                com.openminis.app.sandbox.root.RootFileBridge.writeText(
+                    hostPath = file.absolutePath,
+                    content = newContent,
+                    append = false,
+                    createDirs = false,
+                ).getOrElse { err ->
+                    return ToolExecutionResult("Error editing file (root): ${err.message}", false, toolTitle = toolTitle)
+                }
+            } else {
+                file.writeText(newContent)
+            }
             val replacements = if (replaceAll) count else 1
             val diff = UnifiedDiffGenerator.generate(path = path, before = content, after = newContent)
             val diffBlock = if (diff.unifiedText.isNotEmpty()) "\n\n${diff.unifiedText}" else ""

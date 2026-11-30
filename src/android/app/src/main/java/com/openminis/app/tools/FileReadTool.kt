@@ -55,6 +55,25 @@ object FileReadTool {
             val file = PRootKernel.resolveSessionHostPath(sessionId, path, context)
                 ?: return ToolExecutionResult("Error: Cannot resolve path: $path", false, toolTitle = toolTitle)
 
+            val requestedLines = if (args.has("lines")) args.optInt("lines") else null
+
+            // OpenMinis Next 2.5: in Root Sandbox mode, bridge Android host/system
+            // paths or unreadable files through RootFileBridge (uid=0).
+            if (com.openminis.app.sandbox.root.RootSandboxManager.isRootActive &&
+                (com.openminis.app.sandbox.root.RootPathResolver.isAndroidHostPath(path) ||
+                    !file.exists() || !file.canRead())
+            ) {
+                return com.openminis.app.sandbox.root.RootFileBridge.readFileSlice(
+                    hostPath = file.absolutePath,
+                    displayPath = path,
+                    offset = offset,
+                    requestedLines = requestedLines,
+                    maxLength = maxLength,
+                    direction = direction,
+                    toolTitle = toolTitle,
+                )
+            }
+
             if (!file.exists()) {
                 return ToolExecutionResult("Error: File not found: $path", false, toolTitle = toolTitle)
             }
@@ -63,7 +82,6 @@ object FileReadTool {
                 return ToolExecutionResult("Error: Path is a directory: $path", false, toolTitle = toolTitle)
             }
 
-            val requestedLines = if (args.has("lines")) args.optInt("lines") else null
             readFileSlice(
                 file = file,
                 displayPath = path,

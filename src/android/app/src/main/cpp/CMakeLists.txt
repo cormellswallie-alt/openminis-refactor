@@ -18,7 +18,11 @@ target_include_directories(jieba_jni PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/cppjieba/include
 )
 
+# OpenMinis Next 2.5: JNI SO_ORIGINAL_DST lookup for transparent iptables MITM capture.
+add_library(minis_capture_jni SHARED minis_capture_jni.c)
+
 find_library(log-lib log)
 target_link_libraries(pty_bridge ${log-lib})
 target_link_libraries(minis_crash_handler ${log-lib})
 target_link_libraries(jieba_jni ${log-lib})
+target_link_libraries(minis_capture_jni ${log-lib})

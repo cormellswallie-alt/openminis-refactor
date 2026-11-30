@@ -79,6 +79,9 @@ object AgentTools {
         if (!isHelper && goalActive) {
             add(FinishGoalTool.definition)
         }
+        if (!isHelper && com.openminis.app.sandbox.root.RootSandboxManager.isRootActive) {
+            add(PacketCaptureTool.definition())
+        }
         if (memoryEnabled) {
             if (!isHelper) add(memoryWriteDefinition())
             add(memoryGetDefinition())

@@ -2429,4 +2429,8 @@
     <string name="tutorial_reset_filters">Clear search &amp; filters</string>
     <string name="tutorial_section_what">What it does</string>
     <string name="tutorial_section_how">How to use</string>
+
+    <!-- Root Sandbox & Real Packet Capture (Next 2.5) -->
+    <string name="settings_packet_capture_title">Real Packet Capture (Root)</string>
+    <string name="settings_packet_capture_subtitle">L3/L4 raw PCAP capture &amp; iptables transparent HTTPS MITM decryption</string>
 </resources>

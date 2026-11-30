@@ -112,6 +112,23 @@ object FileSearchTool {
             val root = PRootKernel.resolveSessionHostPath(sessionId, rawPath, context)
                 ?: return ToolExecutionResult("Error: Cannot resolve path: $rawPath", false, toolTitle = toolTitle)
 
+            if (com.openminis.app.sandbox.root.RootSandboxManager.isRootActive &&
+                (com.openminis.app.sandbox.root.RootPathResolver.isAndroidHostPath(rawPath) ||
+                    !root.exists() || !root.canRead())
+            ) {
+                return com.openminis.app.sandbox.root.RootFileBridge.searchFiles(
+                    hostPath = root.absolutePath,
+                    displayRoot = rawPath,
+                    glob = glob,
+                    pattern = pattern,
+                    ignoreCase = ignoreCase,
+                    literal = literal,
+                    includeHidden = includeHidden,
+                    maxResults = maxResults,
+                    toolTitle = toolTitle,
+                )
+            }
+
             searchOnDisk(
                 root = root,
                 displayRoot = rawPath,

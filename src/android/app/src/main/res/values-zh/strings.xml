@@ -2235,4 +2235,8 @@
     <string name="tutorial_reset_filters">清空搜索与筛选</string>
     <string name="tutorial_section_what">功能作用</string>
     <string name="tutorial_section_how">使用方法</string>
+
+    <!-- Root Sandbox & Real Packet Capture (Next 2.5) -->
+    <string name="settings_packet_capture_title">真抓包中心（Root）</string>
+    <string name="settings_packet_capture_subtitle">底层网卡 PCAP 抓包与 iptables 透明 HTTPS 明文解密抓包</string>
 </resources>
