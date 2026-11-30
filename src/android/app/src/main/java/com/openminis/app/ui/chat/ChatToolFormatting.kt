@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.outlined.ChecklistRtl
+import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import java.text.SimpleDateFormat
@@ -81,7 +82,7 @@ internal fun toolIconFor(toolName: String) = when (toolName) {
     "ask_user" -> Icons.Outlined.ChecklistRtl
     "update_steps" -> Icons.Outlined.ChecklistRtl
     "finish_goal" -> Icons.Default.Flag
-    "packet_capture" -> Icons.Default.Language
+    "packet_capture" -> Icons.Outlined.Radar
     "subagent_task", "delegate_task", "agent_status" -> Icons.Default.Groups
     else -> Icons.Default.Build
 }
@@ -101,6 +102,7 @@ internal fun toolIconResFor(toolName: String?): Int = when (toolName) {
     "ask_user" -> R.drawable.ic_tool_questionnaire
     "update_steps" -> R.drawable.ic_tool_questionnaire
     "finish_goal" -> R.drawable.ic_tool_questionnaire
+    "packet_capture" -> R.drawable.ic_tool_packet_capture
     "subagent_task", "delegate_task", "agent_status" -> R.drawable.ic_tool_groups
     else -> R.drawable.ic_tool_build
 }

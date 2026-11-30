@@ -58,7 +58,7 @@ object RootSandboxPromptBuilder {
     /** Optional `packet_capture` tool bullet when Root Sandbox is active for primary sessions. */
     fun packetCaptureToolBullet(snapshot: RootSandboxSnapshot, isHelper: Boolean): String {
         if (isHelper || !isRootActive(snapshot)) return ""
-        return "\n- packet_capture: Real root network capture tool (does NOT occupy Android's VPN slot). Supports L3/L4 raw interface PCAP capture (`start_pcap` on any/wlan0/rmnet_data0/tun0/lo with port/host/proto/BPF/package filters -> Wireshark `.pcap`) and L7 transparent HTTP/HTTPS decryption (`install_ca` + `start_mitm` via loop-safe iptables NAT redirect -> decrypted request/response headers, bodies & cURL). Inspect results with `inspect`; artifacts are stored under `/var/minis/shared/captures/`."
+        return "\n- packet_capture: Real root network capture tool (does NOT occupy Android's VPN slot). For quick timed capture in ONE call, use `action='capture', mode='mitm'|'pcap'|'both', duration_sec=8` (starts, waits, stops & returns flows/packets). For continuous capture, use `start_mitm` (auto-installs System CA + QUIC UDP/443 downgrade) or `start_pcap` (built-in AF_PACKET capturer with domain/port/proto/BPF support) -> `inspect` (`flow_id` for full headers/body/cURL) -> `stop`. Artifacts live under `/var/minis/shared/captures/`."
     }
 
     /** Network & ICMP guideline replacing the PRoot-only `ping` hang warning when rooted. */
@@ -116,8 +116,8 @@ object RootSandboxPromptBuilder {
             append("3. System partition modification & native host commands: Read-only partitions (e.g. `/system`, `/vendor`, `/product`) require `remount-rw [path]` (or `android-root-cli remount-rw [path]`) before writing — on Android 10+ dynamic EROFS partitions where physical blocks are read-only, use overlayfs/tmpfs or Magisk/KernelSU modules as indicated. Use `host-exec <cmd>` (or `android-root-cli host-exec <cmd>`) when running native Android Bionic commands (`am`, `pm`, `dumpsys`, `iptables`, `ip`, `getprop`, `setprop`, `logcat`) in the host namespace.\n")
             if (!isHelper) {
                 append("4. Unrestricted networking & Real Packet Capture: ICMP (`ping`), raw sockets, `tcpdump`, `ip`, `ss`, and `iptables` all work natively. Use the `packet_capture` tool for two-layer real capture without occupying Android's VPN slot:\n")
-                append("   - L3/L4 raw PCAP (`start_pcap`): captures real packets on `any`/`wlan0`/`rmnet_data0`/`tun0`/`lo` with port/host/proto/BPF/package filtering and writes standard Wireshark `.pcap` files to `/var/minis/shared/captures/<session>/`.\n")
-                append("   - L7 transparent HTTP/HTTPS decryption (`install_ca` + `start_mitm` + `inspect`): systemlessly installs the OpenMinis Root CA into Android's system trust store (Android 8–13 & Android 14+ Conscrypt APEX) and uses a loop-safe `iptables` NAT chain (`OPENMINIS_MITM`) to decrypt live HTTP/HTTPS headers, bodies, and export cURL commands.\n")
+                append("   - One-shot timed capture (fastest, 1 call): `packet_capture(action='capture', mode='mitm'|'pcap'|'both', duration_sec=8)` automatically captures, cleans up `iptables`, and returns decrypted flows / packet summaries.\n")
+                append("   - Continuous background capture: `start_pcap` (L3/L4 raw PCAP -> `/var/minis/shared/captures/<session>/capture.pcap`) or `start_mitm` (L7 transparent HTTP/HTTPS decryption via loop-safe `OPENMINIS_MITM` iptables chain with auto System CA + QUIC UDP/443 fallback -> `flows.jsonl`), then `inspect` (`flow_id` for full headers/body/cURL) and `stop`.\n")
             } else {
                 append("4. Unrestricted networking: ICMP (`ping`), raw sockets, `ip`, `ss`, and `iptables` work natively inside this root chroot.\n")
             }

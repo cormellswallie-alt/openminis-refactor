@@ -169,6 +169,20 @@ class PacketCaptureCoreTest {
         assertTrue(cleanup.contains("-D OUTPUT -j OPENMINIS_MITM"))
         assertTrue(cleanup.contains("-F OPENMINIS_MITM"))
         assertTrue(cleanup.contains("-X OPENMINIS_MITM"))
+        assertTrue(cleanup.contains("-D OUTPUT -j OPENMINIS_MITM_QUIC"))
+        assertTrue(cleanup.contains("-F OPENMINIS_MITM_QUIC"))
+        assertTrue(cleanup.contains("-X OPENMINIS_MITM_QUIC"))
+
+        // QUIC UDP/443 downgrade rule present when port 443 is intercepted, absent otherwise
+        assertTrue(targeted.contains("OPENMINIS_MITM_QUIC"))
+        assertTrue(targeted.contains("-p udp -m owner --uid-owner 10456 --dport 443 -j REJECT"))
+        val httpOnly = IptablesRedirector.buildInstallScript(
+            proxyPort = 18443,
+            myUid = 10123,
+            ports = listOf(80, 8080),
+            targetUid = -1,
+        )
+        assertFalse(httpOnly.contains("--dport 443 -j REJECT"))
     }
 
     // -------------------------------------------------------------------------
@@ -345,6 +359,87 @@ class PacketCaptureCoreTest {
         assertEquals(42, parsedUdp.length)
 
         assertNull(PcapCaptureRunner.parseTcpdumpLine("listening on any, link-type LINUX_SLL", seq = 9L))
+    }
+
+    @Test
+    fun pcapCaptureRunner_translatesSimpleBpfAndRejectsComplexBpf() {
+        assertEquals(
+            PcapCaptureRunner.SimpleBpfTranslation(protocol = "tcp", port = 443, host = ""),
+            PcapCaptureRunner.translateSimpleBpfToFilters("tcp port 443"),
+        )
+        assertEquals(
+            PcapCaptureRunner.SimpleBpfTranslation(protocol = "udp", port = 53, host = "8.8.8.8"),
+            PcapCaptureRunner.translateSimpleBpfToFilters("(udp and dst port 53 and host 8.8.8.8)"),
+        )
+        assertEquals(
+            PcapCaptureRunner.SimpleBpfTranslation(protocol = "icmp", port = 0, host = ""),
+            PcapCaptureRunner.translateSimpleBpfToFilters("icmp6"),
+        )
+        assertNull(PcapCaptureRunner.translateSimpleBpfToFilters("port 80 or port 443"))
+        assertNull(PcapCaptureRunner.translateSimpleBpfToFilters("not port 22"))
+        assertNull(PcapCaptureRunner.translateSimpleBpfToFilters("net 10.0.0.0/8"))
+    }
+
+    // -------------------------------------------------------------------------
+    // PacketCaptureTool action & argument compatibility parsers
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun packetCaptureTool_normalizesActionAliasesAndInfersMissingAction() {
+        val t = com.openminis.app.tools.PacketCaptureTool
+        assertEquals("capture", t.normalizeAction(org.json.JSONObject("""{"action":"capture"}""")).action)
+        assertEquals("capture", t.normalizeAction(org.json.JSONObject("""{"action":"one-shot"}""")).action)
+        assertEquals("pcap", t.normalizeAction(org.json.JSONObject("""{"action":"capture_pcap"}""")).implicitMode)
+        assertEquals("mitm", t.normalizeAction(org.json.JSONObject("""{"action":"capture_https"}""")).implicitMode)
+        assertEquals("start", t.normalizeAction(org.json.JSONObject("""{"action":"start_capture"}""")).action)
+        assertEquals("start_mitm", t.normalizeAction(org.json.JSONObject("""{"action":"https"}""")).action)
+        assertEquals("start_pcap", t.normalizeAction(org.json.JSONObject("""{"action":"tcpdump"}""")).action)
+
+        val stopMitm = t.normalizeAction(org.json.JSONObject("""{"action":"stop_mitm"}"""))
+        assertEquals("stop", stopMitm.action)
+        assertEquals("mitm", stopMitm.implicitMode)
+
+        val flowsAlias = t.normalizeAction(org.json.JSONObject("""{"action":"get_flows"}"""))
+        assertEquals("inspect", flowsAlias.action)
+        assertEquals("flows", flowsAlias.implicitTarget)
+
+        val packetsAlias = t.normalizeAction(org.json.JSONObject("""{"action":"list_packets"}"""))
+        assertEquals("inspect", packetsAlias.action)
+        assertEquals("packets", packetsAlias.implicitTarget)
+
+        val inferredFlowDetail = t.normalizeAction(org.json.JSONObject("""{"flow_id":"12"}"""))
+        assertEquals("inspect", inferredFlowDetail.action)
+        assertEquals("flow_detail", inferredFlowDetail.implicitTarget)
+
+        val inferredCapture = t.normalizeAction(org.json.JSONObject("""{"duration":"10s"}"""))
+        assertEquals("capture", inferredCapture.action)
+
+        val inferredStatus = t.normalizeAction(org.json.JSONObject("""{}"""))
+        assertEquals("status", inferredStatus.action)
+    }
+
+    @Test
+    fun packetCaptureTool_parsesFlexibleNumericStringAndPortVariants() {
+        val t = com.openminis.app.tools.PacketCaptureTool
+        val args = org.json.JSONObject(
+            """{"duration":"12s","id":"#42","ports":"80, 443, 8443","wait":"true","interface":"wlan0"}""",
+        )
+        assertEquals(12, t.parseIntFlexible(args, listOf("duration_sec", "duration"), 0))
+        assertEquals(42L, t.parseLongFlexible(args, listOf("flow_id", "id"), -1L))
+        assertEquals(listOf(80, 443, 8443), t.parsePortsFlexible(args))
+        assertTrue(t.parseBoolFlexible(args, listOf("wait"), false))
+        assertEquals("wlan0", t.parseStringFlexible(args, listOf("iface", "interface"), "any"))
+
+        val singlePortArgs = org.json.JSONObject("""{"ports": 8080}""")
+        assertEquals(listOf(8080), t.parsePortsFlexible(singlePortArgs))
+
+        val stringArrayPorts = org.json.JSONObject("""{"ports": ["80", "443", "9090"]}""")
+        assertEquals(listOf(80, 443, 9090), t.parsePortsFlexible(stringArrayPorts))
+
+        assertEquals("udp" to 53, t.normalizeProtocol("dns"))
+        assertEquals("icmp" to 0, t.normalizeProtocol("ping"))
+        assertEquals("mitm", t.normalizeMode("https"))
+        assertEquals("pcap", t.normalizeMode("raw"))
     }
 
     // -------------------------------------------------------------------------

@@ -9,6 +9,7 @@ import com.openminis.app.sandbox.root.RootSandboxManager
 object IptablesRedirector {
 
     const val CHAIN_NAME = "OPENMINIS_MITM"
+    const val QUIC_CHAIN_NAME = "OPENMINIS_MITM_QUIC"
 
     internal fun buildInstallScript(
         proxyPort: Int,
@@ -22,14 +23,18 @@ object IptablesRedirector {
 
         val sb = StringBuilder()
         sb.appendLine("set -e")
+        sb.appendLine("export PATH=\"/system/bin:/vendor/bin:/sbin:/system/xbin:\$PATH\"")
         sb.appendLine("IPT=\"iptables\"")
         sb.appendLine("if iptables -w -t nat -L >/dev/null 2>&1; then IPT=\"iptables -w\"; fi")
-        sb.appendLine("# Always clean any previous chain first (idempotent)")
+        sb.appendLine("# Always clean any previous chains first (idempotent)")
         sb.appendLine("while \$IPT -t nat -D OUTPUT -j $CHAIN_NAME 2>/dev/null; do :; done")
         sb.appendLine("\$IPT -t nat -F $CHAIN_NAME 2>/dev/null || true")
         sb.appendLine("\$IPT -t nat -X $CHAIN_NAME 2>/dev/null || true")
+        sb.appendLine("while \$IPT -t filter -D OUTPUT -j $QUIC_CHAIN_NAME 2>/dev/null; do :; done")
+        sb.appendLine("\$IPT -t filter -F $QUIC_CHAIN_NAME 2>/dev/null || true")
+        sb.appendLine("\$IPT -t filter -X $QUIC_CHAIN_NAME 2>/dev/null || true")
         sb.appendLine()
-        sb.appendLine("# Build fresh $CHAIN_NAME chain")
+        sb.appendLine("# Build fresh $CHAIN_NAME NAT chain")
         sb.appendLine("\$IPT -t nat -N $CHAIN_NAME")
         sb.appendLine("\$IPT -t nat -A $CHAIN_NAME -d 127.0.0.0/8 -j RETURN")
         if (myUid >= 0) {
@@ -42,15 +47,31 @@ object IptablesRedirector {
             )
         }
         sb.appendLine("\$IPT -t nat -I OUTPUT 1 -j $CHAIN_NAME")
+        if (443 in validPorts) {
+            sb.appendLine()
+            sb.appendLine("# Best-effort UDP/443 QUIC fallback so HTTP/3 clients downgrade to TCP HTTPS for MITM")
+            sb.appendLine("if \$IPT -t filter -N $QUIC_CHAIN_NAME 2>/dev/null; then")
+            sb.appendLine("  \$IPT -t filter -A $QUIC_CHAIN_NAME -d 127.0.0.0/8 -j RETURN 2>/dev/null || true")
+            if (myUid >= 0) {
+                sb.appendLine("  \$IPT -t filter -A $QUIC_CHAIN_NAME -m owner --uid-owner $myUid -j RETURN 2>/dev/null || true")
+            }
+            sb.appendLine("  \$IPT -t filter -A $QUIC_CHAIN_NAME -p udp ${uidMatch}--dport 443 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null || \$IPT -t filter -A $QUIC_CHAIN_NAME -p udp ${uidMatch}--dport 443 -j DROP 2>/dev/null || true")
+            sb.appendLine("  \$IPT -t filter -I OUTPUT 1 -j $QUIC_CHAIN_NAME 2>/dev/null || true")
+            sb.appendLine("fi")
+        }
         return sb.toString()
     }
 
     internal fun buildCleanupScript(): String = buildString {
+        appendLine("export PATH=\"/system/bin:/vendor/bin:/sbin:/system/xbin:\$PATH\"")
         appendLine("IPT=\"iptables\"")
         appendLine("if iptables -w -t nat -L >/dev/null 2>&1; then IPT=\"iptables -w\"; fi")
         appendLine("while \$IPT -t nat -D OUTPUT -j $CHAIN_NAME 2>/dev/null; do :; done")
         appendLine("\$IPT -t nat -F $CHAIN_NAME 2>/dev/null || true")
         appendLine("\$IPT -t nat -X $CHAIN_NAME 2>/dev/null || true")
+        appendLine("while \$IPT -t filter -D OUTPUT -j $QUIC_CHAIN_NAME 2>/dev/null; do :; done")
+        appendLine("\$IPT -t filter -F $QUIC_CHAIN_NAME 2>/dev/null || true")
+        appendLine("\$IPT -t filter -X $QUIC_CHAIN_NAME 2>/dev/null || true")
         appendLine("exit 0")
     }
 

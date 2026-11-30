@@ -147,7 +147,8 @@ object CaptureSocketBridge {
  */
 object SocketUidResolver {
 
-    private const val TABLE_CACHE_TTL_MS = 150L
+    private const val TABLE_CACHE_TTL_MS = 300L
+    private const val ROOT_REFRESH_MIN_INTERVAL_MS = 1000L
     private val procNetPaths = listOf(
         "/proc/net/tcp",
         "/proc/net/tcp6",
@@ -157,6 +158,7 @@ object SocketUidResolver {
 
     private val tableLock = Any()
     private val lastRefreshMs = AtomicLong(0L)
+    private val lastRootRefreshMs = AtomicLong(0L)
     @Volatile
     private var tcpPortToUid: Map<Int, Int> = emptyMap()
     @Volatile
@@ -257,6 +259,7 @@ object SocketUidResolver {
         tcpPortToUid = emptyMap()
         udpPortToUid = emptyMap()
         lastRefreshMs.set(0L)
+        lastRootRefreshMs.set(0L)
     }
 
     private fun refreshTables(force: Boolean) {
@@ -268,13 +271,24 @@ object SocketUidResolver {
             val udpMap = HashMap<Int, Int>(64)
 
             val directSucceeded = readProcNetDirectly(tcpMap, udpMap)
-            if (!directSucceeded && RootSandboxManager.isRootActive) {
-                readProcNetViaRoot(tcpMap, udpMap)
+            if (directSucceeded) {
+                tcpPortToUid = tcpMap
+                udpPortToUid = udpMap
+                lastRefreshMs.set(System.currentTimeMillis())
+                return
             }
 
-            tcpPortToUid = tcpMap
-            udpPortToUid = udpMap
-            lastRefreshMs.set(System.currentTimeMillis())
+            // Never spawn `su` on every packet cache miss; enforce a strict cooldown
+            // so the PCAP reader thread stays responsive and never drops packets.
+            if (RootSandboxManager.isRootActive && (now - lastRootRefreshMs.get()) >= ROOT_REFRESH_MIN_INTERVAL_MS) {
+                lastRootRefreshMs.set(now)
+                readProcNetViaRoot(tcpMap, udpMap)
+                if (tcpMap.isNotEmpty() || udpMap.isNotEmpty()) {
+                    tcpPortToUid = tcpMap
+                    udpPortToUid = udpMap
+                }
+                lastRefreshMs.set(System.currentTimeMillis())
+            }
         }
     }
 

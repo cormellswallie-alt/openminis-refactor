@@ -200,6 +200,8 @@ object ChatPayloadCodec {
         "web_search" -> "Search Web"
         "ask_user" -> "Ask User"
         "update_steps" -> "Task Checklist"
+        "finish_goal" -> "Finish Goal"
+        "packet_capture" -> "Packet Capture"
         else -> toolName
             .split('_')
             .filter { it.isNotEmpty() }

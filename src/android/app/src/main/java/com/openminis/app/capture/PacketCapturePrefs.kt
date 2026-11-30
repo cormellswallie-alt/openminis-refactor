@@ -18,7 +18,7 @@ data class PacketCaptureSettings(
     val defaultMitmPorts: List<Int> = listOf(80, 443),
     val defaultPackageFilter: String = "",
     val defaultMaxPackets: Int = 5000,
-    val autoInstallCaOnMitm: Boolean = false,
+    val autoInstallCaOnMitm: Boolean = true,
     val autoCleanupIptablesOnStop: Boolean = true,
 )
 
@@ -58,7 +58,7 @@ object PacketCapturePrefs {
             defaultMitmPorts = ports,
             defaultPackageFilter = p.getString(KEY_DEFAULT_PACKAGE, "")?.trim().orEmpty(),
             defaultMaxPackets = p.getInt(KEY_DEFAULT_MAX_PACKETS, 5000).coerceIn(100, 100_000),
-            autoInstallCaOnMitm = p.getBoolean(KEY_AUTO_INSTALL_CA, false),
+            autoInstallCaOnMitm = p.getBoolean(KEY_AUTO_INSTALL_CA, true),
             autoCleanupIptablesOnStop = p.getBoolean(KEY_AUTO_CLEANUP_IPTABLES, true),
         )
     }

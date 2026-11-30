@@ -152,12 +152,35 @@ object PacketCaptureManager {
         return status
     }
 
-    fun startPcap(config: PcapCaptureConfig = PcapCaptureConfig()): Result<PacketCaptureState> {
+    @Volatile
+    private var lastPcapBackend: String = "libminis_pcap.so"
+
+    @Volatile
+    private var lastPcapNote: String = ""
+
+    @Volatile
+    private var lastPcapRawCount: Long = 0L
+
+    fun getLastPcapDiagnostics(): Triple<String, String, Long> =
+        Triple(lastPcapBackend, lastPcapNote, pcapRunner?.rawObservedCount ?: lastPcapRawCount)
+
+    fun awaitPcapFinish(timeoutMs: Long): Boolean =
+        pcapRunner?.awaitFinish(timeoutMs) ?: true
+
+    fun startPcap(
+        config: PcapCaptureConfig = PcapCaptureConfig(),
+        replaceIfRunning: Boolean = true,
+    ): Result<PacketCaptureState> {
         synchronized(lifecycleLock) {
             val ctx = appContext
                 ?: return Result.failure(IllegalStateException("PacketCaptureManager.init(context) not called"))
             if (pcapRunner?.isRunning == true) {
-                return Result.failure(IllegalStateException("PCAP capture is already running"))
+                if (replaceIfRunning) {
+                    pcapRunner?.stop()
+                    pcapRunner = null
+                } else {
+                    return Result.failure(IllegalStateException("PCAP capture is already running"))
+                }
             }
             if (!RootSandboxManager.isRootActive) {
                 val err = "Root access is required for L3/L4 PCAP capture"
@@ -173,15 +196,26 @@ object PacketCaptureManager {
             }
             val effectiveConfig = config.copy(targetUid = effectiveUid)
 
+            // Clear stale packet ring when starting a fresh PCAP run so inspect returns current session packets.
+            synchronized(bufferLock) {
+                packetRing.clear()
+                totalPacketCount.set(0L)
+            }
+            lastPcapRawCount = 0L
+
             val (sessionId, sessionDir) = ensureActiveSessionDir(ctx)
             val pcapFile = File(sessionDir, "capture.pcap")
 
+            lateinit var runnerRef: PcapCaptureRunner
             val runner = PcapCaptureRunner(
                 context = ctx,
                 onPacket = { pkt -> recordPacket(pkt) },
                 onStopped = { error ->
                     synchronized(lifecycleLock) {
-                        pcapRunner = null
+                        lastPcapRawCount = runnerRef.rawObservedCount
+                        if (pcapRunner === runnerRef) {
+                            pcapRunner = null
+                        }
                         _state.value = _state.value.copy(
                             pcapRunning = false,
                             activePcapConfig = null,
@@ -190,6 +224,7 @@ object PacketCaptureManager {
                     }
                 },
             )
+            runnerRef = runner
 
             val startRes = runner.start(effectiveConfig, pcapFile)
             if (startRes.isFailure) {
@@ -199,11 +234,15 @@ object PacketCaptureManager {
             }
 
             pcapRunner = runner
+            lastPcapBackend = runner.activeBackend
+            lastPcapNote = runner.startupNote
             val nextState = _state.value.copy(
                 pcapRunning = true,
                 sessionId = sessionId,
                 sessionDir = sessionDir.absolutePath,
                 pcapPath = pcapFile.absolutePath,
+                packetCount = 0L,
+                packets = emptyList(),
                 activePcapConfig = effectiveConfig,
                 lastError = null,
             )
@@ -212,12 +251,22 @@ object PacketCaptureManager {
         }
     }
 
-    fun startMitm(config: MitmCaptureConfig = MitmCaptureConfig()): Result<PacketCaptureState> {
+    fun startMitm(
+        config: MitmCaptureConfig = MitmCaptureConfig(),
+        replaceIfRunning: Boolean = true,
+    ): Result<PacketCaptureState> {
         synchronized(lifecycleLock) {
             val ctx = appContext
                 ?: return Result.failure(IllegalStateException("PacketCaptureManager.init(context) not called"))
             if (mitmServer?.isRunning == true) {
-                return Result.failure(IllegalStateException("MITM proxy is already running"))
+                if (replaceIfRunning) {
+                    IptablesRedirector.cleanup()
+                    mitmServer?.stop()
+                    mitmServer = null
+                    closeFlowWriter()
+                } else {
+                    return Result.failure(IllegalStateException("MITM proxy is already running"))
+                }
             }
             if (!RootSandboxManager.isRootActive) {
                 val err = "Root access is required for transparent iptables MITM capture"
@@ -230,6 +279,12 @@ object PacketCaptureManager {
                 val err = "Package not found: ${config.packageName}"
                 _state.value = _state.value.copy(lastError = err)
                 return Result.failure(IllegalArgumentException(err))
+            }
+
+            // Clear stale flow ring so inspect returns fresh HTTP/HTTPS flows for this session.
+            synchronized(bufferLock) {
+                flowRing.clear()
+                totalFlowCount.set(0L)
             }
 
             val validPorts = config.ports.filter { it in 1..65535 }.distinct().ifEmpty { listOf(80, 443) }
@@ -286,6 +341,8 @@ object PacketCaptureManager {
                 sessionId = sessionId,
                 sessionDir = sessionDir.absolutePath,
                 flowsPath = flowsFile.absolutePath,
+                flowCount = 0L,
+                flows = emptyList(),
                 caStatus = caStatus,
                 activeMitmConfig = effectiveConfig,
                 lastError = null,
