@@ -7,6 +7,7 @@ import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
@@ -60,6 +61,7 @@ internal fun toolAccentColor(toolName: String): Color = when (toolName) {
     "web_search" -> Color(0xFF06B6D4)
     "ask_user" -> Color(0xFF6366F1)
     "update_steps" -> Color(0xFF0D9488)
+    "finish_goal" -> Color(0xFF059669)
     "subagent_task", "delegate_task", "agent_status" -> HelperAccentStatic
     else -> Color(0xFF64748B)
 }
@@ -77,6 +79,7 @@ internal fun toolIconFor(toolName: String) = when (toolName) {
     "web_search" -> Icons.Default.Search
     "ask_user" -> Icons.Outlined.ChecklistRtl
     "update_steps" -> Icons.Outlined.ChecklistRtl
+    "finish_goal" -> Icons.Default.Flag
     "subagent_task", "delegate_task", "agent_status" -> Icons.Default.Groups
     else -> Icons.Default.Build
 }
@@ -95,6 +98,7 @@ internal fun toolIconResFor(toolName: String?): Int = when (toolName) {
     "web_search" -> R.drawable.ic_tool_search
     "ask_user" -> R.drawable.ic_tool_questionnaire
     "update_steps" -> R.drawable.ic_tool_questionnaire
+    "finish_goal" -> R.drawable.ic_tool_questionnaire
     "subagent_task", "delegate_task", "agent_status" -> R.drawable.ic_tool_groups
     else -> R.drawable.ic_tool_build
 }

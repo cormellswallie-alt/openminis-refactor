@@ -71,6 +71,28 @@ enum FeatureTutorialCatalog {
             keywords: ["siliconflow", "硅基流动", "deepseek", "openai", "claude", "gemini", "api", "key", "base url", "配置", "模型", "新手"]
         ),
         FeatureTutorialItem(
+            id: "goal-mode",
+            category: .agentWorkflow,
+            icon: "flag.fill",
+            titleZh: "自主目标模式（/goal）长程自检执行",
+            titleEn: "Autonomous Goal Mode (/goal)",
+            summaryZh: "参考 Antigravity 的 /goal 模式：拦截提前停机，自动自检并基于真实文件/测试证据验收完成。",
+            summaryEn: "Ported from Antigravity's /goal mode: intercepts premature stops and runs until every deliverable is verified with concrete evidence.",
+            stepsZh: [
+                "在聊天框输入 /goal 加上明确目标与验收标准（如编译通过、所有单测绿灯）并发送。",
+                "输入栏上方会出现「目标运行中」指示条，实时展示耗时与自检续跑次数；点击可打开目标历史与验收证据列表。",
+                "支持 /goal status 查看进度、/goal cancel 或点击横幅关闭按钮随时取消，或直接告诉 AI 停止当前目标。"
+            ],
+            stepsEn: [
+                "Type /goal followed by your objective and verifiable completion criteria and press Send.",
+                "Watch live elapsed time and self-audit continuation counts in the Active Goal banner above the composer; tap to view goal history & evidence.",
+                "Stop anytime with the banner cancel button, /goal cancel, or a follow-up message asking the agent to stop."
+            ],
+            tipZh: "先用 /plan 确认方案，再切回常规模式用 /goal 一口气自主完成开发与测试验收。",
+            tipEn: "Combine /plan first to align on the architecture, then hand the approved plan to /goal.",
+            keywords: ["goal", "/goal", "目标", "自主", "长程", "自检", "验收", "finish_goal", "antigravity", "overnight"]
+        ),
+        FeatureTutorialItem(
             id: "plan-mode",
             category: .agentWorkflow,
             icon: "map.fill",

@@ -93,6 +93,7 @@ object ChatSystemPromptAssembler {
         memoryRepository: MemoryRepository?,
         fsSessionId: String = activeSessionId,
         executionMode: AgentExecutionMode = AgentExecutionMode.CODE,
+        activeGoal: com.openminis.app.agent.GoalModeEngine.GoalRecord? = null,
     ): String {
         val isHelper = helperConfig != null
         val today = LocalDate.now()
@@ -338,6 +339,9 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
                         "- Inspect the codebase thoroughly using read-only tools (`repo_map`, `file_search`, `file_read`, read-only shell) and present a clear, actionable step-by-step plan covering affected files, exact changes, risks, and verification steps.\n" +
                         "- Do not attempt to write files until the user switches back to Code mode or taps Approve & Execute.",
                 )
+            }
+            if (!isHelper && activeGoal != null && activeGoal.isActive) {
+                append(com.openminis.app.agent.GoalModeEngine.buildSystemPromptFragment(activeGoal))
             }
         }
     }

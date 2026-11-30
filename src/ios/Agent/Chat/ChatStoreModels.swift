@@ -537,7 +537,8 @@ struct RawMessage: Identifiable, Codable, Hashable {
 
     static func isInternalUserNudgeText(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return internalUserNudgeTexts.contains { trimmed == $0 }
+        if internalUserNudgeTexts.contains(where: { trimmed == $0 }) { return true }
+        return trimmed.hasPrefix("<system-reminder>[GOAL_STOP_HOOK]") && trimmed.hasSuffix("</system-reminder>")
     }
 
     /// True when `text` is any known internal-bridge string. Shared by

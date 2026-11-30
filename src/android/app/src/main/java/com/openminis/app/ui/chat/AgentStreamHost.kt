@@ -136,6 +136,9 @@ internal interface AgentStreamHost {
     fun finalizeAtTurnLimit(assistantId: String, text: String, blocks: List<AssistantBlock>)
     fun generateSessionTitleIfNeeded()
     fun isDelegationMuted(): Boolean
+    fun hasActiveGoal(): Boolean = false
+    fun hasRunningHelpers(): Boolean = false
+    fun recordGoalStopHookContinuation(): String? = null
     fun removeQueuedPrompt(id: String)
     suspend fun injectQueuedPromptsAsNewTurn(
         finishedAssistantId: String,
@@ -490,6 +493,12 @@ internal class ChatViewModelStreamHost(private val vm: ChatViewModel) : AgentStr
 
     override fun generateSessionTitleIfNeeded() = vm.generateSessionTitleIfNeeded()
     override fun isDelegationMuted(): Boolean = AgentJobRegistry.isDelegationMuted(vm.activeSessionId)
+    override fun hasActiveGoal(): Boolean = vm.runState.activeGoal.value?.isActive == true
+    override fun hasRunningHelpers(): Boolean = AgentJobRegistry.activeChildren(vm.activeSessionId).isNotEmpty()
+    override fun recordGoalStopHookContinuation(): String? {
+        val updated = vm.runState.recordGoalContinuation() ?: return null
+        return com.openminis.app.agent.GoalModeEngine.buildStopHookReminder(updated, nowMs = nowMs())
+    }
     override fun removeQueuedPrompt(id: String) = vm.removeQueuedPrompt(id)
 
     override suspend fun injectQueuedPromptsAsNewTurn(

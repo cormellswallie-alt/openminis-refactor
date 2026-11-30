@@ -1014,6 +1014,14 @@ extension AIChatViewModel {
             toolOutput = stepsResult.output
             toolSuccess = stepsResult.success
 
+        case "finish_goal":
+            let goalResult = executeNextFinishGoal(args: toolArgs)
+            if msgIdx < messages.count, blockIdx < messages[msgIdx].blocks.count {
+                messages[msgIdx].blocks[blockIdx].content = goalResult.output
+            }
+            toolOutput = goalResult.output
+            toolSuccess = goalResult.success
+
         case "repo_map":
             let mapResult = await executeNextRepoMap(args: toolArgs)
             if msgIdx < messages.count, blockIdx < messages[msgIdx].blocks.count {

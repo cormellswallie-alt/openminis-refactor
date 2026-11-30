@@ -71,6 +71,10 @@ extension AIChatViewModel {
         let usingComposer = overrideText == nil
         let text = (overrideText ?? inputText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty, isProcessing else { return }
+        if usingComposer, attachments.isEmpty, GoalModeEngine.parseSlashInput(text) != nil {
+            _ = tryHandleNextSlashInput(text)
+            return
+        }
         if !silent {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }

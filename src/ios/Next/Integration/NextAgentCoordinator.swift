@@ -13,6 +13,7 @@ final class NextSessionStateStore: ObservableObject {
     @Published private(set) var checklists: [String: StepChecklistState] = [:]
     @Published private(set) var steeringNotesBySession: [String: [ToolResultSteeringNote]] = [:]
     @Published var steeringExpandedSessions: Set<String> = []
+    @Published private(set) var goalHistoryBySession: [String: [GoalRecord]] = [:]
 
     func mode(for sessionKey: String) -> AgentExecutionMode {
         executionModes[sessionKey] ?? .normal
@@ -88,6 +89,61 @@ final class NextSessionStateStore: ObservableObject {
         steeringNotesBySession.removeValue(forKey: sessionKey)
         nextLogger.info("[Steering] injected \(drained.count) note(s) into tool_result for session=\(sessionKey.prefix(8))")
         return ToolResultSteeringQueue.formatToolResultInjection(drained)
+    }
+
+    // MARK: - Autonomous Goal Mode (/goal)
+
+    func goalHistory(for sessionKey: String) -> [GoalRecord] {
+        goalHistoryBySession[sessionKey] ?? []
+    }
+
+    func activeGoal(for sessionKey: String) -> GoalRecord? {
+        goalHistoryBySession[sessionKey]?.last(where: { $0.isActive })
+    }
+
+    @discardableResult
+    func startGoal(sessionKey: String, objective: String, now: Date = Date()) -> GoalRecord {
+        let record = GoalModeEngine.createGoal(objective: objective, now: now)
+        let current = goalHistoryBySession[sessionKey] ?? []
+        goalHistoryBySession[sessionKey] = GoalModeEngine.activateInHistory(current, newGoal: record, now: now)
+        nextLogger.info("[GoalMode] started session=\(sessionKey.prefix(8)) id=\(record.id)")
+        return record
+    }
+
+    @discardableResult
+    func completeActiveGoal(sessionKey: String, summary: String, evidence: [String], now: Date = Date()) -> GoalRecord? {
+        let current = goalHistoryBySession[sessionKey] ?? []
+        let (finished, updated) = GoalModeEngine.completeActiveInHistory(current, summary: summary, evidence: evidence, now: now)
+        if finished != nil {
+            goalHistoryBySession[sessionKey] = updated
+            nextLogger.info("[GoalMode] completed session=\(sessionKey.prefix(8)) evidence=\(evidence.count)")
+        }
+        return finished
+    }
+
+    @discardableResult
+    func cancelActiveGoal(sessionKey: String, reason: String = "Cancelled by user.", now: Date = Date()) -> GoalRecord? {
+        let current = goalHistoryBySession[sessionKey] ?? []
+        let (cancelled, updated) = GoalModeEngine.cancelActiveInHistory(current, reason: reason, now: now)
+        if cancelled != nil {
+            goalHistoryBySession[sessionKey] = updated
+            nextLogger.info("[GoalMode] cancelled session=\(sessionKey.prefix(8))")
+        }
+        return cancelled
+    }
+
+    @discardableResult
+    func recordGoalContinuation(sessionKey: String) -> GoalRecord? {
+        let current = goalHistoryBySession[sessionKey] ?? []
+        let (incremented, updated) = GoalModeEngine.incrementContinuationInHistory(current)
+        if incremented != nil {
+            goalHistoryBySession[sessionKey] = updated
+        }
+        return incremented
+    }
+
+    func clearGoals(for sessionKey: String) {
+        goalHistoryBySession.removeValue(forKey: sessionKey)
     }
 }
 
@@ -225,10 +281,35 @@ extension AIChatViewModel {
         if let modeFrag = nextExecutionMode.systemPromptFragment {
             parts.append(modeFrag)
         }
+        if !isHelper, let goal = NextSessionStateStore.shared.activeGoal(for: nextSessionKey) {
+            parts.append(GoalModeEngine.buildSystemPromptFragment(for: goal))
+        }
         if nextSubAgentAccessMode == .readOnly {
             parts.append("[SUB-AGENT ACCESS POLICY: READ-ONLY] Write tools (file_write, file_edit, memory_write) and mutating shell commands are blocked for this sub-agent.")
         }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
+
+    var nextActiveGoal: GoalRecord? {
+        guard !isHelper else { return nil }
+        return NextSessionStateStore.shared.activeGoal(for: nextSessionKey)
+    }
+
+    var nextHasActiveGoal: Bool {
+        nextActiveGoal != nil
+    }
+
+    func nextHasRunningSubAgents() -> Bool {
+        guard let sid = sessionId, !sid.isEmpty else { return false }
+        return !AgentJobRegistry.shared.activeChildren(parent: sid).isEmpty
+    }
+
+    func nextRecordGoalStopHookContinuation() -> String? {
+        guard !isHelper,
+              let updated = NextSessionStateStore.shared.recordGoalContinuation(sessionKey: nextSessionKey) else {
+            return nil
+        }
+        return GoalModeEngine.buildStopHookReminder(for: updated)
     }
 
     /// Additional OpenMinis Next tools appended to `makeAgentTools()`.
@@ -246,6 +327,21 @@ extension AIChatViewModel {
                 required: ["steps"],
                 propertyOrdering: ["tool_title", "steps"]
             ))
+
+            if nextHasActiveGoal {
+                extra.append(AgentToolDefinition(
+                    name: GoalModeEngine.finishToolName,
+                    description: "Conclude the active Autonomous Goal (/goal) once every requested deliverable is verified with concrete evidence, or cancel it if the user explicitly asked to stop. For status='completed', you MUST provide non-empty 'evidence' mapping each deliverable to real observed outputs (files, test results, build logs).",
+                    parameters: [
+                        "tool_title": AgentToolParam(type: .string, description: "Short summary shown on the tool block (e.g. 'Goal completed')."),
+                        "status": AgentToolParam(type: .string, description: "Final outcome: 'completed' when all deliverables are verified, or 'cancelled' if the user asked to stop.", enumValues: ["completed", "cancelled"]),
+                        "summary": AgentToolParam(type: .string, description: "Concise summary of what was accomplished or why the goal was cancelled."),
+                        "evidence": AgentToolParam(type: .string, description: "JSON array of strings (or newline-separated items) mapping each deliverable to concrete observed evidence (required when status='completed')."),
+                    ],
+                    required: ["status", "summary"],
+                    propertyOrdering: ["tool_title", "status", "summary", "evidence"]
+                ))
+            }
         }
 
         extra.append(AgentToolDefinition(
@@ -287,6 +383,40 @@ extension AIChatViewModel {
         case .success(let steps):
             let state = NextSessionStateStore.shared.updateChecklist(sessionKey: nextSessionKey, steps: steps)
             return FileToolResult(output: state.summaryForToolResult, success: true)
+        }
+    }
+
+    func executeNextFinishGoal(args: [String: Any]) -> FileToolResult {
+        guard !isHelper else {
+            return FileToolResult(output: "finish_goal is only available in the primary conversation.", success: false)
+        }
+        switch GoalModeEngine.evaluateFinishCall(arguments: args, activeGoal: nextActiveGoal) {
+        case .failure(let message):
+            return FileToolResult(output: message, success: false)
+        case .success(let call):
+            switch call.status {
+            case .completed:
+                _ = NextSessionStateStore.shared.completeActiveGoal(
+                    sessionKey: nextSessionKey,
+                    summary: call.summary,
+                    evidence: call.evidence
+                )
+                return FileToolResult(
+                    output: "Goal marked COMPLETED with \(call.evidence.count) verified evidence item(s). You may now deliver your final summary and stop.",
+                    success: true
+                )
+            case .cancelled:
+                _ = NextSessionStateStore.shared.cancelActiveGoal(
+                    sessionKey: nextSessionKey,
+                    reason: call.summary
+                )
+                return FileToolResult(
+                    output: "Goal marked CANCELLED. You may now confirm cancellation and stop.",
+                    success: true
+                )
+            case .active:
+                return FileToolResult(output: "Invalid goal status transition.", success: false)
+            }
         }
     }
 
@@ -460,7 +590,11 @@ extension AIChatViewModel {
     func nextBuiltInSlashCommands() -> [SlashCommand] {
         let mode = nextExecutionMode
         let planSub = mode == .plan ? "Active (read-only) — tap to exit Plan Mode" : "Switch to read-only Plan Mode"
+        let goalSub = nextHasActiveGoal
+            ? "Active goal running — use /goal status or /goal cancel"
+            : "Run an autonomous goal until verified complete"
         return [
+            SlashCommand(id: "goal", icon: "flag.fill", title: "Goal", subtitle: goalSub),
             SlashCommand(id: "plan", icon: "map", title: "Plan", subtitle: planSub),
             SlashCommand(id: "handoff", icon: "arrow.triangle.branch", title: "Handoff", subtitle: "Generate clean handoff brief for a fresh session"),
             SlashCommand(id: "steps", icon: "checklist", title: "Steps", subtitle: "Inspect or clear the live task checklist"),
@@ -488,6 +622,40 @@ extension AIChatViewModel {
     /// Returns `true` if handled locally without sending as-is.
     func tryHandleNextSlashInput(_ rawText: String) -> Bool {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let goalAction = GoalModeEngine.parseSlashInput(trimmed) {
+            inputText = ""
+            showSlashMenu = false
+            switch goalAction {
+            case .start(let objective):
+                let hadActive = nextHasActiveGoal
+                _ = NextSessionStateStore.shared.startGoal(sessionKey: nextSessionKey, objective: objective)
+                if hadActive {
+                    appendSystemInfo("Previous active goal was marked cancelled and replaced by the new /goal.", icon: "flag.slash")
+                }
+                if isProcessing {
+                    enqueuePrompt(overrideText: objective)
+                } else {
+                    send(overrideText: objective)
+                }
+            case .cancel:
+                if NextSessionStateStore.shared.cancelActiveGoal(sessionKey: nextSessionKey) != nil {
+                    appendSystemInfo("Active goal marked cancelled.", icon: "flag.slash")
+                } else {
+                    appendSystemInfo("No active goal is currently running.", icon: "flag")
+                }
+            case .status:
+                let summary = GoalModeEngine.formatStatusSummary(history: NextSessionStateStore.shared.goalHistory(for: nextSessionKey))
+                appendSystemInfo(summary, icon: "flag.fill")
+            case .showUsage:
+                let history = NextSessionStateStore.shared.goalHistory(for: nextSessionKey)
+                let usage = "Usage: /goal <objective> to start an autonomous goal, /goal status to inspect progress, or /goal cancel to stop."
+                let text = history.isEmpty
+                    ? usage
+                    : GoalModeEngine.formatStatusSummary(history: history) + "\n\n" + usage
+                appendSystemInfo(text, icon: "flag.fill")
+            }
+            return true
+        }
         guard trimmed.hasPrefix("/") else { return false }
         let afterSlash = String(trimmed.dropFirst())
         let parts = afterSlash.split(maxSplits: 1, whereSeparator: \.isWhitespace)

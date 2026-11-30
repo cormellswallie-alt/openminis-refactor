@@ -31,6 +31,7 @@
 ## 核心增强特性 / What's New in OpenMinis Next
 
 ### 1. 前沿编程 Agent 工作流（Android & iOS 双端同步支持）
+- **自主目标模式（Autonomous Goal Mode & `/goal`）**：参考 Antigravity 的 `/goal` 长程目标模式。通过 `/goal <目标与验收标准>` 启动后，宿主 **Goal Stop Hook** 会拦截提前停机并注入包含耗时、续跑次数与原始目标的隐藏自检提示，要求模型对照真实文件内容、测试与构建日志通过 `finish_goal` 提交明确验收证据后才允许结束（期间子代理运行时自动等待不强行打断）；输入框上方提供实时 **Active Goal** 状态横幅与会话目标历史面板（支持 `/goal status`、`/goal cancel`）。
 - **规划 / 代码双执行模式（Plan Mode & `/plan`）**：输入框一键切换只读规划模式，宿主层通过策略校验与 `ReadOnlyCommandGuard` 硬拦截写文件与破坏性 Shell 命令；方案定稿后可随时切回常规模式实施。
 - **无中断主动纠偏（Opt-In Tool-Result Steering）**：纯主动开关式纠偏模式。运行期间手动打开纠偏栏并发送补充指令，不会打断模型思考，而是暂存并在下一批工具调用返回时通过 `<user-steering>` 平滑注入 `tool_result`。
 - **实时任务进度清单（`update_steps`）**：移植自 Antigravity 的聊天顶部置顶可折叠进度条，实时展示待办、进行中、已完成、跳过与失败状态。

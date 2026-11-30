@@ -892,6 +892,8 @@ extension AIChatViewModel {
         errorMessage = nil
         cachedLatestMarker = nil
         toolLoopDetector.reset()
+        NextSessionStateStore.shared.clearChecklist(for: nextSessionKey)
+        NextSessionStateStore.shared.clearGoals(for: nextSessionKey)
 
         if let sessionId {
             Task { await ISHExecutionCoordinator.shared.sessionDidTerminate(sessionId: sessionId) }

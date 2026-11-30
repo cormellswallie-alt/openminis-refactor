@@ -170,7 +170,10 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
             host.appendAssistantPlaceholder(state.assistantId, state.turnThinkingLevel)
         }
 
-        for (turn in 0 until state.turnCap) {
+        var turn = -1
+        while (true) {
+            turn++
+            if (turn >= state.turnCap && (host.isHelper || !host.hasActiveGoal())) break
             applyPendingModelSwitchIfNeeded(state, turn)
             host.sanitizeAgentHistory()
             applyHelperHooksAndSteers(state, turn)
@@ -1141,6 +1144,28 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                 host.updateAssistantMessage(state.assistantId, state.accumulatedText, true, blocksSnapshot)
             }
             return NoToolCallsOutcome.CONTINUE_NEXT_TURN
+        }
+
+        // Autonomous Goal Mode (`/goal`) Stop Hook: block premature stops while a goal
+        // is still active, unless the user queued a follow-up or subagents are running
+        // (waits for helpers cleanly, matching Antigravity's `/goal` semantics).
+        if (!host.isHelper && host.hasActiveGoal() && !isEmptyTurn && cleanStop && !userPromptWaiting && !host.hasRunningHelpers()) {
+            val goalNudge = host.recordGoalStopHookContinuation()
+            if (goalNudge != null) {
+                AppLogger.info(TAG_STREAM, "[GoalMode] stop hook intercepted turn=${acc.turn} — prompting self-audit and continuation")
+                host.agentHistory.add(
+                    LLMMessage(
+                        role = LLMMessage.Role.USER,
+                        content = goalNudge,
+                        contentParts = listOf(AgentContentPart.Text(goalNudge)),
+                    ),
+                )
+                host.persistHiddenUserNudgeAsync(goalNudge)
+                withContext(host.uiDispatcher) {
+                    host.updateAssistantMessage(state.assistantId, state.accumulatedText, true, blocksSnapshot, isAwaitingModelResponse = true)
+                }
+                return NoToolCallsOutcome.CONTINUE_NEXT_TURN
+            }
         }
 
         if (HelperRunner.shouldContinueForSteer(

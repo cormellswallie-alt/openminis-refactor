@@ -2180,6 +2180,25 @@
     <string name="slash_plan_on">规划模式：已开启（只读探索与方案设计）</string>
     <string name="slash_plan_off">规划模式：已关闭（恢复代码编辑执行）</string>
 
+    <!-- Autonomous Goal Mode (/goal) -->
+    <string name="slash_goal_subtitle">启动自主目标模式，持续执行与自检直到验收完成</string>
+    <string name="slash_goal_active_subtitle">目标运行中 · 可用 /goal status 查看或 /goal cancel 取消</string>
+    <string name="chat_goal_banner_active">目标运行中</string>
+    <string name="chat_goal_banner_completed">目标已完成</string>
+    <string name="chat_goal_banner_cancelled">目标已取消</string>
+    <string name="chat_goal_status_active">进行中</string>
+    <string name="chat_goal_status_completed">已完成</string>
+    <string name="chat_goal_status_cancelled">已取消</string>
+    <string name="chat_goal_history_title">会话目标记录</string>
+    <string name="chat_goal_history_cd">查看目标历史</string>
+    <string name="chat_goal_cancel_cd">取消当前目标</string>
+    <string name="chat_goal_dismiss_cd">关闭目标提示</string>
+    <string name="chat_goal_cancel_button">取消目标</string>
+    <string name="goal_superseded_notice">先前的活跃目标已自动标记为已取消，并切换为新的 /goal 目标。</string>
+    <string name="goal_cancelled_notice">当前活跃目标已标记为已取消。</string>
+    <string name="goal_none_active_notice">当前没有正在运行的活跃目标。</string>
+    <string name="goal_usage_hint">用法：输入 /goal &lt;目标与验收标准&gt; 启动自主目标模式；/goal status 查看进度与历史；/goal cancel 取消当前目标。</string>
+
     <!-- Model Config Fixes -->
     <string name="add_custom_model_duplicate_error">该供应商下已存在相同 ID 的模型。</string>
     <string name="provider_detail_url_saved_toast">接口地址设置已保存</string>

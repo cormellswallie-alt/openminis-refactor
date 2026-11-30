@@ -325,6 +325,8 @@ class ChatViewModel(
             publishStepChecklist = { runState.publishStepChecklist(it) },
             blocksFileWriteTools = { runState.blocksFileWriteTools },
             enforcesReadOnlyShell = { runState.enforcesReadOnlyShell },
+            activeGoal = { runState.activeGoal.value },
+            onGoalFinished = { applyGoalFinishImpl(it) },
         )
     }
 
@@ -478,6 +480,7 @@ class ChatViewModel(
             browserEnabled = AgentToolSwitch.BROWSER.isEnabled(context),
             updateStepsEnabled = AgentToolSwitch.TASK_STEPS.isEnabled(context),
             readOnlyMode = runState.blocksFileWriteTools,
+            goalActive = runState.activeGoal.value?.isActive == true,
             askUserEnabled = AgentToolSwitch.ASK_USER.isEnabled(context),
             rosterNames = providerRepository.subAgents.map { it.name },
         )
@@ -567,6 +570,7 @@ class ChatViewModel(
                 if (runState.executionMode.value.isReadOnly) R.string.slash_plan_on
                 else R.string.slash_plan_off,
             ),
+            goalSubtitle = goalSlashSubtitleImpl(),
             customCommandRows = customCmdRows,
         )
     }
@@ -630,6 +634,9 @@ class ChatViewModel(
     val executionMode: StateFlow<com.openminis.app.agent.AgentExecutionMode> get() = runState.executionMode
     fun togglePlanMode() = togglePlanModeImpl()
     fun approvePlanAndExecute() = approvePlanAndExecuteImpl()
+    val activeGoal: StateFlow<com.openminis.app.agent.GoalModeEngine.GoalRecord?> get() = runState.activeGoal
+    val goalHistory: StateFlow<List<com.openminis.app.agent.GoalModeEngine.GoalRecord>> get() = runState.goalHistory
+    fun cancelActiveGoal() = cancelActiveGoalImpl()
 
     fun toggleBrowserSheet() = overlaysStore.toggleBrowserSheet { browserTabPool.ensureTabForUI() }
     fun dismissBrowserSheet() = overlaysStore.dismissBrowserSheet()
@@ -763,6 +770,7 @@ class ChatViewModel(
             memoryRepository = memoryRepository,
             fsSessionId = fsSessionId,
             executionMode = runState.executionMode.value,
+            activeGoal = runState.activeGoal.value,
         )
 
     // ── Legacy tool compatibility methods ─────────────────────────────────

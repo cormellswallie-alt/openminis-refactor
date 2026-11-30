@@ -50,6 +50,30 @@ object FeatureTutorialCatalog {
 
     val ALL_ITEMS: List<TutorialItem> = listOf(
         TutorialItem(
+            id = "goal_mode",
+            category = Category.WORKFLOW,
+            titleZh = "自主目标模式（/goal）",
+            titleEn = "Autonomous Goal Mode (/goal)",
+            summaryZh = "参考 Antigravity 的 /goal 模式：拦截过早停机，持续推进并基于真实证据验收交付。",
+            summaryEn = "Ported from Antigravity's /goal mode: intercepts premature stops and runs until every deliverable is verified with concrete evidence.",
+            detailsZh = "通过 /goal <目标与验收标准> 启动长程自主执行。每次模型尝试提前结束回合时，宿主 Goal Stop Hook 会拦截停机并附上已用时长、续跑次数与原始目标，要求模型对照真实文件、测试与构建日志自检，直到调用 finish_goal 提交明确验收证据或由用户取消为止；期间若有子代理在后台运行会自动等待其完成后再继续。",
+            detailsEn = "Start with /goal <objective>. Whenever the agent attempts to end its turn before finishing, the host Goal Stop Hook blocks the stop with elapsed time, continuation count, and original objective so the agent audits deliverables against real file contents, tests, and build logs before calling finish_goal. Subagents running in the background are waited on normally, and tool permissions remain unchanged.",
+            stepsZh = listOf(
+                "在聊天输入框输入 /goal 加上明确目标与验收标准（例如测试全部通过、编译零报错）并发送。",
+                "输入框上方会出现「目标运行中」状态条，实时显示耗时与自检续跑次数；点击可查看会话目标历史与验收证据。",
+                "如需中途终止，可点击横幅上的关闭按钮、输入 /goal cancel，或直接发消息告诉 AI 停止目标。",
+            ),
+            stepsEn = listOf(
+                "Type /goal followed by your objective and concrete verification criteria (e.g. tests pass, build succeeds).",
+                "Track progress from the Active Goal banner above the composer; tap it to inspect conversation goal history and evidence.",
+                "Cancel anytime via the banner close button, /goal cancel, or by asking the agent to stop.",
+            ),
+            tipZh = "大型重构建议先用 /plan 敲定方案，再切回代码模式用 /goal 一次性自主落地并验证。",
+            tipEn = "Pair /plan first to align on the design, then hand the approved plan to /goal for end-to-end execution.",
+            triggers = listOf("/goal", "/goal status", "/goal cancel", "finish_goal"),
+            keywords = listOf("目标", "自主", "长程", "验收", "自动续跑", "antigravity", "goal", "autonomous", "evidence", "overnight"),
+        ),
+        TutorialItem(
             id = "plan_mode",
             category = Category.WORKFLOW,
             titleZh = "规划 / 代码双模式（Plan Mode）",

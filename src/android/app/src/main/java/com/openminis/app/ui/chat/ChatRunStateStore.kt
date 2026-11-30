@@ -1,6 +1,7 @@
 package com.openminis.app.ui.chat
 
 import com.openminis.app.agent.AgentExecutionMode
+import com.openminis.app.agent.GoalModeEngine
 import com.openminis.app.agent.jobs.HelperConfig
 import com.openminis.app.data.model.ThinkingLevel
 import com.openminis.app.provider.ImageBudget
@@ -85,6 +86,13 @@ internal class ChatRunStateStore(initialMemoryEnabled: Boolean) {
 
     private val _stepChecklistDismissed = MutableStateFlow(false)
     val stepChecklistDismissed: StateFlow<Boolean> = _stepChecklistDismissed.asStateFlow()
+
+    /** Autonomous Goal Mode (`/goal`) active goal and per-conversation goal history. */
+    private val _goalHistory = MutableStateFlow<List<GoalModeEngine.GoalRecord>>(emptyList())
+    val goalHistory: StateFlow<List<GoalModeEngine.GoalRecord>> = _goalHistory.asStateFlow()
+
+    private val _activeGoal = MutableStateFlow<GoalModeEngine.GoalRecord?>(null)
+    val activeGoal: StateFlow<GoalModeEngine.GoalRecord?> = _activeGoal.asStateFlow()
 
     // ── Helper / sub-agent child state ────────────────────────────────────
 
@@ -286,6 +294,58 @@ internal class ChatRunStateStore(initialMemoryEnabled: Boolean) {
     fun clearStepChecklist() {
         _activeStepChecklist.value = null
         _stepChecklistDismissed.value = false
+    }
+
+    fun startGoal(objective: String, nowMs: Long = System.currentTimeMillis()): GoalModeEngine.GoalRecord {
+        val record = GoalModeEngine.createGoal(objective, nowMs = nowMs)
+        _goalHistory.update { GoalModeEngine.activateInHistory(it, record, nowMs = nowMs) }
+        _activeGoal.value = record
+        return record
+    }
+
+    fun completeActiveGoal(
+        summary: String,
+        evidence: List<String>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): GoalModeEngine.GoalRecord? {
+        var finished: GoalModeEngine.GoalRecord? = null
+        _goalHistory.update { current ->
+            val (completed, next) = GoalModeEngine.completeActiveInHistory(current, summary, evidence, nowMs = nowMs)
+            finished = completed
+            next
+        }
+        if (finished != null) _activeGoal.value = null
+        return finished
+    }
+
+    fun cancelActiveGoal(
+        reason: String = "Cancelled by user.",
+        nowMs: Long = System.currentTimeMillis(),
+    ): GoalModeEngine.GoalRecord? {
+        var cancelled: GoalModeEngine.GoalRecord? = null
+        _goalHistory.update { current ->
+            val (record, next) = GoalModeEngine.cancelActiveInHistory(current, reason, nowMs = nowMs)
+            cancelled = record
+            next
+        }
+        if (cancelled != null) _activeGoal.value = null
+        return cancelled
+    }
+
+    fun recordGoalContinuation(): GoalModeEngine.GoalRecord? {
+        var updated: GoalModeEngine.GoalRecord? = null
+        _goalHistory.update { current ->
+            val (inc, next) = GoalModeEngine.incrementContinuationInHistory(current)
+            updated = inc
+            next
+        }
+        _activeGoal.value = updated
+        return updated
+    }
+
+    fun clearGoals() {
+        _activeGoal.value = null
+        _goalHistory.value = emptyList()
     }
 
     fun setSessionTitle(title: String) {

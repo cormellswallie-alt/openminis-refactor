@@ -475,7 +475,7 @@ extension AIChatViewModel {
         // accepted response below, or a different session's calibration.
         // [T-p1-delegate-task] Helpers get a much tighter ceiling (design §4.3).
         let turnCap = helperConfig?.maxTurns ?? Self.maxAgentTurns
-        loopLabel: while turnCount < turnCap {
+        loopLabel: while turnCount < turnCap || (helperConfig == nil && nextHasActiveGoal) {
             defer { turnCount += 1 }
             // [T-ios-switch-model-next-request] The user picked another model
             // while this turn was running. Apply it HERE, before the next
@@ -1920,6 +1920,27 @@ extension AIChatViewModel {
                     self.committedBlockCount = committedBlockCount
                     messages[msgIdx].isAwaitingModelResponse = true
                     logger.info("[UserAsk] text-ask nudge sent sid=\(self.sessionId?.prefix(8) ?? "nil") textLen=\(assistantText.count)")
+                    continue
+                }
+                // Autonomous Goal Mode (`/goal`) Stop Hook: block premature stops while
+                // a goal is still active, unless subagents are running (waits for helpers).
+                if helperConfig == nil, nextHasActiveGoal, stopReason == .endTurn,
+                   !canResume, !self.userDidCancel, !nextHasRunningSubAgents(),
+                   let goalNudge = nextRecordGoalStopHookContinuation() {
+                    if !tools.contains(where: { $0.name == GoalModeEngine.finishToolName }) {
+                        tools = makeAgentTools()
+                    }
+                    let nudge = AgentMessage(role: .user, parts: [.text(goalNudge)])
+                    let nudgeIdx = agentHistory.count
+                    agentHistory.append(nudge)
+                    if let pid = await persistAgentMessage(nudge), nudgeIdx < agentHistory.count {
+                        agentHistory[nudgeIdx].dbMessageId = pid
+                    }
+                    self.prevCommittedBlockCount = self.committedBlockCount
+                    committedBlockCount = messages[msgIdx].blocks.count
+                    self.committedBlockCount = committedBlockCount
+                    messages[msgIdx].isAwaitingModelResponse = true
+                    logger.info("[GoalMode] stop hook intercepted turn=\(turnCount) sid=\(self.sessionId?.prefix(8) ?? "nil")")
                     continue
                 }
                 // [T-subagent-steer-continues-loop] A steer that arrived while

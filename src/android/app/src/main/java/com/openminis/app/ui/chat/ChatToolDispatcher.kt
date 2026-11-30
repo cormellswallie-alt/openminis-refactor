@@ -1,6 +1,7 @@
 package com.openminis.app.ui.chat
 
 import android.content.Context
+import com.openminis.app.agent.GoalModeEngine
 import com.openminis.app.agent.ReadOnlyCommandGuard
 import com.openminis.app.agent.jobs.HelperRunner
 import com.openminis.app.agent.shell.BashismDetector
@@ -24,6 +25,7 @@ import com.openminis.app.tools.FileEditTool
 import com.openminis.app.tools.FileReadTool
 import com.openminis.app.tools.FileSearchTool
 import com.openminis.app.tools.FileWriteTool
+import com.openminis.app.tools.FinishGoalTool
 import com.openminis.app.tools.MemoryTools
 import com.openminis.app.tools.ReadImageTool
 import com.openminis.app.tools.RepoMapTool
@@ -59,6 +61,8 @@ internal class ChatToolDispatcher(
     private val publishStepChecklist: (UpdateStepsTool.StepChecklist) -> Unit = {},
     private val blocksFileWriteTools: () -> Boolean = { false },
     private val enforcesReadOnlyShell: () -> Boolean = { false },
+    private val activeGoal: () -> GoalModeEngine.GoalRecord? = { null },
+    private val onGoalFinished: (FinishGoalTool.ParsedCall) -> Unit = {},
 ) {
     companion object {
         const val SHELL_TIMEOUT_MAX_SEC = 3600
@@ -155,6 +159,16 @@ internal class ChatToolDispatcher(
                     result
                 } else {
                     toolDisabledResult(UpdateStepsTool.NAME)
+                }
+            FinishGoalTool.NAME ->
+                if (!isHelper()) {
+                    val (parsed, result) = FinishGoalTool.evaluate(argsJson, activeGoal())
+                    if (parsed != null) {
+                        onGoalFinished(parsed)
+                    }
+                    result
+                } else {
+                    toolDisabledResult(FinishGoalTool.NAME)
                 }
             "memory_write" -> executeMemoryWriteTool(argsJson)
             // [T-sub-agents-v1] One tool, five actions. The legacy names are

@@ -8,6 +8,7 @@ echo "==> Compiling OpenMinis Next iOS Core + Unit Test Suite with swiftc..."
 swiftc -O -parse-as-library \
   "$REPO/src/ios/Next/Core/AdvancedMemoryEngine.swift" \
   "$REPO/src/ios/Next/Core/ExecutionModePolicy.swift" \
+  "$REPO/src/ios/Next/Core/GoalModeEngine.swift" \
   "$REPO/src/ios/Next/Core/UpdateStepsEngine.swift" \
   "$REPO/src/ios/Next/Core/ToolResultSteering.swift" \
   "$REPO/src/ios/Next/Core/CodingWorkflowCore.swift" \

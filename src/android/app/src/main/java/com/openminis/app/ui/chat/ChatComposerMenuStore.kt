@@ -6,6 +6,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Psychology
@@ -93,6 +94,7 @@ internal class ChatComposerMenuStore(
         statsSubtitle: String = DEFAULT_STATS_SUBTITLE,
         steerSubtitle: String = DEFAULT_STEER_SUBTITLE,
         planSubtitle: String = DEFAULT_PLAN_SUBTITLE,
+        goalSubtitle: String = DEFAULT_GOAL_SUBTITLE,
         customCommandRows: List<SlashCommand> = emptyList(),
     ): List<SlashCommand> {
         val filter = _slashFilter.value.lowercase()
@@ -105,6 +107,7 @@ internal class ChatComposerMenuStore(
                 "stats" -> cmd.copy(subtitle = statsSubtitle)
                 "steer" -> cmd.copy(subtitle = steerSubtitle)
                 "plan" -> cmd.copy(subtitle = planSubtitle)
+                "goal" -> cmd.copy(subtitle = goalSubtitle)
                 else -> cmd
             }
         }
@@ -188,8 +191,8 @@ internal class ChatComposerMenuStore(
         savedInputBeforeSlash = null
         _showSlashMenu.value = false
         _slashMenuSelectedIndex.value = -1
-        if (cmd.isSkill || cmd.isMcp) {
-            val prefix = "/${cmd.title} "
+        if (cmd.isSkill || cmd.isMcp || cmd.id == "goal") {
+            val prefix = if (cmd.id == "goal") "/goal " else "/${cmd.title} "
             return if (saved != null) {
                 SlashCommandExecution(nextInput = prefix + saved, pendingCaret = prefix.length)
             } else {
@@ -309,11 +312,13 @@ internal class ChatComposerMenuStore(
         const val DEFAULT_STATS_SUBTITLE = "Session tokens, cache hit rate & speed"
         const val DEFAULT_STEER_SUBTITLE = "Live tool-result steering"
         const val DEFAULT_PLAN_SUBTITLE = "Read-only Plan Mode gate"
+        const val DEFAULT_GOAL_SUBTITLE = "Run an autonomous goal until verified complete"
 
         internal fun startsWithSlash(text: String): Boolean =
             text.startsWith("/") || text.startsWith("／")
 
         val DEFAULT_SLASH_COMMANDS: List<SlashCommand> = listOf(
+            SlashCommand(id = "goal", icon = Icons.Default.Flag, title = "Goal", subtitle = DEFAULT_GOAL_SUBTITLE),
             SlashCommand(id = "clear", icon = Icons.Default.Delete, title = "Clear", subtitle = ""),
             SlashCommand(id = "compact", icon = Icons.Default.Compress, title = "Compact", subtitle = ""),
             SlashCommand(id = "memory", icon = Icons.Default.Psychology, title = "Memory", subtitle = ""),

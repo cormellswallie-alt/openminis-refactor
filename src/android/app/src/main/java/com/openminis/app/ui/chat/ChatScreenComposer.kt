@@ -181,6 +181,8 @@ internal fun ChatScreenComposer(
         }
         val showMoveCapsule by viewModel.hasInjectedShareContent.collectAsStateWithLifecycle()
         val pendingToolSteers by viewModel.pendingToolSteers.collectAsStateWithLifecycle()
+        val activeGoal by viewModel.activeGoal.collectAsStateWithLifecycle()
+        val goalHistory by viewModel.goalHistory.collectAsStateWithLifecycle()
 
         Box(
             modifier = Modifier
@@ -217,6 +219,12 @@ internal fun ChatScreenComposer(
                 MoveToSessionOverlayCapsule(
                     visible = showMoveCapsule,
                     onClick = { showMoveSheet = true },
+                )
+
+                ComposerGoalBanner(
+                    activeGoal = activeGoal,
+                    goalHistory = goalHistory,
+                    onCancelGoal = { viewModel.cancelActiveGoal() },
                 )
 
                 ComposerPlanModeBanner(

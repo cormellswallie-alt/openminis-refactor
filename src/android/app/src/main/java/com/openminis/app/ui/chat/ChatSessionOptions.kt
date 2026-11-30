@@ -305,6 +305,17 @@ internal fun ChatViewModel.persistThinkingOverride(level: ThinkingLevel) {
 
 internal fun ChatViewModel.tryExecuteInputAsSlashCommandImpl(text: String): Boolean {
     val trimmed = text.trim()
+    val goalAction = com.openminis.app.agent.GoalModeEngine.parseSlashInput(trimmed)
+    if (goalAction != null) {
+        menuStore.endSlashSessionForSend()
+        when (goalAction) {
+            is com.openminis.app.agent.GoalModeEngine.SlashAction.Start -> startGoalModeImpl(goalAction.objective)
+            com.openminis.app.agent.GoalModeEngine.SlashAction.Cancel -> cancelActiveGoalImpl()
+            com.openminis.app.agent.GoalModeEngine.SlashAction.Status -> showGoalStatusImpl()
+            com.openminis.app.agent.GoalModeEngine.SlashAction.ShowUsage -> showGoalUsageImpl()
+        }
+        return true
+    }
     if (trimmed.startsWith("/handoff ", ignoreCase = true) || trimmed.startsWith("／handoff ", ignoreCase = true)) {
         val goal = trimmed.substringAfter(' ').trim()
         runSessionHandoffImpl(goal)
@@ -313,6 +324,74 @@ internal fun ChatViewModel.tryExecuteInputAsSlashCommandImpl(text: String): Bool
     val cmd = menuStore.matchBuiltInSlashLiteral(text) ?: return false
     executeSlashCommand(cmd)
     return true
+}
+
+internal fun ChatViewModel.goalSlashSubtitleImpl(): String {
+    val active = runState.activeGoal.value
+    return if (active != null && active.isActive) {
+        context.getString(com.openminis.app.R.string.slash_goal_active_subtitle)
+    } else {
+        context.getString(com.openminis.app.R.string.slash_goal_subtitle)
+    }
+}
+
+internal fun ChatViewModel.startGoalModeImpl(objective: String) {
+    val previous = runState.activeGoal.value
+    val created = runState.startGoal(objective)
+    AppLogger.info(TAG, "[GoalMode] started id=${created.id} superseded=${previous != null} chars=${objective.length}")
+    if (previous != null && previous.isActive) {
+        appendSystemInfo(
+            text = context.getString(com.openminis.app.R.string.goal_superseded_notice),
+            iconKind = "info",
+        )
+    }
+    sendMessageImpl(objective)
+}
+
+internal fun ChatViewModel.cancelActiveGoalImpl(reason: String = "Cancelled by user.") {
+    val cancelled = runState.cancelActiveGoal(reason)
+    if (cancelled != null) {
+        AppLogger.info(TAG, "[GoalMode] cancelled id=${cancelled.id} continuations=${cancelled.continuationCount}")
+        appendSystemInfo(
+            text = context.getString(com.openminis.app.R.string.goal_cancelled_notice),
+            iconKind = "info",
+        )
+    } else {
+        appendSystemInfo(
+            text = context.getString(com.openminis.app.R.string.goal_none_active_notice),
+            iconKind = "info",
+        )
+    }
+}
+
+internal fun ChatViewModel.applyGoalFinishImpl(call: com.openminis.app.tools.FinishGoalTool.ParsedCall) {
+    when (call.status) {
+        com.openminis.app.agent.GoalModeEngine.GoalStatus.COMPLETED -> {
+            runState.completeActiveGoal(summary = call.summary, evidence = call.evidence)
+            AppLogger.info(TAG, "[GoalMode] completed by agent evidenceCount=${call.evidence.size}")
+        }
+        com.openminis.app.agent.GoalModeEngine.GoalStatus.CANCELLED -> {
+            runState.cancelActiveGoal(reason = call.summary)
+            AppLogger.info(TAG, "[GoalMode] cancelled by agent reason=${call.summary.take(80)}")
+        }
+        com.openminis.app.agent.GoalModeEngine.GoalStatus.ACTIVE -> Unit
+    }
+}
+
+internal fun ChatViewModel.showGoalStatusImpl() {
+    val summary = com.openminis.app.agent.GoalModeEngine.formatStatusSummary(runState.goalHistory.value)
+    appendSystemInfo(text = summary, iconKind = "info")
+}
+
+internal fun ChatViewModel.showGoalUsageImpl() {
+    val active = runState.activeGoal.value
+    val text = if (active != null && active.isActive) {
+        com.openminis.app.agent.GoalModeEngine.formatStatusSummary(runState.goalHistory.value) +
+            "\n\n" + context.getString(com.openminis.app.R.string.goal_usage_hint)
+    } else {
+        context.getString(com.openminis.app.R.string.goal_usage_hint)
+    }
+    appendSystemInfo(text = text, iconKind = "info")
 }
 
 internal fun ChatViewModel.observeFastModeAvailability(): StateFlow<Boolean> =

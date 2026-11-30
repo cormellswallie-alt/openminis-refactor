@@ -2374,6 +2374,25 @@
     <string name="slash_plan_on">Plan Mode: ON (read-only exploration)</string>
     <string name="slash_plan_off">Plan Mode: OFF (full Code execution)</string>
 
+    <!-- Autonomous Goal Mode (/goal) -->
+    <string name="slash_goal_subtitle">Run an autonomous goal until verified complete</string>
+    <string name="slash_goal_active_subtitle">Active goal running — use /goal cancel or /goal status</string>
+    <string name="chat_goal_banner_active">Active Goal</string>
+    <string name="chat_goal_banner_completed">Goal Completed</string>
+    <string name="chat_goal_banner_cancelled">Goal Cancelled</string>
+    <string name="chat_goal_status_active">Active</string>
+    <string name="chat_goal_status_completed">Completed</string>
+    <string name="chat_goal_status_cancelled">Cancelled</string>
+    <string name="chat_goal_history_title">Conversation Goals</string>
+    <string name="chat_goal_history_cd">View goal history</string>
+    <string name="chat_goal_cancel_cd">Cancel active goal</string>
+    <string name="chat_goal_dismiss_cd">Dismiss goal summary</string>
+    <string name="chat_goal_cancel_button">Cancel Goal</string>
+    <string name="goal_superseded_notice">Previous active goal was marked cancelled and replaced by the new /goal.</string>
+    <string name="goal_cancelled_notice">Active goal marked cancelled.</string>
+    <string name="goal_none_active_notice">No active goal is currently running.</string>
+    <string name="goal_usage_hint">Usage: /goal &lt;objective&gt; to start an autonomous goal, /goal status to inspect progress, or /goal cancel to stop the active goal.</string>
+
     <!-- Model Config Fixes -->
     <string name="add_custom_model_duplicate_error">A model with this ID already exists for this provider.</string>
     <string name="provider_detail_url_saved_toast">Endpoint settings saved</string>

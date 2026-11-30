@@ -868,6 +868,7 @@ internal fun ChatViewModel.clearChatImpl() {
         runState.clearPromptQueue()
         runState.clearToolSteers()
         runState.clearStepChecklist()
+        runState.clearGoals()
         draftStore.clearShareInjectedFlag()
         // T261: tool-detail sheet is per-session UI state — clear it so a
         // newly cleared chat doesn't briefly flash a stale tool's sheet

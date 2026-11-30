@@ -48,6 +48,8 @@ object AgentTools {
         // Read-only scoping (Plan Mode or read_only/plan/verify sub-agent):
         // removes `file_write` and `file_edit` from the tool schema entirely.
         readOnlyMode: Boolean = false,
+        // Autonomous Goal Mode (`/goal`): exposes `finish_goal` only while a goal is active.
+        goalActive: Boolean = false,
         // [T-sub-agents-v1] The names of the enabled sub agents, in roster
         // order. These become `subagent_task.agent`'s enum, and the caller
         // rebuilds them every turn: the schema is not cached, so a rename takes
@@ -73,6 +75,9 @@ object AgentTools {
         }
         if (!isHelper && updateStepsEnabled) {
             add(UpdateStepsTool.definition)
+        }
+        if (!isHelper && goalActive) {
+            add(FinishGoalTool.definition)
         }
         if (memoryEnabled) {
             if (!isHelper) add(memoryWriteDefinition())

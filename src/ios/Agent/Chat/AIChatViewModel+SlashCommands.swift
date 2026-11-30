@@ -351,8 +351,8 @@ extension AIChatViewModel {
         // savedInputBeforeSlash here — that flag isn't relevant to the
         // skill path (the menu was opened by typing "/", not by the "/"
         // button over existing text).
-        if cmd.isSkill || cmd.isMCP {
-            // Skill / MCP insertion has two flavors:
+        if cmd.isSkill || cmd.isMCP || cmd.id == "goal" {
+            // Skill / MCP / `/goal` insertion has two flavors:
             //
             // 1. Menu was opened over EXISTING text (savedInputBeforeSlash
             //    non-nil) — the user already had something typed. Replace
@@ -369,14 +369,14 @@ extension AIChatViewModel {
             //
             // Trailing space in both: caret lands after a delimiter so the
             // user can immediately type without backspacing off the name.
+            let prefix = cmd.id == "goal" ? "/goal " : "/\(cmd.title) "
             if let saved = savedInputBeforeSlash {
-                let prefix = "/\(cmd.title) "
                 inputText = prefix + saved
                 pendingCaret = prefix.count
                 savedInputBeforeSlash = nil
                 savedCaretBeforeSlash = nil
             } else {
-                inputText = "/\(cmd.title) "
+                inputText = prefix
             }
             showSlashMenu = false
             slashMenuSelectedIndex = -1

@@ -274,6 +274,59 @@ do {
     check("tutorial: English category search finds Plan Mode", planSearch.contains(where: { $0.id == "plan-mode" }))
     let steerSearch = FeatureTutorialCatalog.search(query: "纠偏")
     check("tutorial: finds Mid-Loop Steering guide", steerSearch.contains(where: { $0.id == "mid-loop-steering" }))
+    let goalSearch = FeatureTutorialCatalog.search(query: "/goal")
+    check("tutorial: finds Autonomous Goal Mode guide", goalSearch.contains(where: { $0.id == "goal-mode" }))
+}
+
+// MARK: - 7b. Autonomous Goal Mode (/goal) Tests
+
+do {
+    check("goal: parses /goal <objective>",
+          GoalModeEngine.parseSlashInput("/goal Migrate auth and pass all tests") == .start(objective: "Migrate auth and pass all tests"))
+    check("goal: parses full-width ／goal",
+          GoalModeEngine.parseSlashInput("／goal 修复单测") == .start(objective: "修复单测"))
+    check("goal: parses /goal cancel & status & bare /goal",
+          GoalModeEngine.parseSlashInput("/goal cancel") == .cancel
+          && GoalModeEngine.parseSlashInput("/goal stop") == .cancel
+          && GoalModeEngine.parseSlashInput("/goal status") == .status
+          && GoalModeEngine.parseSlashInput("/goal") == .showUsage
+          && GoalModeEngine.parseSlashInput("/plan") == nil)
+
+    let t0 = Date(timeIntervalSince1970: 1_000)
+    let t1 = Date(timeIntervalSince1970: 1_125)
+    let g1 = GoalModeEngine.createGoal(objective: "First goal", now: t0)
+    let h1 = GoalModeEngine.activateInHistory([], newGoal: g1, now: t0)
+    let g2 = GoalModeEngine.createGoal(objective: "Second goal", now: t1)
+    let h2 = GoalModeEngine.activateInHistory(h1, newGoal: g2, now: t1)
+    check("goal: starting a new goal cancels the previous active goal",
+          h2.count == 2 && h2[0].status == .cancelled && h2[1].status == .active)
+
+    let (inc, _) = GoalModeEngine.incrementContinuationInHistory(h2)
+    let reminder = inc.map { GoalModeEngine.buildStopHookReminder(for: $0, now: Date(timeIntervalSince1970: 1_250)) } ?? ""
+    check("goal: stop hook reminder carries marker, continuation, elapsed & objective",
+          GoalModeEngine.isStopHookReminderText(reminder)
+          && reminder.contains("#1")
+          && reminder.contains("2m 05s")
+          && reminder.contains("Second goal"))
+
+    let missingEvidence = GoalModeEngine.evaluateFinishCall(
+        arguments: ["status": "completed", "summary": "Done"],
+        activeGoal: h2[1]
+    )
+    let validComplete = GoalModeEngine.evaluateFinishCall(
+        arguments: ["status": "completed", "summary": "Done", "evidence": ["GoalModeEngine.swift", "tests passed"]],
+        activeGoal: h2[1]
+    )
+    let validCancel = GoalModeEngine.evaluateFinishCall(
+        arguments: ["status": "cancelled", "summary": "User stopped"],
+        activeGoal: h2[1]
+    )
+    if case .failure = missingEvidence, case .success(let c) = validComplete, case .success(let x) = validCancel {
+        check("goal: finish_goal requires evidence on completed and allows cancelled",
+              c.status == .completed && c.evidence.count == 2 && x.status == .cancelled)
+    } else {
+        check("goal: finish_goal validation failed unexpectedly", false)
+    }
 }
 
 // MARK: - 8. iOS Source & Branding Integration Guards
@@ -302,6 +355,16 @@ do {
     let concurrent = (try? String(contentsOf: repoRoot.appendingPathComponent("Agent/Chat/AIChatViewModel+ConcurrentTools.swift"), encoding: .utf8)) ?? ""
     check("guard: ConcurrentTools enforces ExecutionModePolicy & drains steering",
           concurrent.contains("ExecutionModePolicy.evaluateTool") && concurrent.contains("drainSteeringForToolResult"))
+    check("guard: ConcurrentTools dispatches finish_goal",
+          concurrent.contains("case \"finish_goal\":") && concurrent.contains("executeNextFinishGoal"))
+
+    let agentLoop = (try? String(contentsOf: repoRoot.appendingPathComponent("Agent/Chat/AIChatViewModel+AgentLoop.swift"), encoding: .utf8)) ?? ""
+    check("guard: AgentLoop enforces Goal Stop Hook",
+          agentLoop.contains("nextRecordGoalStopHookContinuation") && agentLoop.contains("nextHasActiveGoal"))
+
+    let storeModels = (try? String(contentsOf: repoRoot.appendingPathComponent("Agent/Chat/ChatStoreModels.swift"), encoding: .utf8)) ?? ""
+    check("guard: ChatStoreModels hides [GOAL_STOP_HOOK] user nudges",
+          storeModels.contains("[GOAL_STOP_HOOK]"))
 }
 
 print("\n=== OpenMinis Next iOS Test Summary: \(passedCount) passed, \(failedCount) failed ===")

@@ -109,11 +109,15 @@ struct NextComposerControlStrip: View {
     @ObservedObject var vm: AIChatViewModel
     @ObservedObject private var store = NextSessionStateStore.shared
     @State private var steeringDraft: String = ""
+    @State private var showGoalHistory = false
+    @State private var dismissedGoalId: String?
 
     private var sessionKey: String { vm.nextSessionKey }
     private var mode: AgentExecutionMode { store.mode(for: sessionKey) }
     private var isSteeringExpanded: Bool { store.isSteeringExpanded(for: sessionKey) }
     private var pendingSteers: [ToolResultSteeringNote] { store.pendingSteeringNotes(for: sessionKey) }
+    private var activeGoal: GoalRecord? { store.activeGoal(for: sessionKey) }
+    private var goalHistory: [GoalRecord] { store.goalHistory(for: sessionKey) }
 
     private var isChinese: Bool {
         let lang = AppBundle.current.preferredLocalizations.first ?? Locale.preferredLanguages.first ?? "en"
@@ -122,6 +126,27 @@ struct NextComposerControlStrip: View {
 
     var body: some View {
         VStack(spacing: 6) {
+            if let latestGoal = activeGoal ?? goalHistory.last,
+               latestGoal.isActive || dismissedGoalId != latestGoal.id {
+                NextActiveGoalBanner(
+                    goal: latestGoal,
+                    hasHistory: !goalHistory.isEmpty,
+                    isChinese: isChinese,
+                    onTapHistory: { showGoalHistory = true },
+                    onCancelOrDismiss: {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            if latestGoal.isActive {
+                                _ = store.cancelActiveGoal(sessionKey: sessionKey)
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                vm.transientNotice = isChinese ? "当前目标已取消" : "Active goal cancelled"
+                            } else {
+                                dismissedGoalId = latestGoal.id
+                            }
+                        }
+                    }
+                )
+            }
+
             HStack(spacing: 8) {
                 // Plan Mode toggle pill
                 Button {
@@ -255,6 +280,16 @@ struct NextComposerControlStrip: View {
             }
         }
         .padding(.bottom, 2)
+        .sheet(isPresented: $showGoalHistory) {
+            NextGoalHistorySheet(
+                goals: goalHistory,
+                isChinese: isChinese,
+                onCancelActive: {
+                    _ = store.cancelActiveGoal(sessionKey: sessionKey)
+                    vm.transientNotice = isChinese ? "当前目标已取消" : "Active goal cancelled"
+                }
+            )
+        }
     }
 
     private func submitSteering() {
@@ -264,6 +299,184 @@ struct NextComposerControlStrip: View {
             steeringDraft = ""
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             vm.transientNotice = isChinese ? "已加入纠偏队列，将在下一工具结果生效" : "Steering queued for next tool result"
+        }
+    }
+}
+
+// MARK: - 3. Autonomous Goal Mode Banner & History Sheet (Antigravity /goal)
+
+struct NextActiveGoalBanner: View {
+    let goal: GoalRecord
+    let hasHistory: Bool
+    let isChinese: Bool
+    let onTapHistory: () -> Void
+    let onCancelOrDismiss: () -> Void
+
+    private var accentColor: Color {
+        switch goal.status {
+        case .active: return .accentColor
+        case .completed: return .green
+        case .cancelled: return .secondary
+        }
+    }
+
+    private var statusTitle: String {
+        switch goal.status {
+        case .active: return isChinese ? "目标运行中" : "Active Goal"
+        case .completed: return isChinese ? "目标已完成" : "Goal Completed"
+        case .cancelled: return isChinese ? "目标已取消" : "Goal Cancelled"
+        }
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: goal.isActive ? 1.0 : 60.0)) { context in
+            let elapsed = GoalModeEngine.formatDuration(seconds: goal.elapsedSeconds(now: context.date))
+            let contSuffix = goal.continuationCount > 0 ? " · #\(goal.continuationCount)" : ""
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Image(systemName: goal.status == .completed ? "checkmark.circle.fill" : "flag.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(accentColor)
+
+                    Text("\(statusTitle) · \(elapsed)\(contSuffix)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    if hasHistory {
+                        Button(action: onTapHistory) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button(action: onCancelOrDismiss) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Text(goal.objective)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(accentColor.opacity(goal.isActive ? 0.14 : 0.09))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(accentColor.opacity(goal.isActive ? 0.42 : 0.22), lineWidth: 0.75)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture { onTapHistory() }
+            .padding(.horizontal, 14)
+        }
+    }
+}
+
+struct NextGoalHistorySheet: View {
+    let goals: [GoalRecord]
+    let isChinese: Bool
+    let onCancelActive: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if goals.isEmpty {
+                    Text(isChinese
+                         ? "当前会话还没有目标记录。输入 /goal <目标与验收标准> 即可启动自主目标模式。"
+                         : "No goals in this conversation yet. Type /goal <objective> to start an autonomous goal.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(goals.reversed()) { goal in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text(badgeLabel(for: goal.status))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(badgeColor(for: goal.status))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(badgeColor(for: goal.status).opacity(0.15)))
+
+                                Text(GoalModeEngine.formatDuration(seconds: goal.elapsedSeconds()))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+
+                                if goal.continuationCount > 0 {
+                                    Text(isChinese ? "自检 \(goal.continuationCount) 次" : "\(goal.continuationCount) audit(s)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+
+                            Text(goal.objective)
+                                .font(.subheadline.weight(.medium))
+
+                            if let summary = goal.summary, !summary.isEmpty {
+                                Text(summary)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            if !goal.evidence.isEmpty {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    ForEach(Array(goal.evidence.enumerated()), id: \.offset) { _, item in
+                                        Label(item, systemImage: "checkmark.seal.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(.green)
+                                    }
+                                }
+                                .padding(.top, 2)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .navigationTitle(isChinese ? "会话目标记录" : "Conversation Goals")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if goals.contains(where: { $0.isActive }) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(isChinese ? "取消目标" : "Cancel Goal", role: .destructive) {
+                            onCancelActive()
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(isChinese ? "完成" : "Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func badgeLabel(for status: GoalStatus) -> String {
+        switch status {
+        case .active: return isChinese ? "进行中" : "Active"
+        case .completed: return isChinese ? "已完成" : "Completed"
+        case .cancelled: return isChinese ? "已取消" : "Cancelled"
+        }
+    }
+
+    private func badgeColor(for status: GoalStatus) -> Color {
+        switch status {
+        case .active: return .accentColor
+        case .completed: return .green
+        case .cancelled: return .red
         }
     }
 }
