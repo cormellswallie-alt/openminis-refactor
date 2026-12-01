@@ -63,7 +63,7 @@ internal fun toolAccentColor(toolName: String): Color = when (toolName) {
     "ask_user" -> Color(0xFF6366F1)
     "update_steps" -> Color(0xFF0D9488)
     "finish_goal" -> Color(0xFF059669)
-    "packet_capture" -> Color(0xFFDC2626)
+    "packet_capture" -> Color(0xFF0891B2)
     "subagent_task", "delegate_task", "agent_status" -> HelperAccentStatic
     else -> Color(0xFF64748B)
 }

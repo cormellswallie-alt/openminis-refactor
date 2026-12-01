@@ -58,6 +58,32 @@ class PacketCaptureCoreTest {
         )
     }
 
+    @Test
+    fun mitmCaManager_installAndUninstallScriptsPreserveSelinuxAndRollbackSafely() {
+        val installScript = MitmCaManager.buildInstallCaScript(
+            sourcePath = "/data/user/0/com.openminis.app/files/capture/ca/12345678.0",
+            fileName = "12345678.0",
+            preferApex = true,
+            appPid = 4321,
+        )
+        // Must recursively relabel ALL copied stock CAs (not just OpenMinis's single CA file)
+        assertTrue(installScript.contains("chcon -R"))
+        assertTrue(installScript.contains("chmod 644"))
+        assertTrue(installScript.contains("u:object_r:system_security_cacerts_file:s0"))
+        // Must refuse to mount tmpfs if fewer than 20 stock CAs were staged, and rollback on verification failure
+        assertTrue(installScript.contains("-lt 20"))
+        assertTrue(installScript.contains("umount -l"))
+        assertTrue(installScript.contains("APP_PID=\"4321\""))
+
+        val uninstallScript = MitmCaManager.buildUninstallCaScript(
+            fileName = "12345678.0",
+            appPid = 4321,
+        )
+        assertTrue(uninstallScript.contains("umount -l"))
+        assertTrue(uninstallScript.contains("/apex/com.android.conscrypt/cacerts"))
+        assertTrue(uninstallScript.contains("/system/etc/security/cacerts"))
+    }
+
     // -------------------------------------------------------------------------
     // TlsSniParser
     // -------------------------------------------------------------------------

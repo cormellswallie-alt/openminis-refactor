@@ -277,7 +277,7 @@ fun SettingsScreen(
             )
             SettingsRow(
                 icon = Icons.Outlined.Radar,
-                iconColor = Color(0xFFDC2626),
+                iconColor = Color(0xFF0891B2),
                 title = stringResource(R.string.settings_packet_capture_title),
                 subtitle = stringResource(R.string.settings_packet_capture_subtitle),
                 onClick = onPacketCaptureClick,

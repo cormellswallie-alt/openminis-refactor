@@ -2,6 +2,7 @@ package com.openminis.app.capture
 
 import android.content.Context
 import android.os.Build
+import android.os.Process
 import com.openminis.app.sandbox.root.RootSandboxManager
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -26,6 +27,8 @@ import java.util.Locale
 import java.util.TimeZone
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 
 /**
  * Pure Kotlin X.509v3 Root CA & on-the-fly Leaf Certificate manager for
@@ -252,6 +255,7 @@ object MitmCaManager {
             sourcePath = sourceFile.absolutePath,
             fileName = fileName,
             preferApex = isAndroid14Plus,
+            appPid = Process.myPid(),
         )
 
         val exec = RootSandboxManager.execRoot(
@@ -260,10 +264,26 @@ object MitmCaManager {
             globalMountNamespace = true,
         )
 
+        // Critical safety check: verify from inside our own untrusted_app process that
+        // Android's stock system Root CAs are STILL readable (not masked by SELinux/tmpfs).
+        // If unreadable, roll back the tmpfs overlay immediately so HTTPS chat never breaks!
+        val healthError = verifyAppSystemTrustStoreHealthy()
+        if (healthError != null) {
+            RootSandboxManager.execRoot(
+                shellScript = buildUninstallCaScript(fileName, appPid = Process.myPid()),
+                timeoutMs = 15_000L,
+                globalMountNamespace = true,
+            )
+            return getCaStatus(context).copy(
+                installedInSystem = false,
+                detail = "Rolled back system CA overlay to protect app HTTPS trust store: $healthError",
+            )
+        }
+
         val status = getCaStatus(context)
         return if (exec.ok && status.installedInSystem) {
             status.copy(
-                detail = status.detail + " (systemless tmpfs overlay active; restart target apps if already running)",
+                detail = status.detail + " (systemless tmpfs overlay verified; restart target apps if already running)",
             )
         } else {
             status.copy(
@@ -273,23 +293,22 @@ object MitmCaManager {
     }
 
     /**
-     * Cleanly removes the `<hash>.0` Root CA from system/APEX trust stores and
-     * propagates removal to zygote/system_server mount namespaces.
+     * Cleanly removes the `<hash>.0` Root CA and unmounts any tmpfs overlays from
+     * system/APEX trust stores across global, zygote, system_server, and app namespaces.
      */
     fun uninstallSystemCa(context: Context): CaInstallStatus {
         val caDir = File(context.filesDir, "capture/ca")
         val certFile = File(caDir, "openminis-ca.crt")
-        if (!certFile.exists()) {
-            return getCaStatus(context)
-        }
-
         val hash = caCertHash.ifEmpty {
-            runCatching {
-                val cert = loadCertFromPem(certFile.readText(Charsets.UTF_8))
-                computeSubjectHashOld(cert.subjectX500Principal.encoded)
-            }.getOrDefault("")
+            if (certFile.exists()) {
+                runCatching {
+                    val cert = loadCertFromPem(certFile.readText(Charsets.UTF_8))
+                    computeSubjectHashOld(cert.subjectX500Principal.encoded)
+                }.getOrDefault("")
+            } else {
+                ""
+            }
         }
-        if (hash.isEmpty()) return getCaStatus(context)
 
         if (!RootSandboxManager.isRootActive) {
             return getCaStatus(context).copy(
@@ -297,8 +316,8 @@ object MitmCaManager {
             )
         }
 
-        val fileName = "$hash.0"
-        val script = buildUninstallCaScript(fileName)
+        val fileName = if (hash.isNotEmpty()) "$hash.0" else ""
+        val script = buildUninstallCaScript(fileName, appPid = Process.myPid())
         val exec = RootSandboxManager.execRoot(
             shellScript = script,
             timeoutMs = 15_000L,
@@ -306,13 +325,76 @@ object MitmCaManager {
         )
         val status = getCaStatus(context)
         return if (exec.ok && !status.installedInSystem) {
-            status.copy(detail = "Removed $fileName from system trust store.")
+            status.copy(detail = "Restored stock Android system trust store (unmounted tmpfs overlay).")
         } else {
             status.copy(
                 detail = "CA uninstall exit=${exec.exitCode}: ${exec.combinedOutput.trim().take(350)}",
             )
         }
     }
+
+    /**
+     * Self-healing check invoked on startup / PacketCaptureManager.init():
+     * If a previous tmpfs CA overlay broke readability of Android's system trust store
+     * (causing `CertPathValidatorException: Trust anchor for certification path not found`),
+     * automatically unmount the broken tmpfs overlay to restore stock HTTPS trust immediately.
+     */
+    fun healBrokenSystemCaOverlayIfNeeded(): Boolean {
+        val healthError = verifyAppSystemTrustStoreHealthy() ?: return false
+        if (!RootSandboxManager.isRootActive) return false
+        val res = RootSandboxManager.execRoot(
+            shellScript = buildUninstallCaScript(fileName = "", appPid = Process.myPid()),
+            timeoutMs = 15_000L,
+            globalMountNamespace = true,
+        )
+        return res.ok && healthError.isNotEmpty()
+    }
+
+    /**
+     * Verifies from inside OpenMinis's own unprivileged app process that Android's system
+     * CA directories remain readable and contain stock root certificates.
+     * Returns `null` when healthy, or an error description when broken.
+     */
+    internal fun verifyAppSystemTrustStoreHealthy(): String? {
+        val apexDir = File(APEX_CACERTS_DIR)
+        val sysDir = File(SYSTEM_CACERTS_DIR)
+
+        val checkDir = when {
+            apexDir.isDirectory -> apexDir
+            sysDir.isDirectory -> sysDir
+            else -> null
+        }
+        if (checkDir != null) {
+            val files = runCatching { checkDir.listFiles() }.getOrNull().orEmpty()
+            var readableCerts = 0
+            for (f in files) {
+                if (!f.isFile || !f.name.endsWith(".0") || f.length() <= 100L) continue
+                // Actually open & read 1 byte so SELinux file:open/read denials are caught deterministically.
+                val opened = runCatching { f.inputStream().use { it.read() >= 0 } }.getOrDefault(false)
+                if (opened) {
+                    readableCerts++
+                    if (readableCerts >= MIN_SYSTEM_CA_COUNT) break
+                }
+            }
+            if (readableCerts < MIN_SYSTEM_CA_COUNT) {
+                return "${checkDir.absolutePath} only has $readableCerts readable system CAs (expected >= $MIN_SYSTEM_CA_COUNT; SELinux/tmpfs overlay blocked untrusted_app read)"
+            }
+        }
+
+        // Also validate the JVM/Conscrypt default TrustManager has stock anchors loaded.
+        val issuerCount = runCatching {
+            val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            tmf.init(null as KeyStore?)
+            tmf.trustManagers.filterIsInstance<X509TrustManager>()
+                .firstOrNull()?.acceptedIssuers?.size ?: 0
+        }.getOrDefault(-1)
+        if (issuerCount in 0 until MIN_SYSTEM_CA_COUNT) {
+            return "Default X509TrustManager only sees $issuerCount trusted issuers (expected >= $MIN_SYSTEM_CA_COUNT)"
+        }
+        return null
+    }
+
+    private const val MIN_SYSTEM_CA_COUNT = 20
 
     /**
      * Computes OpenSSL's legacy `X509_NAME_hash_old` (`subject_hash_old`):
@@ -651,49 +733,115 @@ object MitmCaManager {
     // Root systemless CA install / uninstall shell scripts
     // -------------------------------------------------------------------------
 
-    private fun buildInstallCaScript(
+    internal fun buildInstallCaScript(
         sourcePath: String,
         fileName: String,
         preferApex: Boolean,
+        appPid: Int = -1,
     ): String {
         val qSrc = shellQuote(sourcePath)
         val qName = shellQuote(fileName)
+        val appPidLiteral = if (appPid > 1) appPid.toString() else ""
         return """
             set -e
+            export PATH="/system/bin:/vendor/bin:/sbin:/system/xbin:${'$'}PATH"
             SRC=$qSrc
             NAME=$qName
+            APP_PID="$appPidLiteral"
             if [ ! -f "${'$'}SRC" ]; then
               echo "Source CA file missing: ${'$'}SRC" >&2
               exit 1
             fi
 
+            detect_ctx() {
+              TARGET="${'$'}1"
+              FALLBACK="${'$'}2"
+              RAW=${'$'}(ls -Zd "${'$'}TARGET" 2>/dev/null | awk '{print ${'$'}1}' || true)
+              case "${'$'}RAW" in
+                u:object_r:*) echo "${'$'}RAW" ;;
+                *) echo "${'$'}FALLBACK" ;;
+              esac
+            }
+
+            apply_cacerts_perms() {
+              DIR="${'$'}1"
+              D_CTX="${'$'}2"
+              F_CTX="${'$'}3"
+              chown -R 0:0 "${'$'}DIR" 2>/dev/null || chown 0:0 "${'$'}DIR"/* 2>/dev/null || true
+              chmod 755 "${'$'}DIR" 2>/dev/null || true
+              chmod 644 "${'$'}DIR"/* 2>/dev/null || true
+              chcon -R "${'$'}F_CTX" "${'$'}DIR" 2>/dev/null || chcon -R u:object_r:system_file:s0 "${'$'}DIR" 2>/dev/null || true
+              chcon "${'$'}D_CTX" "${'$'}DIR" 2>/dev/null || chcon u:object_r:system_file:s0 "${'$'}DIR" 2>/dev/null || true
+            }
+
             install_overlay() {
               TARGET_DIR="${'$'}1"
               STAGE_DIR="${'$'}2"
+              FALLBACK_CTX="${'$'}3"
               if [ ! -d "${'$'}TARGET_DIR" ]; then
                 return 1
               fi
+
+              # If a previous broken tmpfs overlay is mounted with too few CAs, unmount it first
+              # to expose the underlying stock Android read-only CA certificates.
+              if grep -q " ${'$'}TARGET_DIR tmpfs " /proc/mounts 2>/dev/null; then
+                CUR_COUNT=${'$'}(ls -1 "${'$'}TARGET_DIR"/*.0 2>/dev/null | wc -l)
+                if [ "${'$'}{CUR_COUNT:-0}" -lt 20 ]; then
+                  umount -l "${'$'}TARGET_DIR" 2>/dev/null || true
+                fi
+              fi
+
+              # Capture original SELinux labels BEFORE mounting tmpfs.
+              DIR_CTX=${'$'}(detect_ctx "${'$'}TARGET_DIR" "${'$'}FALLBACK_CTX")
+              FIRST_CERT=${'$'}(ls -1 "${'$'}TARGET_DIR"/*.0 2>/dev/null | head -n 1 || true)
+              if [ -n "${'$'}FIRST_CERT" ]; then
+                CERT_CTX=${'$'}(detect_ctx "${'$'}FIRST_CERT" "${'$'}FALLBACK_CTX")
+              else
+                CERT_CTX="${'$'}FALLBACK_CTX"
+              fi
+              # Never reuse a tmpfs/shell_data_file context if repairing a previous bad mount.
+              case "${'$'}CERT_CTX" in
+                *tmpfs*|*shell_data_file*|*app_data_file*|*unlabeled*) CERT_CTX="${'$'}FALLBACK_CTX" ;;
+              esac
+              case "${'$'}DIR_CTX" in
+                *tmpfs*|*shell_data_file*|*app_data_file*|*unlabeled*) DIR_CTX="${'$'}FALLBACK_CTX" ;;
+              esac
+
               mkdir -p "${'$'}STAGE_DIR"
               rm -rf "${'$'}STAGE_DIR"/* 2>/dev/null || true
-              cp -a "${'$'}TARGET_DIR"/. "${'$'}STAGE_DIR"/ 2>/dev/null || cp "${'$'}TARGET_DIR"/* "${'$'}STAGE_DIR"/ 2>/dev/null || true
+              cp "${'$'}TARGET_DIR"/*.0 "${'$'}STAGE_DIR"/ 2>/dev/null || cp -a "${'$'}TARGET_DIR"/. "${'$'}STAGE_DIR"/ 2>/dev/null || true
+
+              ORIG_COUNT=${'$'}(ls -1 "${'$'}STAGE_DIR"/*.0 2>/dev/null | wc -l)
+              if [ "${'$'}{ORIG_COUNT:-0}" -lt 20 ]; then
+                echo "Refusing to overlay ${'$'}TARGET_DIR: only ${'$'}{ORIG_COUNT:-0} stock CAs staged" >&2
+                return 1
+              fi
+
               cp "${'$'}SRC" "${'$'}STAGE_DIR/${'$'}NAME"
-              chown 0:0 "${'$'}STAGE_DIR/${'$'}NAME" 2>/dev/null || true
-              chmod 644 "${'$'}STAGE_DIR/${'$'}NAME"
-              chcon u:object_r:system_file:s0 "${'$'}STAGE_DIR/${'$'}NAME" 2>/dev/null || true
+              apply_cacerts_perms "${'$'}STAGE_DIR" "${'$'}DIR_CTX" "${'$'}CERT_CTX"
 
               if ! grep -q " ${'$'}TARGET_DIR tmpfs " /proc/mounts 2>/dev/null; then
                 mount -t tmpfs -o mode=755,uid=0,gid=0 tmpfs "${'$'}TARGET_DIR"
               fi
-              cp -a "${'$'}STAGE_DIR"/. "${'$'}TARGET_DIR"/ 2>/dev/null || cp "${'$'}STAGE_DIR"/* "${'$'}TARGET_DIR"/
-              chown 0:0 "${'$'}TARGET_DIR/${'$'}NAME" 2>/dev/null || true
-              chmod 644 "${'$'}TARGET_DIR/${'$'}NAME"
-              chcon u:object_r:system_file:s0 "${'$'}TARGET_DIR/${'$'}NAME" 2>/dev/null || true
-              chcon u:object_r:system_file:s0 "${'$'}TARGET_DIR" 2>/dev/null || true
+              cp -f "${'$'}STAGE_DIR"/* "${'$'}TARGET_DIR"/ 2>/dev/null || cp -a "${'$'}STAGE_DIR"/. "${'$'}TARGET_DIR"/
+              apply_cacerts_perms "${'$'}TARGET_DIR" "${'$'}DIR_CTX" "${'$'}CERT_CTX"
+
+              FINAL_COUNT=${'$'}(ls -1 "${'$'}TARGET_DIR"/*.0 2>/dev/null | wc -l)
+              if [ "${'$'}{FINAL_COUNT:-0}" -lt 20 ] || [ ! -s "${'$'}TARGET_DIR/${'$'}NAME" ]; then
+                echo "Overlay verification failed on ${'$'}TARGET_DIR (count=${'$'}{FINAL_COUNT:-0}); rolling back" >&2
+                umount -l "${'$'}TARGET_DIR" 2>/dev/null || true
+                return 1
+              fi
+
+              LAST_DIR_CTX="${'$'}DIR_CTX"
+              LAST_CERT_CTX="${'$'}CERT_CTX"
               return 0
             }
 
             propagate_apex_ns() {
               STAGE_DIR="${'$'}1"
+              D_CTX="${'$'}2"
+              F_CTX="${'$'}3"
               NSENTER_BIN=""
               if command -v nsenter >/dev/null 2>&1; then
                 NSENTER_BIN="nsenter"
@@ -712,6 +860,9 @@ object MitmCaManager {
                   PIDS="${'$'}PIDS ${'$'}FOUND"
                 fi
               done
+              if [ -n "${'$'}APP_PID" ]; then
+                PIDS="${'$'}PIDS ${'$'}APP_PID"
+              fi
               for PID in ${'$'}PIDS; do
                 if [ -r "/proc/${'$'}PID/ns/mnt" ]; then
                   ${'$'}NSENTER_BIN --mount="/proc/${'$'}PID/ns/mnt" -- /system/bin/sh -c "
@@ -719,9 +870,12 @@ object MitmCaManager {
                       if ! grep -q ' $APEX_CACERTS_DIR tmpfs ' /proc/mounts 2>/dev/null; then
                         mount -t tmpfs -o mode=755,uid=0,gid=0 tmpfs '$APEX_CACERTS_DIR' 2>/dev/null || true
                       fi
-                      cp -a '${'$'}STAGE_DIR'/. '$APEX_CACERTS_DIR'/ 2>/dev/null || cp '${'$'}STAGE_DIR'/* '$APEX_CACERTS_DIR'/ 2>/dev/null || true
-                      chmod 644 '$APEX_CACERTS_DIR/${'$'}NAME' 2>/dev/null || true
-                      chcon u:object_r:system_file:s0 '$APEX_CACERTS_DIR/${'$'}NAME' 2>/dev/null || true
+                      cp -f '${'$'}STAGE_DIR'/* '$APEX_CACERTS_DIR'/ 2>/dev/null || cp -a '${'$'}STAGE_DIR'/. '$APEX_CACERTS_DIR'/ 2>/dev/null || true
+                      chown -R 0:0 '$APEX_CACERTS_DIR' 2>/dev/null || chown 0:0 '$APEX_CACERTS_DIR'/* 2>/dev/null || true
+                      chmod 755 '$APEX_CACERTS_DIR' 2>/dev/null || true
+                      chmod 644 '$APEX_CACERTS_DIR'/* 2>/dev/null || true
+                      chcon -R '${'$'}F_CTX' '$APEX_CACERTS_DIR' 2>/dev/null || chcon -R u:object_r:system_file:s0 '$APEX_CACERTS_DIR' 2>/dev/null || true
+                      chcon '${'$'}D_CTX' '$APEX_CACERTS_DIR' 2>/dev/null || chcon u:object_r:system_file:s0 '$APEX_CACERTS_DIR' 2>/dev/null || true
                     fi
                   " 2>/dev/null || true
                 fi
@@ -729,15 +883,17 @@ object MitmCaManager {
             }
 
             INSTALLED=0
+            LAST_DIR_CTX="u:object_r:system_file:s0"
+            LAST_CERT_CTX="u:object_r:system_file:s0"
             if [ -d "$APEX_CACERTS_DIR" ] && [ "${if (preferApex) "1" else "0"}" = "1" -o -d "$APEX_CACERTS_DIR" ]; then
-              if install_overlay "$APEX_CACERTS_DIR" "/data/local/tmp/openminis_apex_cacerts"; then
-                propagate_apex_ns "/data/local/tmp/openminis_apex_cacerts"
+              if install_overlay "$APEX_CACERTS_DIR" "/data/local/tmp/openminis_apex_cacerts" "u:object_r:system_file:s0"; then
+                propagate_apex_ns "/data/local/tmp/openminis_apex_cacerts" "${'$'}LAST_DIR_CTX" "${'$'}LAST_CERT_CTX"
                 INSTALLED=1
               fi
             fi
 
             if [ -d "$SYSTEM_CACERTS_DIR" ]; then
-              if install_overlay "$SYSTEM_CACERTS_DIR" "/data/local/tmp/openminis_sys_cacerts"; then
+              if install_overlay "$SYSTEM_CACERTS_DIR" "/data/local/tmp/openminis_sys_cacerts" "u:object_r:system_security_cacerts_file:s0"; then
                 INSTALLED=1
               fi
             fi
@@ -750,14 +906,32 @@ object MitmCaManager {
         """.trimIndent()
     }
 
-    private fun buildUninstallCaScript(fileName: String): String {
+    internal fun buildUninstallCaScript(
+        fileName: String,
+        appPid: Int = -1,
+    ): String {
         val qName = shellQuote(fileName)
+        val appPidLiteral = if (appPid > 1) appPid.toString() else ""
         return """
+            export PATH="/system/bin:/vendor/bin:/sbin:/system/xbin:${'$'}PATH"
             NAME=$qName
-            rm -f "$APEX_CACERTS_DIR/${'$'}NAME" 2>/dev/null || true
-            rm -f "$SYSTEM_CACERTS_DIR/${'$'}NAME" 2>/dev/null || true
-            rm -f "/data/local/tmp/openminis_apex_cacerts/${'$'}NAME" 2>/dev/null || true
-            rm -f "/data/local/tmp/openminis_sys_cacerts/${'$'}NAME" 2>/dev/null || true
+            APP_PID="$appPidLiteral"
+
+            unmount_if_tmpfs() {
+              DIR="${'$'}1"
+              if grep -q " ${'$'}DIR tmpfs " /proc/mounts 2>/dev/null; then
+                umount -l "${'$'}DIR" 2>/dev/null || true
+              fi
+            }
+
+            if [ -n "${'$'}NAME" ]; then
+              rm -f "$APEX_CACERTS_DIR/${'$'}NAME" 2>/dev/null || true
+              rm -f "$SYSTEM_CACERTS_DIR/${'$'}NAME" 2>/dev/null || true
+              rm -f "/data/local/tmp/openminis_apex_cacerts/${'$'}NAME" 2>/dev/null || true
+              rm -f "/data/local/tmp/openminis_sys_cacerts/${'$'}NAME" 2>/dev/null || true
+            fi
+            unmount_if_tmpfs "$APEX_CACERTS_DIR"
+            unmount_if_tmpfs "$SYSTEM_CACERTS_DIR"
 
             NSENTER_BIN=""
             if command -v nsenter >/dev/null 2>&1; then
@@ -768,12 +942,24 @@ object MitmCaManager {
               NSENTER_BIN="toybox nsenter"
             fi
             if [ -n "${'$'}NSENTER_BIN" ]; then
+              PIDS=""
               for PROC in zygote zygote64 system_server; do
-                for PID in ${'$'}(pidof "${'$'}PROC" 2>/dev/null || true); do
-                  if [ -r "/proc/${'$'}PID/ns/mnt" ]; then
-                    ${'$'}NSENTER_BIN --mount="/proc/${'$'}PID/ns/mnt" -- rm -f "$APEX_CACERTS_DIR/${'$'}NAME" 2>/dev/null || true
-                  fi
-                done
+                FOUND=${'$'}(pidof "${'$'}PROC" 2>/dev/null || true)
+                if [ -n "${'$'}FOUND" ]; then
+                  PIDS="${'$'}PIDS ${'$'}FOUND"
+                fi
+              done
+              if [ -n "${'$'}APP_PID" ]; then
+                PIDS="${'$'}PIDS ${'$'}APP_PID"
+              fi
+              for PID in ${'$'}PIDS; do
+                if [ -r "/proc/${'$'}PID/ns/mnt" ]; then
+                  ${'$'}NSENTER_BIN --mount="/proc/${'$'}PID/ns/mnt" -- /system/bin/sh -c "
+                    if [ -n '${'$'}NAME' ]; then rm -f '$APEX_CACERTS_DIR/${'$'}NAME' 2>/dev/null || true; fi
+                    if grep -q ' $APEX_CACERTS_DIR tmpfs ' /proc/mounts 2>/dev/null; then umount -l '$APEX_CACERTS_DIR' 2>/dev/null || true; fi
+                    if grep -q ' $SYSTEM_CACERTS_DIR tmpfs ' /proc/mounts 2>/dev/null; then umount -l '$SYSTEM_CACERTS_DIR' 2>/dev/null || true; fi
+                  " 2>/dev/null || true
+                fi
               done
             fi
             exit 0

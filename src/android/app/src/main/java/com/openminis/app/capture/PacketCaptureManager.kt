@@ -58,10 +58,41 @@ object PacketCaptureManager {
     private val totalPacketCount = AtomicLong(0L)
     private val totalFlowCount = AtomicLong(0L)
 
+    private val startupSelfHealScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun init(context: Context) {
         val app = context.applicationContext ?: context
         appContext = app
         refreshStatus()
+        scheduleStartupSelfHeal()
+    }
+
+    /**
+     * One-time background self-healing after app launch:
+     * 1. Cleans up any orphaned `OPENMINIS_MITM` iptables rules left behind if the app was force-stopped.
+     * 2. Restores Android's stock system CA store if a prior tmpfs overlay left system CAs unreadable
+     *    to untrusted_app (`CertPathValidatorException: Trust anchor for certification path not found`).
+     */
+    private fun scheduleStartupSelfHeal() {
+        if (!startupSelfHealScheduled.compareAndSet(false, true)) return
+        Thread({
+            runCatching {
+                // Give RootSandboxManager.init() a brief window to finish initial probe.
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (RootSandboxManager.snapshot.value.status == com.openminis.app.sandbox.root.SandboxRuntimeStatus.CHECKING &&
+                    System.currentTimeMillis() < deadline
+                ) {
+                    Thread.sleep(150L)
+                }
+                if (!RootSandboxManager.isRootActive) return@runCatching
+                if (mitmServer?.isRunning != true) {
+                    IptablesRedirector.cleanup()
+                }
+                if (MitmCaManager.healBrokenSystemCaOverlayIfNeeded()) {
+                    refreshStatus()
+                }
+            }
+        }, "openminis-capture-selfheal").apply { isDaemon = true }.start()
     }
 
     fun refreshStatus(): PacketCaptureState {
