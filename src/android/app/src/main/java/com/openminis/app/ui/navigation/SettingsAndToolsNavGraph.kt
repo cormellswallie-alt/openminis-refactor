@@ -84,31 +84,23 @@ internal fun NavGraphBuilder.addSettingsAndToolsRoutes(
     }
 
     composable(Routes.PACKET_CAPTURE) {
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
         com.openminis.app.ui.capture.PacketCaptureScreen(
             onBack = { navController.safePopBackStack() },
-            onLaunchAiCaptureChat = { prompt, title ->
-                scope.launch {
-                    val modelId = providerRepository.allVisibleEntries().firstOrNull()?.model?.id ?: "unknown"
-                    val session = chatRepository.createSession(modelId = modelId, title = title)
-                    com.openminis.app.ui.chat.ChatPromptLaunchBus.enqueue(session.id, prompt, autoSend = true)
-                    navController.safeNavigate(Routes.chat(session.id))
-                }
+            onLaunchAiCaptureChat = { prompt, _ ->
+                val draftId = newDraftSessionId()
+                com.openminis.app.ui.chat.ChatPromptLaunchBus.enqueue(draftId, prompt, autoSend = true)
+                navController.safeNavigate(Routes.chat(draftId))
             },
         )
     }
 
     composable(Routes.TEMP_ROOT) {
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
         com.openminis.app.ui.sandbox.TempRootScreen(
             onBack = { navController.safePopBackStack() },
-            onLaunchAiChat = { prompt, title ->
-                scope.launch {
-                    val modelId = providerRepository.allVisibleEntries().firstOrNull()?.model?.id ?: "unknown"
-                    val session = chatRepository.createSession(modelId = modelId, title = title)
-                    com.openminis.app.ui.chat.ChatPromptLaunchBus.enqueue(session.id, prompt, autoSend = true)
-                    navController.safeNavigate(Routes.chat(session.id))
-                }
+            onLaunchAiChat = { prompt, _ ->
+                val draftId = newDraftSessionId()
+                com.openminis.app.ui.chat.ChatPromptLaunchBus.enqueue(draftId, prompt, autoSend = true)
+                navController.safeNavigate(Routes.chat(draftId))
             },
         )
     }

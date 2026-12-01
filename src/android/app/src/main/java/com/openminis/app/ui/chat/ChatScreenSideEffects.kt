@@ -49,6 +49,8 @@ import com.openminis.app.ui.settings.KEY_TOOL_PREVIEW
 import com.openminis.app.ui.settings.fontScaleForLevel
 import com.openminis.app.ui.settings.getAppearancePrefs
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 private const val ATTACHMENT_PICK_LIMIT = 50
@@ -312,10 +314,30 @@ internal fun ChatScreenSessionEffects(
     // Diagnostics / Temp-Root / Packet Capture Settings screens.
     val launchPromptVersion by ChatPromptLaunchBus.version.collectAsStateWithLifecycle()
     LaunchedEffect(sessionId, launchPromptVersion) {
+        if (!ChatPromptLaunchBus.hasPendingFor(sessionId)) return@LaunchedEffect
+        // Wait for ChatViewModel.loadSession() to resolve the default group/model/provider
+        // before attempting to send (prevents false "No provider configured" race on mount).
+        withTimeoutOrNull(5_000L) {
+            viewModel.runState.sessionLoaded.first { it }
+        }
+        if (viewModel.modelState.currentProvider == null) {
+            val deadline = System.currentTimeMillis() + 1_500L
+            while (viewModel.modelState.currentProvider == null && System.currentTimeMillis() < deadline) {
+                delay(50L)
+            }
+        }
         val pendingLaunch = ChatPromptLaunchBus.consumeFor(sessionId) ?: return@LaunchedEffect
-        if (pendingLaunch.autoSend) {
-            viewModel.sendMessage(pendingLaunch.prompt)
+        if (pendingLaunch.autoSend && viewModel.modelState.currentProvider != null) {
+            val outcome = viewModel.sendMessage(
+                text = pendingLaunch.prompt,
+                skipContextCheck = false,
+                headless = false,
+            )
+            if (outcome is ChatViewModel.SubmitOutcome.Rejected) {
+                viewModel.setInputText(pendingLaunch.prompt)
+            }
         } else {
+            // Preserve the prompt in the composer instead of dropping it if no provider is configured.
             viewModel.setInputText(pendingLaunch.prompt)
         }
     }

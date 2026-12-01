@@ -34,6 +34,10 @@ object ChatPromptLaunchBus {
     }
 
     @Synchronized
+    fun hasPendingFor(sessionId: String): Boolean =
+        pending?.targetSessionId == sessionId
+
+    @Synchronized
     fun consumeFor(sessionId: String): PendingPrompt? {
         val current = pending ?: return null
         if (current.targetSessionId != sessionId) return null
