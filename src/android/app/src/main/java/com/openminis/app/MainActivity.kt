@@ -385,6 +385,9 @@ class MainActivity : ComponentActivity() {
         var themeMode by remember { mutableIntStateOf(prefs.getInt(KEY_THEME_MODE, 0)) }
         var appBaseLevel by remember { mutableIntStateOf(prefs.getInt(KEY_FONT_APP_BASE, 0)) }
         var dynamicColor by remember { mutableStateOf(prefs.getBoolean(KEY_DYNAMIC_COLOR, false)) }
+        var colorThemeId by remember {
+            mutableIntStateOf(prefs.getInt(com.openminis.app.ui.settings.KEY_COLOR_THEME, 0))
+        }
 
         DisposableEffect(prefs) {
             val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
@@ -392,6 +395,8 @@ class MainActivity : ComponentActivity() {
                     KEY_THEME_MODE -> themeMode = sp.getInt(KEY_THEME_MODE, 0)
                     KEY_FONT_APP_BASE -> appBaseLevel = sp.getInt(KEY_FONT_APP_BASE, 0)
                     KEY_DYNAMIC_COLOR -> dynamicColor = sp.getBoolean(KEY_DYNAMIC_COLOR, false)
+                    com.openminis.app.ui.settings.KEY_COLOR_THEME ->
+                        colorThemeId = sp.getInt(com.openminis.app.ui.settings.KEY_COLOR_THEME, 0)
                     KEY_KEEP_SCREEN_AWAKE -> applyKeepScreenAwakeFlag(
                         SessionActivityTracker.activeSessions.value.isNotEmpty(),
                     )
@@ -419,7 +424,12 @@ class MainActivity : ComponentActivity() {
             enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
         }
 
-        MinisTheme(darkTheme = darkTheme, fontScale = fontScale, dynamicColor = dynamicColor) {
+        MinisTheme(
+            darkTheme = darkTheme,
+            fontScale = fontScale,
+            dynamicColor = dynamicColor,
+            colorTheme = com.openminis.app.ui.theme.MinisColorTheme.fromId(colorThemeId),
+        ) {
             val navController = rememberNavController().also { this.navController = it }
             DisposableEffect(navController) {
                 val job = lifecycleScope.launch {

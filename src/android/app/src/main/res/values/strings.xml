@@ -2435,4 +2435,9 @@
     <string name="settings_packet_capture_subtitle">Configure AI packet_capture tool switch, System CA &amp; default PCAP/MITM options</string>
     <string name="settings_temp_root_title">Kernel Diagnostics &amp; Temp Root</string>
     <string name="settings_temp_root_subtitle">Inspect kernel/KMI compatibility, launch AI setup guide &amp; bridge external temp root</string>
+    <string name="appearance_color_theme">Theme color</string>
+    <string name="appearance_color_theme_dynamic_hint">Material You is on — picking a color turns it off.</string>
+    <string name="appearance_color_theme_cobalt">Cobalt</string>
+    <string name="appearance_color_theme_warm">Warm</string>
+    <string name="appearance_color_theme_rose">Rose</string>
 </resources>

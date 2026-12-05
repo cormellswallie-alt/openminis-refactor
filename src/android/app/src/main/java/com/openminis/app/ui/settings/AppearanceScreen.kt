@@ -85,6 +85,7 @@ import kotlin.math.roundToInt
 // -- Preference Keys --
 const val PREF_APPEARANCE = "appearance_prefs"
 const val KEY_THEME_MODE = "theme_mode"            // 0=System, 1=Light, 2=Dark
+const val KEY_COLOR_THEME = "color_theme"          // Int MinisColorTheme.id: 0=Cobalt, 1=Warm, 2=Rose
 const val KEY_DYNAMIC_COLOR = "dynamic_color"      // Boolean, default false (Android 12+ Material You)
 const val KEY_LAUNCH_SESSION = "launch_session"    // 0=Auto, 1=LastSession, 2=NewChat, 3=Home
 const val KEY_RETURN_KEY_BEHAVIOR = "returnKeyBehavior"  // Int 0=Newline (default), 1=Send
@@ -167,6 +168,7 @@ fun AppearanceScreen(
 
     var themeMode by remember { mutableIntStateOf(prefs.getInt(KEY_THEME_MODE, 0)) }
     var dynamicColor by remember { mutableStateOf(prefs.getBoolean(KEY_DYNAMIC_COLOR, false)) }
+    var colorThemeId by remember { mutableStateOf(prefs.getInt(KEY_COLOR_THEME, 0)) }
     var launchSession by remember { mutableIntStateOf(prefs.getInt(KEY_LAUNCH_SESSION, 0)) }
     var returnKeyBehavior by remember { mutableIntStateOf(prefs.getInt(KEY_RETURN_KEY_BEHAVIOR, 0)) }
     var keepScreenAwake by remember { mutableStateOf(prefs.getBoolean(KEY_KEEP_SCREEN_AWAKE, false)) }
@@ -270,6 +272,18 @@ fun AppearanceScreen(
                     }
                 }
             }
+
+            ExpressiveArticulatedSeam()
+            ColorThemePicker(
+                selectedId = colorThemeId,
+                dynamicActive = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                onSelect = { id ->
+                    colorThemeId = id
+                    // Picking a palette is an explicit choice: turn Material You off so it applies.
+                    dynamicColor = false
+                    prefs.edit().putInt(KEY_COLOR_THEME, id).putBoolean(KEY_DYNAMIC_COLOR, false).apply()
+                },
+            )
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 ExpressiveArticulatedSeam()
@@ -929,5 +943,105 @@ private fun FontScaleSliderRow(
     }
     if (showDivider) {
         ExpressiveArticulatedSeam()
+    }
+}
+
+/**
+ * [m3e-color-themes] Theme color picker: one expressive swatch card per
+ * [MinisColorTheme]. Each swatch previews the palette's own primary / tertiary /
+ * container tones (in the current brightness) on a polygon, and the selected
+ * card morphs to a larger corner with a check badge.
+ */
+@Composable
+private fun ColorThemePicker(
+    selectedId: Int,
+    dynamicActive: Boolean,
+    onSelect: (Int) -> Unit,
+) {
+    val dark = ChatColors.isDark
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(
+            text = stringResource(R.string.appearance_color_theme),
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (dynamicActive) {
+            Text(
+                text = stringResource(R.string.appearance_color_theme_dynamic_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            com.openminis.app.ui.theme.MinisColorTheme.entries.forEach { theme ->
+                val scheme = com.openminis.app.ui.theme.colorSchemeFor(theme, dark)
+                val selected = !dynamicActive && theme.id == selectedId
+                val corner by androidx.compose.animation.core.animateDpAsState(
+                    targetValue = if (selected) 28.dp else 16.dp,
+                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                    label = "swatchCorner",
+                )
+                val label = stringResource(
+                    when (theme) {
+                        com.openminis.app.ui.theme.MinisColorTheme.COBALT -> R.string.appearance_color_theme_cobalt
+                        com.openminis.app.ui.theme.MinisColorTheme.WARM -> R.string.appearance_color_theme_warm
+                        com.openminis.app.ui.theme.MinisColorTheme.ROSE -> R.string.appearance_color_theme_rose
+                    },
+                )
+                Surface(
+                    shape = RoundedCornerShape(corner),
+                    color = if (selected) scheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(corner))
+                        .clickable { onSelect(theme.id) },
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(52.dp)) {
+                            Box(
+                                Modifier
+                                    .size(52.dp)
+                                    .background(
+                                        scheme.tertiaryContainer,
+                                        com.openminis.app.ui.theme.MaterialShapes.Cookie9Sided.toShape(),
+                                    ),
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(scheme.primary, com.openminis.app.ui.theme.MaterialShapes.Sunny.toShape()),
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = scheme.onPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = label,
+                            style = if (selected) {
+                                MaterialTheme.typography.labelLargeEmphasized
+                            } else {
+                                MaterialTheme.typography.labelLarge
+                            },
+                            color = if (selected) scheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

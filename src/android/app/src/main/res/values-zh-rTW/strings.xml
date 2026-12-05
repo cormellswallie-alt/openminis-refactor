@@ -2206,4 +2206,9 @@
     <string name="tutorial_reset_filters">清除搜尋與篩選</string>
     <string name="tutorial_section_what">功能作用</string>
     <string name="tutorial_section_how">使用方法</string>
+    <string name="appearance_color_theme">主題色</string>
+    <string name="appearance_color_theme_dynamic_hint">已開啟 Material You，選擇主題色會自動關閉它</string>
+    <string name="appearance_color_theme_cobalt">鈷藍</string>
+    <string name="appearance_color_theme_warm">暖陽</string>
+    <string name="appearance_color_theme_rose">玫瑰</string>
 </resources>

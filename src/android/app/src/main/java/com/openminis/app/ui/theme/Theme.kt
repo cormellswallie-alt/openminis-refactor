@@ -138,6 +138,10 @@ fun expressiveChromeColor(): Color =
     if (ChatColors.isDark) MaterialTheme.colorScheme.surfaceContainerHigh
     else MaterialTheme.colorScheme.surfaceContainerLowest
 
+/** Default Cobalt theme schemes, exposed to [colorSchemeFor]. */
+internal fun cobaltLightScheme(): androidx.compose.material3.ColorScheme = ExpressiveLightColorScheme
+internal fun cobaltDarkScheme(): androidx.compose.material3.ColorScheme = ExpressiveDarkColorScheme
+
 /** Expressive primary FAB container color (replaces legacy iOS warm beige). */
 @Composable
 fun minisFabColor(): Color = MaterialTheme.colorScheme.primaryContainer
@@ -404,6 +408,7 @@ fun MinisTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     fontScale: Float = 1f,
     dynamicColor: Boolean = false,
+    colorTheme: MinisColorTheme = MinisColorTheme.COBALT,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -421,8 +426,7 @@ fun MinisTheme(
                 )
             }
         }
-        darkTheme -> ExpressiveDarkColorScheme
-        else -> ExpressiveLightColorScheme
+        else -> colorSchemeFor(colorTheme, darkTheme)
     }
     val typography = scaledExpressiveTypography(fontScale)
     val chatPalette = expressiveChatPalette(colorScheme, darkTheme)

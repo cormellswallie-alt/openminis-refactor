@@ -2241,4 +2241,9 @@
     <string name="settings_packet_capture_subtitle">管理 AI 抓包工具开关、HTTPS 系统根证书与默认网卡/端口参数</string>
     <string name="settings_temp_root_title">内核体检与临时 Root</string>
     <string name="settings_temp_root_subtitle">探测设备内核与兼容性、一键跳转 AI 协同配置并热接管外部临时 Root</string>
+    <string name="appearance_color_theme">主题色</string>
+    <string name="appearance_color_theme_dynamic_hint">已开启 Material You，选择主题色会自动关闭它</string>
+    <string name="appearance_color_theme_cobalt">钴蓝</string>
+    <string name="appearance_color_theme_warm">暖阳</string>
+    <string name="appearance_color_theme_rose">玫瑰</string>
 </resources>
