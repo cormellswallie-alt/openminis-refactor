@@ -364,7 +364,7 @@ fun SettingsSection(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 20.dp),
+            .padding(top = if (header != null) 18.dp else 14.dp),
     ) {
         if (header != null) {
             Text(
@@ -372,7 +372,7 @@ fun SettingsSection(
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 10.dp),
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
             )
         }
         Column(
@@ -421,7 +421,7 @@ fun SettingsRow(
     showDivider: Boolean = true,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     trailing: (@Composable () -> Unit)? = null,
-    minHeight: Dp = 60.dp,
+    minHeight: Dp = 56.dp,
 ) {
     Column {
         Row(
@@ -429,14 +429,14 @@ fun SettingsRow(
                 .fillMaxWidth()
                 .heightIn(min = minHeight)
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .padding(horizontal = 18.dp, vertical = 13.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (icon != null) {
                 val (badgeBg, badgeFg) = expressiveIconBadgeColors(iconColor)
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .background(badgeBg, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -444,7 +444,7 @@ fun SettingsRow(
                         imageVector = icon,
                         contentDescription = null,
                         tint = badgeFg,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
                 Spacer(Modifier.width(14.dp))
@@ -459,10 +459,10 @@ fun SettingsRow(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                     color = titleColor,
-                    maxLines = 2,
+                    maxLines = if (subtitle == null) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (subtitle != null) {
+                if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,

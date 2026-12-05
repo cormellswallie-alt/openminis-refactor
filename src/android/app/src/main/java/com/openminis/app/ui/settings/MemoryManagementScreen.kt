@@ -77,13 +77,9 @@ fun MemoryManagementScreen(
     SettingsScaffold(title = stringResource(R.string.memory_title), onBack = onBack) {
         // Always-visible global toggle — sits above the file list so the
         // user finds it whether or not any memory files exist yet.
-        SettingsSection(
-            header = stringResource(R.string.settings_memory_global_header),
-            footer = stringResource(R.string.settings_memory_global_footer),
-        ) {
+        SettingsSection {
             SettingsSwitchRow(
                 title = stringResource(R.string.settings_memory_global_enabled_title),
-                subtitle = stringResource(R.string.settings_memory_global_enabled_subtitle),
                 checked = globalMemoryOn,
                 onCheckedChange = { newValue ->
                     globalMemoryOn = newValue
@@ -111,10 +107,7 @@ fun MemoryManagementScreen(
                 )
             }
         } else {
-            SettingsSection(
-                header = stringResource(R.string.memory_section_files),
-                footer = stringResource(R.string.memory_section_footer),
-            ) {
+            SettingsSection {
                 files.forEachIndexed { index, file ->
                     MemoryFileRow(
                         file = file,

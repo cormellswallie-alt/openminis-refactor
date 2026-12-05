@@ -105,7 +105,7 @@ fun AboutScreen(onBack: () -> Unit) {
             )
         }
 
-        SettingsSection(header = stringResource(R.string.about_links)) {
+        SettingsSection {
             SettingsRow(
                 icon = Icons.Outlined.Code,
                 iconColor = tileBlue,

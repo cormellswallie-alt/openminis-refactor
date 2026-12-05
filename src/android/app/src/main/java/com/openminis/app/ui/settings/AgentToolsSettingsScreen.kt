@@ -33,7 +33,7 @@ fun AgentToolsSettingsScreen(onBack: () -> Unit) {
     }
 
     SettingsScaffold(title = stringResource(R.string.settings_agent_tools), onBack = onBack) {
-        SettingsSection(footer = stringResource(R.string.agent_tools_browser_footer)) {
+        SettingsSection {
             SettingsSwitchRow(
                 title = stringResource(R.string.agent_tools_browser),
                 checked = browserEnabled,
@@ -41,10 +41,8 @@ fun AgentToolsSettingsScreen(onBack: () -> Unit) {
                     browserEnabled = it
                     AgentToolSwitch.BROWSER.setEnabled(context, it)
                 },
-                showDivider = false,
+                showDivider = true,
             )
-        }
-        SettingsSection(footer = stringResource(R.string.agent_tools_ask_user_footer)) {
             SettingsSwitchRow(
                 title = stringResource(R.string.agent_tools_ask_user),
                 checked = askUserEnabled,
@@ -52,10 +50,8 @@ fun AgentToolsSettingsScreen(onBack: () -> Unit) {
                     askUserEnabled = it
                     AgentToolSwitch.ASK_USER.setEnabled(context, it)
                 },
-                showDivider = false,
+                showDivider = true,
             )
-        }
-        SettingsSection(footer = stringResource(R.string.agent_tools_update_steps_footer)) {
             SettingsSwitchRow(
                 title = stringResource(R.string.agent_tools_update_steps),
                 checked = taskStepsEnabled,

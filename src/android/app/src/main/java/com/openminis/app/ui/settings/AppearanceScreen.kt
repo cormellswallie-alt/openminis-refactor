@@ -194,9 +194,7 @@ fun AppearanceScreen(
     SettingsScaffold(title = stringResource(R.string.appearance_title), onBack = onBack) {
 
         // -- Theme & Material You Dynamic Color --
-        SettingsSection(
-            header = stringResource(R.string.appearance_section_theme),
-        ) {
+        SettingsSection {
             data class ThemeOption(val label: String, val icon: ImageVector)
             val themeOptions = listOf(
                 ThemeOption(stringResource(R.string.appearance_theme_system), Icons.Outlined.BrightnessAuto),
@@ -302,9 +300,7 @@ fun AppearanceScreen(
         }
 
         // -- Launch Session (2x2 Expressive Bento Grid) --
-        SettingsSection(
-            header = stringResource(R.string.appearance_section_launch),
-        ) {
+        SettingsSection {
             data class LaunchOption(val label: String, val icon: ImageVector, val tint: Color)
             val launchOptions = listOf(
                 LaunchOption(stringResource(R.string.appearance_launch_auto), Icons.Outlined.Bolt, tileBlue),
@@ -387,9 +383,7 @@ fun AppearanceScreen(
         }
 
         // -- Return Key (Connected M3 Expressive ButtonGroup) --
-        SettingsSection(
-            header = stringResource(R.string.appearance_section_return_key),
-        ) {
+        SettingsSection {
             data class ReturnOption(val label: String, val value: Int, val icon: ImageVector)
             val returnOptions = listOf(
                 ReturnOption(stringResource(R.string.appearance_return_key_newline), 0, Icons.AutoMirrored.Outlined.KeyboardReturn),
@@ -470,14 +464,7 @@ fun AppearanceScreen(
             var refreshMode by remember {
                 mutableIntStateOf(com.openminis.app.ui.RefreshRateController.mode(context))
             }
-            val supported = remember {
-                activity?.let { com.openminis.app.ui.RefreshRateController.supportedRates(it) }.orEmpty()
-            }
-            val supportedLabel = if (supported.isEmpty()) "?" else supported.joinToString(" / ") { "$it Hz" }
-            SettingsSection(
-                header = stringResource(R.string.appearance_section_refresh_rate),
-                footer = stringResource(R.string.appearance_refresh_rate_footer, supportedLabel),
-            ) {
+            SettingsSection {
                 val rows = listOf(
                     com.openminis.app.ui.RefreshRateController.MODE_HIGHEST to stringResource(R.string.appearance_refresh_rate_highest),
                     com.openminis.app.ui.RefreshRateController.MODE_120 to stringResource(R.string.appearance_refresh_rate_120),
@@ -512,7 +499,6 @@ fun AppearanceScreen(
                     icon = Icons.Outlined.ScreenLockPortrait,
                     iconColor = tileGreen,
                     title = stringResource(R.string.appearance_keep_awake_title),
-                    subtitle = stringResource(R.string.appearance_keep_awake_footer),
                     checked = keepScreenAwake,
                     onCheckedChange = {
                         keepScreenAwake = it
@@ -524,14 +510,11 @@ fun AppearanceScreen(
         }
 
         // -- Consolidated Chat Experience Articulated Stack --
-        SettingsSection(
-            header = stringResource(R.string.appearance_section_tool_preview),
-        ) {
+        SettingsSection {
             SettingsSwitchRow(
                 icon = Icons.Outlined.Visibility,
                 iconColor = tileTeal,
                 title = stringResource(R.string.appearance_tool_preview_title),
-                subtitle = stringResource(R.string.appearance_tool_preview_footer),
                 checked = toolPreview,
                 onCheckedChange = {
                     toolPreview = it
@@ -543,7 +526,6 @@ fun AppearanceScreen(
                 icon = Icons.Outlined.Psychology,
                 iconColor = tilePurple,
                 title = stringResource(R.string.appearance_auto_expand_thinking_title),
-                subtitle = stringResource(R.string.appearance_auto_expand_thinking_footer),
                 checked = autoExpandThinking,
                 onCheckedChange = {
                     autoExpandThinking = it
@@ -555,7 +537,6 @@ fun AppearanceScreen(
                 icon = Icons.Outlined.Keyboard,
                 iconColor = tileBlue,
                 title = stringResource(R.string.appearance_auto_focus_after_reply_title),
-                subtitle = stringResource(R.string.appearance_auto_focus_after_reply_footer),
                 checked = autoFocusAfterReply,
                 onCheckedChange = {
                     autoFocusAfterReply = it
@@ -567,7 +548,6 @@ fun AppearanceScreen(
                 icon = Icons.Outlined.ChatBubbleOutline,
                 iconColor = tileBlue,
                 title = stringResource(R.string.appearance_show_chat_title),
-                subtitle = stringResource(R.string.appearance_show_chat_title_subtitle),
                 checked = showChatTitle,
                 onCheckedChange = {
                     showChatTitle = it
@@ -579,7 +559,6 @@ fun AppearanceScreen(
                 icon = Icons.Outlined.Folder,
                 iconColor = tileOrange,
                 title = stringResource(R.string.appearance_auto_grouping),
-                subtitle = stringResource(R.string.appearance_auto_grouping_subtitle),
                 checked = autoGrouping,
                 onCheckedChange = {
                     autoGrouping = it
@@ -590,14 +569,11 @@ fun AppearanceScreen(
         }
 
         // -- Typography & Font Scale Studio --
-        SettingsSection(
-            header = stringResource(R.string.appearance_section_font_size),
-        ) {
+        SettingsSection {
             SettingsRow(
                 icon = Icons.Outlined.FormatSize,
                 iconColor = tileOrange,
                 title = stringResource(R.string.appearance_font_scale_title),
-                subtitle = stringResource(R.string.appearance_font_scale_subtitle),
                 onClick = null,
                 showChevron = false,
                 showDivider = false,
@@ -699,10 +675,7 @@ fun AppearanceScreen(
         }
 
         // -- App Icon --
-        SettingsSection(
-            header = stringResource(R.string.appearance_section_app_icon),
-            footer = stringResource(R.string.appearance_app_icon_footer),
-        ) {
+        SettingsSection {
             data class IconOption(
                 val variant: AppIconRepository.Variant,
                 val titleRes: Int,
@@ -835,10 +808,7 @@ fun AppearanceScreen(
         }
 
         // -- Language --
-        SettingsSection(
-            header = stringResource(R.string.appearance_section_language),
-            footer = stringResource(R.string.appearance_language_footer),
-        ) {
+        SettingsSection {
             languageOptions.forEachIndexed { idx, lang ->
                 SettingsChoiceRow(
                     title = if (lang.code.isEmpty()) stringResource(R.string.appearance_theme_system) else lang.label,
@@ -965,14 +935,6 @@ private fun ColorThemePicker(
             style = MaterialTheme.typography.titleSmallEmphasized,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        if (dynamicActive) {
-            Text(
-                text = stringResource(R.string.appearance_color_theme_dynamic_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             com.openminis.app.ui.theme.MinisColorTheme.entries.forEach { theme ->

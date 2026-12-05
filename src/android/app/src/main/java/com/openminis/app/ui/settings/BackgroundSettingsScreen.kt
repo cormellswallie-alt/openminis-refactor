@@ -150,12 +150,7 @@ fun BackgroundSettingsScreen(onBack: () -> Unit) {
                 .padding(horizontal = 16.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
-            Spacer(Modifier.size(8.dp))
-            // T180-bg-notif: Task Notifications toggle. Mirrors iOS
-            // EnhancedBackgroundSettingsView's first section (the toggle
-            // ships ON to match iOS default — see
-            // BackgroundSettingsRepository.DEFAULT_TASK_NOTIFICATIONS).
-            BgSectionTitle(stringResource(R.string.settings_section_notifications))
+            Spacer(Modifier.size(12.dp))
             BgToggleRow(
                 icon = Icons.Outlined.NotificationsActive,
                 iconColor = MaterialTheme.colorScheme.primary,
@@ -163,30 +158,12 @@ fun BackgroundSettingsScreen(onBack: () -> Unit) {
                 checked = taskNotificationsEnabled,
                 onCheckedChange = { backgroundRepo.setTaskNotificationsEnabled(it) },
             )
-            BgFooter(stringResource(R.string.settings_task_notifications_footer))
 
-            // T-bg-overlay phase 2: floating tool-status overlay toggle.
-            // Tapping ON without SYSTEM_ALERT_WINDOW deep-links the user to
-            // the system "Display over other apps" screen; canDrawOverlays
-            // is re-polled on ON_RESUME so flipping the system grant
-            // immediately makes the UI reflect ready-to-use state.
-            Spacer(Modifier.size(8.dp))
+            Spacer(Modifier.size(10.dp))
             BgToggleRow(
                 icon = Icons.Outlined.Layers,
                 iconColor = MaterialTheme.colorScheme.tertiary,
                 title = stringResource(R.string.settings_bg_overlay),
-                // [T-android-overlay-toggle-reflects-intent] Reflect the user's
-                // PERSISTED intent, not the derived ready-state. Previously this
-                // was `backgroundOverlayEnabled && canDrawOverlays`, so a user
-                // who tapped ON but never granted SYSTEM_ALERT_WINDOW (or later
-                // had it revoked) came back to a switch that read OFF — they
-                // concluded the toggle "won't stay on" and never connected it to
-                // the missing permission, so the overlay silently never showed.
-                // Showing ON here surfaces the real state: the switch is on, and
-                // the footer below says a permission is still needed, which is
-                // the actionable signal. canDrawOverlays still gates whether the
-                // overlay actually renders (AgentForegroundService checks the
-                // grant independently and posts a permission nudge).
                 checked = backgroundOverlayEnabled,
                 onCheckedChange = { wanted ->
                     if (wanted && !canDrawOverlays) {
@@ -197,36 +174,21 @@ fun BackgroundSettingsScreen(onBack: () -> Unit) {
                             ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                             context.startActivity(intent)
                         } catch (_: Throwable) {
-                            // Fallback: open generic overlay settings screen.
                             val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
                                 .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                             try { context.startActivity(intent) } catch (_: Throwable) {}
                         }
-                        // Persist the user's intent so when they return
-                        // with the grant in place, the overlay turns on
-                        // immediately (canDrawOverlays re-polls on
-                        // ON_RESUME — see LaunchedEffect above).
                         backgroundRepo.setBackgroundOverlayEnabled(true)
                     } else {
                         backgroundRepo.setBackgroundOverlayEnabled(wanted)
                     }
                 },
             )
-            BgFooter(
-                if (!canDrawOverlays && backgroundOverlayEnabled) {
-                    stringResource(R.string.settings_bg_overlay_permission_needed)
-                } else {
-                    stringResource(R.string.settings_bg_overlay_footer)
-                },
-            )
+            if (!canDrawOverlays && backgroundOverlayEnabled) {
+                BgFooter(stringResource(R.string.settings_bg_overlay_permission_needed))
+            }
 
-            // [T-android-dynamic-island] Live Updates / "dynamic island" toggle.
-            // Only interactive when the device is capable (Android 16+ with the
-            // per-app Live-Updates grant). When ON it REPLACES the floating
-            // overlay — the mutual-exclusion guard lives in
-            // AgentForegroundService.applyOverlayState. Disabled + explained on
-            // devices/versions that don't support it.
-            Spacer(Modifier.size(8.dp))
+            Spacer(Modifier.size(10.dp))
             BgToggleRow(
                 icon = Icons.Outlined.Bolt,
                 iconColor = MaterialTheme.colorScheme.tertiary,
@@ -235,16 +197,8 @@ fun BackgroundSettingsScreen(onBack: () -> Unit) {
                 enabled = dynamicIslandCapable,
                 onCheckedChange = { backgroundRepo.setDynamicIslandEnabled(it) },
             )
-            BgFooter(
-                if (!dynamicIslandCapable) {
-                    stringResource(R.string.settings_dynamic_island_unsupported)
-                } else {
-                    stringResource(R.string.settings_dynamic_island_footer)
-                },
-            )
 
-            Spacer(Modifier.size(16.dp))
-            BgSectionTitle(stringResource(R.string.battery_opt_section_title))
+            Spacer(Modifier.size(14.dp))
             BgRow(
                 icon = Icons.Outlined.BatteryFull,
                 iconColor = if (ignoringOptimizations) Color(0xFF10B981) else Color(0xFFD97706),

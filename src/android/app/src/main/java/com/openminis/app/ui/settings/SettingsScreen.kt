@@ -125,42 +125,25 @@ fun SettingsScreen(
         title = stringResource(R.string.settings_title),
         onBack = onBack,
     ) {
-        // -- LLM Providers --
-        SettingsSection(
-            header = stringResource(R.string.settings_section_llm_providers),
-        ) {
+        // -- Models & Usage --
+        SettingsSection {
             SettingsRow(
                 icon = Icons.Outlined.Lock,
                 iconColor = accentPrimary,
                 title = stringResource(R.string.settings_manage_providers),
-                subtitle = stringResource(R.string.settings_manage_providers_subtitle),
                 onClick = onProvidersClick,
             )
             SettingsRow(
                 icon = Icons.Outlined.Settings,
                 iconColor = accentSecondary,
                 title = stringResource(R.string.settings_model_groups),
-                subtitle = stringResource(R.string.settings_model_groups_subtitle),
                 onClick = onModelGroupsClick,
             )
             SettingsRow(
                 icon = Icons.Outlined.BarChart,
                 iconColor = accentTertiary,
                 title = stringResource(R.string.settings_token_usage),
-                subtitle = stringResource(R.string.settings_token_usage_subtitle),
                 onClick = onUsageClick,
-                showDivider = false,
-            )
-        }
-
-        // -- Appearance --
-        SettingsSection(header = stringResource(R.string.settings_section_appearance)) {
-            SettingsRow(
-                icon = Icons.Outlined.Palette,
-                iconColor = accentTertiary,
-                title = stringResource(R.string.settings_section_appearance),
-                subtitle = stringResource(R.string.settings_appearance_subtitle),
-                onClick = onAppearanceClick,
                 showDivider = false,
             )
         }
@@ -168,174 +151,147 @@ fun SettingsScreen(
         // -- Agent Runtime --
         // [T-android-settings-runtime-order] Preserves capability -> identity -> connectivity order:
         // Agent Tools, Sub Agents, Skills, Soul, Memory, MCP, Environment Variables.
-        SettingsSection(header = stringResource(R.string.settings_section_agent_runtime)) {
+        SettingsSection {
             SettingsRow(
                 icon = Icons.Outlined.Handyman,
                 iconColor = accentSecondary,
                 title = stringResource(R.string.settings_agent_tools),
-                subtitle = stringResource(R.string.settings_agent_tools_subtitle),
                 onClick = onAgentToolsClick,
             )
             SettingsRow(
                 icon = Icons.Outlined.Groups,
                 iconColor = accentPrimary,
                 title = stringResource(R.string.settings_agents),
-                subtitle = stringResource(R.string.settings_agents_subtitle),
                 onClick = onAgentsClick,
             )
             SettingsRow(
                 icon = Icons.Outlined.Extension,
                 iconColor = accentPrimary,
                 title = stringResource(R.string.settings_skills),
-                subtitle = stringResource(R.string.settings_skills_subtitle),
                 onClick = onSkillsClick,
             )
             SettingsRow(
                 icon = Icons.Outlined.AutoAwesome,
                 iconColor = accentTertiary,
                 title = stringResource(R.string.settings_soul),
-                subtitle = stringResource(R.string.settings_soul_subtitle),
                 onClick = onSoulClick,
             )
             SettingsRow(
                 icon = Icons.Outlined.Psychology,
                 iconColor = accentSecondary,
                 title = stringResource(R.string.settings_memory),
-                subtitle = stringResource(R.string.settings_memory_subtitle),
                 onClick = onMemoryClick,
             )
             SettingsRow(
                 icon = Icons.Outlined.Dashboard,
                 iconColor = accentPrimary,
                 title = stringResource(R.string.settings_mcp),
-                subtitle = stringResource(R.string.settings_mcp_subtitle),
                 onClick = onMcpClick,
             )
             SettingsRow(
                 icon = Icons.Outlined.Terminal,
                 iconColor = accentSecondary,
                 title = stringResource(R.string.settings_env_vars),
-                subtitle = stringResource(R.string.settings_env_vars_subtitle),
                 onClick = onEnvVarsClick,
                 showDivider = false,
             )
         }
 
-        // -- Storage --
-        SettingsSection(header = stringResource(R.string.settings_section_storage)) {
+        // -- Experience & Permissions --
+        SettingsSection {
+            SettingsRow(
+                icon = Icons.Outlined.Palette,
+                iconColor = accentTertiary,
+                title = stringResource(R.string.settings_section_appearance),
+                onClick = onAppearanceClick,
+            )
+            SettingsRow(
+                icon = Icons.Outlined.BatteryFull,
+                iconColor = accentTertiary,
+                title = stringResource(R.string.bg_section_header),
+                onClick = onBackgroundClick,
+            )
+            SettingsRow(
+                icon = Icons.Outlined.Shield,
+                iconColor = accentPrimary,
+                title = stringResource(R.string.settings_section_permissions),
+                onClick = onPermissionsClick,
+            )
+            SettingsRow(
+                icon = Icons.Outlined.Radar,
+                iconColor = accentSecondary,
+                title = stringResource(R.string.settings_packet_capture_title),
+                onClick = onPacketCaptureClick,
+            )
+            SettingsRow(
+                icon = Icons.Outlined.Lock,
+                iconColor = accentTertiary,
+                title = stringResource(R.string.settings_temp_root_title),
+                onClick = onTempRootClick,
+                showDivider = false,
+            )
+        }
+
+        // -- Storage & Data --
+        SettingsSection {
             SettingsRow(
                 icon = Icons.Outlined.Inventory2,
                 iconColor = accentPrimary,
                 title = stringResource(R.string.settings_section_storage),
-                subtitle = stringResource(R.string.settings_storage_subtitle),
                 onClick = onRootfsClick,
             )
             SettingsRow(
                 icon = Icons.Outlined.Folder,
                 iconColor = accentSecondary,
                 title = stringResource(R.string.settings_shared_folders),
-                subtitle = stringResource(R.string.settings_shared_folders_subtitle),
                 onClick = onSharedFoldersClick,
             )
             SettingsRow(
                 icon = Icons.Outlined.FolderShared,
                 iconColor = accentTertiary,
                 title = stringResource(R.string.settings_mount_external_folders),
-                subtitle = stringResource(R.string.settings_mount_external_folders_subtitle),
                 onClick = onMountedFoldersClick,
             )
             SettingsRow(
                 icon = Icons.Outlined.Backup,
                 iconColor = accentPrimary,
                 title = stringResource(R.string.settings_backup_restore),
-                subtitle = stringResource(R.string.settings_backup_restore_subtitle),
                 onClick = onBackupClick,
-                showDivider = false,
             )
-        }
-
-        // -- Permissions --
-        SettingsSection(header = stringResource(R.string.settings_section_permissions)) {
-            SettingsRow(
-                icon = Icons.Outlined.Shield,
-                iconColor = accentPrimary,
-                title = stringResource(R.string.settings_section_permissions),
-                subtitle = stringResource(R.string.settings_permissions_subtitle),
-                onClick = onPermissionsClick,
-                showDivider = true,
-            )
-            SettingsRow(
-                icon = Icons.Outlined.Radar,
-                iconColor = accentSecondary,
-                title = stringResource(R.string.settings_packet_capture_title),
-                subtitle = stringResource(R.string.settings_packet_capture_subtitle),
-                onClick = onPacketCaptureClick,
-                showDivider = true,
-            )
-            SettingsRow(
-                icon = Icons.Outlined.Lock,
-                iconColor = accentTertiary,
-                title = stringResource(R.string.settings_temp_root_title),
-                subtitle = stringResource(R.string.settings_temp_root_subtitle),
-                onClick = onTempRootClick,
-                showDivider = false,
-            )
-        }
-
-        // -- Background & Notifications (T50) --
-        SettingsSection(
-            header = stringResource(R.string.bg_section_header),
-        ) {
-            SettingsRow(
-                icon = Icons.Outlined.BatteryFull,
-                iconColor = accentTertiary,
-                title = stringResource(R.string.bg_section_header),
-                subtitle = stringResource(R.string.bg_section_subtitle),
-                onClick = onBackgroundClick,
-                showDivider = false,
-            )
-        }
-
-        // -- Logs --
-        SettingsSection(header = stringResource(R.string.settings_section_logs)) {
             SettingsRow(
                 icon = Icons.Outlined.Description,
                 iconColor = accentSecondary,
                 title = stringResource(R.string.settings_section_logs),
-                subtitle = stringResource(R.string.settings_logs_subtitle),
                 onClick = onLogsClick,
                 showDivider = false,
             )
         }
 
         // -- About --
-        SettingsSection(header = stringResource(R.string.settings_section_about)) {
+        SettingsSection {
             SettingsRow(
                 icon = Icons.Outlined.Info,
                 iconColor = accentPrimary,
                 title = stringResource(R.string.settings_about_minis),
-                subtitle = stringResource(R.string.settings_about_subtitle),
                 onClick = onAboutClick,
             )
             SettingsRow(
                 icon = Icons.Outlined.FrontHand,
                 iconColor = accentSecondary,
                 title = stringResource(R.string.settings_privacy_policy),
-                subtitle = null,
                 onClick = { openExternalUrl(context, "https://openminis.github.io/privacy-policy.html") },
             )
             SettingsRow(
                 icon = Icons.Outlined.Feedback,
                 iconColor = accentTertiary,
                 title = stringResource(R.string.settings_feedback),
-                subtitle = null,
                 onClick = { showFeedbackSheet = true },
                 showDivider = false,
             )
         }
 
-        // -- Bottom Feature Guide & Tutorial Button --
-        Spacer(Modifier.height(20.dp))
+        // -- Feature Guide Entry --
+        Spacer(Modifier.height(16.dp))
         Surface(
             onClick = onTutorialClick,
             shape = RoundedCornerShape(ExpressiveTokens.OuterGroupRadius),
@@ -348,12 +304,12 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 15.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .background(MaterialTheme.colorScheme.primary, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -361,25 +317,19 @@ fun SettingsScreen(
                         imageVector = Icons.Outlined.MenuBook,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
                 Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.settings_tutorial_button_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_tutorial_button_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.settings_tutorial_button_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 Spacer(Modifier.width(8.dp))
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
