@@ -506,7 +506,7 @@ fun MirrorsSectionView(onNavigate: (MirrorCategory) -> Unit) {
     )
 
     if (vm.isTesting) {
-        LinearProgressIndicator(
+        androidx.compose.material3.LinearWavyProgressIndicator(
             progress = { vm.testProgress },
             modifier = Modifier
                 .fillMaxWidth()
@@ -736,7 +736,7 @@ fun MirrorCategoryDetailScreen(
                     },
             )
             if (vm.isTesting) {
-                LinearProgressIndicator(
+                androidx.compose.material3.LinearWavyProgressIndicator(
                     progress = { vm.testProgress },
                     modifier = Modifier
                         .fillMaxWidth()

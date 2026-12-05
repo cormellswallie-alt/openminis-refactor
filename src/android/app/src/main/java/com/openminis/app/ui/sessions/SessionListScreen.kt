@@ -1144,12 +1144,12 @@ fun SessionListScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.export_progress_running, done, total))
                     if (total > 0) {
-                        LinearProgressIndicator(
+                        androidx.compose.material3.LinearWavyProgressIndicator(
                             progress = { (done.toFloat() / total).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        androidx.compose.material3.LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                 }
             },

@@ -110,12 +110,10 @@ fun RootfsManagementScreen(
                         )
                     }
                     state.installProgress?.let { p ->
-                        LinearProgressIndicator(
+                        androidx.compose.material3.LinearWavyProgressIndicator(
                             progress = { p },
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(CircleShape),
+                                .fillMaxWidth(),
                         )
                     }
                 }

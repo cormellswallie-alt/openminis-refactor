@@ -127,9 +127,8 @@ fun RootSandboxStatusCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (snapshot.status == SandboxRuntimeStatus.CHECKING || probing) {
-                        CircularProgressIndicator(
+                        com.openminis.app.ui.theme.ExpressiveLoadingIndicator(
                             modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
                             color = badgeContent,
                         )
                     } else {

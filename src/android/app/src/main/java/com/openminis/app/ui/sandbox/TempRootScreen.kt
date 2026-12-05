@@ -169,9 +169,8 @@ fun TempRootScreen(
                 enabled = !scanning,
             ) {
                 if (scanning) {
-                    CircularProgressIndicator(
+                    com.openminis.app.ui.theme.ExpressiveLoadingIndicator(
                         modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
                     )
                 } else {
                     Icon(
@@ -205,9 +204,8 @@ fun TempRootScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        CircularProgressIndicator(
+                        com.openminis.app.ui.theme.ExpressiveLoadingIndicator(
                             modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
                         )
                         Text(
                             text = if (zh) "正在采集内核与系统属性..." else "Collecting kernel & system diagnostics...",
@@ -735,9 +733,8 @@ fun TempRootScreen(
                         modifier = Modifier.weight(1f),
                     ) {
                         if (busyBridge) {
-                            CircularProgressIndicator(
+                            com.openminis.app.ui.theme.ExpressiveLoadingIndicator(
                                 modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
                             Spacer(modifier = Modifier.width(8.dp))

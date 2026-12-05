@@ -822,9 +822,8 @@ private fun LiveRuntimeStatusBlock(
                 ),
             ) {
                 if (busyStop) {
-                    CircularProgressIndicator(
+                    com.openminis.app.ui.theme.ExpressiveLoadingIndicator(
                         modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
                         color = MaterialTheme.colorScheme.onError,
                     )
                 } else {
@@ -942,9 +941,8 @@ private fun SystemCaManagementBlock(
                 modifier = Modifier.weight(1f),
             ) {
                 if (busy) {
-                    CircularProgressIndicator(
+                    com.openminis.app.ui.theme.ExpressiveLoadingIndicator(
                         modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }

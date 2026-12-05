@@ -38,8 +38,8 @@ android {
         applicationId = "com.openminis.next"
         minSdk = 26
         targetSdk = 35
-        versionCode = 31
-        versionName = "2.0.0-next.2"
+        versionCode = 32
+        versionName = "2.0.0-next.3-m3e"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
