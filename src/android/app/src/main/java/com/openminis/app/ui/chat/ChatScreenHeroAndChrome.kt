@@ -214,24 +214,24 @@ internal fun ThinkingLevelBadge(
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
             .background(containerColor, CircleShape)
             .clip(CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 2.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Icon(
             imageVector = Icons.Default.Lightbulb,
             contentDescription = null,
-            tint = if (level.isEnabled) badgeColor else badgeColor.copy(alpha = 0.55f),
-            modifier = Modifier.size(11.dp),
+            tint = if (level.isEnabled) badgeColor else badgeColor.copy(alpha = 0.6f),
+            modifier = Modifier.size(13.dp),
         )
         Text(
             text = level.localizedName(context),
-            fontSize = 10.sp,
-            lineHeight = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Medium,
             color = badgeColor,
             maxLines = 1,
         )
@@ -387,6 +387,10 @@ internal fun ThinkingLevelSheet(
 @Composable
 internal fun EmptyChatExpressiveHero(
     modifier: Modifier = Modifier,
+    hasProviders: Boolean = true,
+    configLoaded: Boolean = true,
+    onAddProviderClick: (() -> Unit)? = null,
+    onRestoreBackupClick: (() -> Unit)? = null,
 ) {
     val heroSoul by SoulStore.cachedMetadata.collectAsStateWithLifecycle()
     val heroName = heroSoul.name.ifBlank { stringResource(R.string.app_name) }
@@ -400,7 +404,7 @@ internal fun EmptyChatExpressiveHero(
             // primaryContainer Clover ring, bold primary Sunny core.
             Box(
                 modifier = Modifier
-                    .size(132.dp)
+                    .size(124.dp)
                     .background(
                         MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
                         MaterialShapes.Cookie12Sided.toShape(),
@@ -408,7 +412,7 @@ internal fun EmptyChatExpressiveHero(
             )
             Box(
                 modifier = Modifier
-                    .size(100.dp)
+                    .size(94.dp)
                     .background(
                         MaterialTheme.colorScheme.primaryContainer,
                         MaterialShapes.Clover4Leaf.toShape(),
@@ -417,14 +421,14 @@ internal fun EmptyChatExpressiveHero(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(60.dp)
                     .background(MaterialTheme.colorScheme.primary, MaterialShapes.Sunny.toShape()),
             ) {
                 Icon(
                     imageVector = Icons.Default.AutoAwesome,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(26.dp),
+                    modifier = Modifier.size(25.dp),
                 )
             }
         }
@@ -437,12 +441,32 @@ internal fun EmptyChatExpressiveHero(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = composerPlaceholderText(0, heroSoul.name),
+            text = if (configLoaded && !hasProviders) {
+                stringResource(R.string.chat_empty_setup_provider_hint)
+            } else {
+                composerPlaceholderText(0, heroSoul.name)
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (configLoaded && !hasProviders && onAddProviderClick != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                com.openminis.app.ui.components.MinisButton(onClick = onAddProviderClick) {
+                    Text(stringResource(R.string.add_provider), fontWeight = FontWeight.SemiBold)
+                }
+                if (onRestoreBackupClick != null) {
+                    com.openminis.app.ui.components.MinisTonalButton(onClick = onRestoreBackupClick) {
+                        Text(stringResource(R.string.onboarding_restore_backup))
+                    }
+                }
+            }
+        }
     }
 }

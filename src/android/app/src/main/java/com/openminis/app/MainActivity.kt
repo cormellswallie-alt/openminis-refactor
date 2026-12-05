@@ -435,13 +435,10 @@ class MainActivity : ComponentActivity() {
                 val job = lifecycleScope.launch {
                     navController.currentBackStackEntryFlow.collect { entry ->
                         com.openminis.app.diagnostics.HangDetector.noteScreen(entry.destination.route)
-                        val isChatRoute = entry.destination.route == Routes.CHAT
-                        val sid = entry.arguments?.getString("sessionId").takeIf { isChatRoute }
-                        val previous = currentChatSessionId
-                        if (sid != previous) {
-                            if (previous != null) SessionActivityTracker.setAbsent(previous)
-                            if (sid != null) SessionActivityTracker.setPresent(sid)
-                            currentChatSessionId = sid
+                        if (entry.destination.route == Routes.CHAT) {
+                            updateActiveChatPresence(entry.arguments?.getString("sessionId"))
+                        } else if (entry.destination.route != Routes.SESSION_LIST) {
+                            updateActiveChatPresence(null)
                         }
                     }
                 }
@@ -457,6 +454,7 @@ class MainActivity : ComponentActivity() {
                 memoryRepository = app.memoryRepository,
                 navController = navController,
                 initialDeepLink = launchDeepLink,
+                onActiveSessionChanged = { sid -> updateActiveChatPresence(sid) },
             )
             com.openminis.app.ui.settings.ConfigConfirmDialogHost()
         }
@@ -493,6 +491,15 @@ class MainActivity : ComponentActivity() {
      * activation (cold or warm) — that's exactly the user expectation
      * the issue is reporting on.
      */
+    private fun updateActiveChatPresence(sid: String?) {
+        val previous = currentChatSessionId
+        if (sid != previous) {
+            if (previous != null) SessionActivityTracker.setAbsent(previous)
+            if (sid != null) SessionActivityTracker.setPresent(sid)
+            currentChatSessionId = sid
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         if (!hasResumedFromBackground) {
@@ -502,11 +509,10 @@ class MainActivity : ComponentActivity() {
         val mode = getAppearancePrefs(this).getInt(KEY_LAUNCH_SESSION, 0)
         if (mode != 2) return
         val nav = navController ?: return
-        val newRoute = Routes.chat("__new__${java.util.UUID.randomUUID()}")
-        AppLogger.info("LaunchSession", "resume → mode=NewChat, navigating to $newRoute")
-        nav.safeNavigate(newRoute) {
-            popUpTo(Routes.SESSION_LIST) { inclusive = false }
-        }
+        val draftId = com.openminis.app.ui.navigation.newDraftSessionId()
+        AppLogger.info("LaunchSession", "resume → mode=NewChat, switching to $draftId")
+        nav.popBackStack(Routes.SESSION_LIST, inclusive = false)
+        com.openminis.app.ui.navigation.WorkspaceSessionBus.switchTo(draftId)
     }
 
     /**
@@ -581,18 +587,8 @@ class MainActivity : ComponentActivity() {
                 nav.navigate(Routes.terminal(action.initCommand))
             }
             is DeepLinkAction.OpenSession -> {
-                // T-double-chat-fix (secondary): mirror AppNavigation's
-                // OpenSession options so a runtime deep-link (notification /
-                // shortcut / onNewIntent) can't stack a duplicate chat on
-                // top of the same chat that's already showing.
-                nav.navigate(Routes.chat(action.sessionId)) {
-                    popUpTo(Routes.SESSION_LIST) {
-                        inclusive = false
-                        saveState = true
-                    }
-                    launchSingleTop = true
-                    restoreState = true
-                }
+                nav.popBackStack(Routes.SESSION_LIST, inclusive = false)
+                com.openminis.app.ui.navigation.WorkspaceSessionBus.switchTo(action.sessionId)
             }
             is DeepLinkAction.CreateEnvironmentVariable -> {
                 DeepLinkCoordinator.setPendingEnvVarCreate(action.key, action.value, action.note)
@@ -611,7 +607,8 @@ class MainActivity : ComponentActivity() {
                     action.resourcePath,
                     action.title,
                 )
-                nav.navigate(Routes.chat(action.sessionId))
+                nav.popBackStack(Routes.SESSION_LIST, inclusive = false)
+                com.openminis.app.ui.navigation.WorkspaceSessionBus.switchTo(action.sessionId)
             }
             // App-icon quick actions (mirrors iOS QuickActionRouter). All
             // three open a fresh draft chat; voice/camera additionally seed
@@ -627,11 +624,10 @@ class MainActivity : ComponentActivity() {
                         .setPendingChatAction(DeepLinkCoordinator.ChatAction.OPEN_CAMERA)
                     else -> {}
                 }
-                val newRoute = Routes.chat("__new__${java.util.UUID.randomUUID()}")
-                nav.navigate(newRoute) {
-                    popUpTo(Routes.SESSION_LIST) { inclusive = false }
-                    launchSingleTop = true
-                }
+                nav.popBackStack(Routes.SESSION_LIST, inclusive = false)
+                com.openminis.app.ui.navigation.WorkspaceSessionBus.switchTo(
+                    com.openminis.app.ui.navigation.newDraftSessionId(),
+                )
             }
             is DeepLinkAction.OpenAlarmList -> {
                 // T297: minis://views/alarm now opens the system Clock app

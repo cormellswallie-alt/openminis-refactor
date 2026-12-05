@@ -409,7 +409,9 @@ class ChatViewModel(
     val selectedGroupId: StateFlow<String?> get() = modelState.selectedGroupId
     val selectedGroupName: StateFlow<String> get() = modelState.selectedGroupName
     val modelName: StateFlow<String> get() = modelState.modelName
+    val modelId: StateFlow<String> get() = modelState.modelId
     val providerName: StateFlow<String> get() = modelState.providerName
+    val providerType: StateFlow<String> get() = modelState.providerType
     val fallbackTrigger: StateFlow<Int> get() = modelState.fallbackTrigger
     val activeEntryId: StateFlow<String?> get() = modelState.activeEntryId
 
@@ -715,6 +717,7 @@ class ChatViewModel(
     fun rerunFromToolBlock(assistantMessageId: String, blockId: String): Boolean =
         rerunFromToolBlockImpl(assistantMessageId, blockId)
     fun retryFromMessage(messageId: String) = retryFromMessageImpl(messageId)
+    fun regenerateAssistantMessage(assistantMessageId: String) = regenerateAssistantMessageImpl(assistantMessageId)
     fun deleteFromMessage(messageId: String) = deleteFromMessageImpl(messageId)
     fun editMessage(messageId: String): String? = editMessageImpl(messageId)
     fun cancelEdit() = cancelEditImpl()

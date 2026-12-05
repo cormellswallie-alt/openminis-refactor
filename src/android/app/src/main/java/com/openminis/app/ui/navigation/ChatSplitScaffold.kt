@@ -1,5 +1,6 @@
 package com.openminis.app.ui.navigation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -30,17 +32,22 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.currentWindowSize
@@ -86,7 +93,9 @@ import com.openminis.app.R
 import com.openminis.app.ui.components.MinisButton
 import com.openminis.app.ui.components.MinisTonalButton
 import java.util.UUID
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 private const val LIST_PANE_DEFAULT_FRACTION = 0.28f
@@ -98,6 +107,20 @@ private val DIVIDER_TOUCH_WIDTH = 24.dp
 object SessionSearchRequest {
     val requests = MutableStateFlow(0)
     fun focusSearch() { requests.value += 1 }
+}
+
+/**
+ * Single-consumer channel letting launch-session resolution, warm shares, and
+ * deep links switch the active chat inside [ChatSplitScaffold] without pushing
+ * a duplicate chat route onto the navigation back stack.
+ */
+object WorkspaceSessionBus {
+    private val channel = Channel<String>(capacity = Channel.BUFFERED)
+    val switches = channel.receiveAsFlow()
+
+    fun switchTo(sessionId: String) {
+        channel.trySend(sessionId)
+    }
 }
 
 private const val UI_PREFS = "ui_prefs"
@@ -142,6 +165,7 @@ private fun chatPaneScaffoldDirective(twoPane: Boolean, listPaneWidth: Dp): Pane
 @Composable
 fun ChatSplitScaffold(
     initialSessionId: String?,
+    onActiveSessionChanged: (String?) -> Unit = {},
     onNavigateScheduled: (() -> Unit)? = null,
     onNavigateTerminal: (() -> Unit)? = null,
     onNavigateRootfs: (() -> Unit)? = null,
@@ -149,6 +173,8 @@ fun ChatSplitScaffold(
     listPane: @Composable (
         selectedSessionId: String?,
         draftPlaceholderId: String?,
+        inDrawer: Boolean,
+        onCloseDrawer: () -> Unit,
         onSessionSelected: (String) -> Unit,
     ) -> Unit,
     detailPane: @Composable (
@@ -175,15 +201,106 @@ fun ChatSplitScaffold(
         )
     }
 
-    var selectedSessionId by rememberSaveable { mutableStateOf(initialSessionId) }
+    // Chat-first: always hold an active session (existing or fresh draft) so the
+    // app opens straight into the conversation canvas on both phone and tablet.
+    var selectedSessionId by rememberSaveable {
+        mutableStateOf(initialSessionId ?: newDraftSessionId())
+    }
 
+    if (!twoPane) {
+        // ─── Phone / compact: Chat-first with Left Modal Navigation Drawer ───
+        val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+        val scope = rememberCoroutineScope()
+
+        LaunchedEffect(selectedSessionId) {
+            onActiveSessionChanged(selectedSessionId)
+        }
+        LaunchedEffect(Unit) {
+            WorkspaceSessionBus.switches.collect { targetId ->
+                selectedSessionId = targetId
+                if (drawerState.isOpen) drawerState.close()
+            }
+        }
+
+        BackHandler(enabled = drawerState.isOpen) {
+            scope.launch { drawerState.close() }
+        }
+
+        val closeDrawer: () -> Unit = {
+            if (drawerState.isOpen) scope.launch { drawerState.close() }
+        }
+        val toggleDrawer: () -> Unit = {
+            scope.launch {
+                if (drawerState.isOpen) drawerState.close() else drawerState.open()
+            }
+        }
+        val openNewDraft: () -> Unit = {
+            selectedSessionId = newDraftSessionId()
+            closeDrawer()
+        }
+
+        val persistedActiveId = com.openminis.app.ui.chat.ChatViewModelStore
+            .rememberPersistedId(selectedSessionId)
+        val drawerWidth = minOf(324.dp, windowWidth * 0.86f)
+
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = true,
+            modifier = Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (!event.isCtrlPressed && !event.isMetaPressed) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        Key.N -> { openNewDraft(); true }
+                        Key.F -> {
+                            scope.launch { drawerState.open() }
+                            SessionSearchRequest.focusSearch()
+                            true
+                        }
+                        else -> false
+                    }
+                },
+            drawerContent = {
+                ModalDrawerSheet(
+                    modifier = Modifier.width(drawerWidth),
+                    drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+                    windowInsets = WindowInsets(0),
+                ) {
+                    listPane(
+                        persistedActiveId,
+                        if (isDraftSessionId(persistedActiveId)) selectedSessionId else null,
+                        true,
+                        closeDrawer,
+                    ) { pickedId ->
+                        selectedSessionId = pickedId
+                        closeDrawer()
+                    }
+                }
+            },
+        ) {
+            key(selectedSessionId) {
+                detailPane(
+                    selectedSessionId,
+                    toggleDrawer,
+                    openNewDraft,
+                    { targetId ->
+                        selectedSessionId = targetId
+                        closeDrawer()
+                    },
+                    toggleDrawer,
+                    !drawerState.isOpen,
+                )
+            }
+        }
+        return
+    }
+
+    // ─── Expanded / tablet: Spatial Rail + Resizable Two-Pane Split ──────────
     var listCollapsed by remember {
         val stored = uiPrefs.getBoolean(KEY_LIST_COLLAPSED, false)
-        val corrected = stored && initialSessionId != null
-        if (stored != corrected) {
-            uiPrefs.edit().putBoolean(KEY_LIST_COLLAPSED, corrected).apply()
-        }
-        mutableStateOf(corrected)
+        mutableStateOf(stored)
     }
 
     val effectiveListWidth by animateDpAsState(
@@ -191,33 +308,31 @@ fun ChatSplitScaffold(
         label = "listPaneWidth",
     )
 
-    val directive = chatPaneScaffoldDirective(twoPane, effectiveListWidth)
+    val directive = chatPaneScaffoldDirective(twoPane = true, effectiveListWidth)
 
     key(directive.maxHorizontalPartitions) {
         val navigator = rememberListDetailPaneScaffoldNavigator<String>(
             scaffoldDirective = directive,
-            initialDestinationHistory = buildList {
-                add(
-                    ThreePaneScaffoldDestinationItem(
-                        ListDetailPaneScaffoldRole.List,
-                        null,
-                    ),
-                )
-                selectedSessionId?.let {
-                    add(
-                        ThreePaneScaffoldDestinationItem(
-                            ListDetailPaneScaffoldRole.Detail,
-                            it,
-                        ),
-                    )
-                }
-            },
+            initialDestinationHistory = listOf(
+                ThreePaneScaffoldDestinationItem(ListDetailPaneScaffoldRole.List, null),
+                ThreePaneScaffoldDestinationItem(ListDetailPaneScaffoldRole.Detail, selectedSessionId),
+            ),
         )
         val scope = rememberCoroutineScope()
 
         val currentSessionId = navigator.currentDestination
             ?.takeIf { it.pane == ListDetailPaneScaffoldRole.Detail }
             ?.contentKey
+
+        LaunchedEffect(currentSessionId) {
+            onActiveSessionChanged(currentSessionId)
+        }
+        LaunchedEffect(Unit) {
+            WorkspaceSessionBus.switches.collect { targetId ->
+                selectedSessionId = targetId
+                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, targetId)
+            }
+        }
 
         val openNewDraft: () -> Unit = {
             val draft = newDraftSessionId()
@@ -246,38 +361,38 @@ fun ChatSplitScaffold(
                     }
                 },
         ) {
-            if (twoPane) {
-                ExpressiveWorkspaceRail(
-                    sidebarCollapsed = listCollapsed,
-                    onToggleChats = {
-                        if (listCollapsed) toggleSidebar()
-                    },
-                    onNewChat = openNewDraft,
-                    onScheduledClick = onNavigateScheduled,
-                    onTerminalClick = onNavigateTerminal,
-                    onRootfsClick = onNavigateRootfs,
-                    onSettingsClick = onNavigateSettings,
-                )
-            }
+            ExpressiveWorkspaceRail(
+                sidebarCollapsed = listCollapsed,
+                onToggleChats = {
+                    if (listCollapsed) toggleSidebar()
+                },
+                onNewChat = openNewDraft,
+                onScheduledClick = onNavigateScheduled,
+                onTerminalClick = onNavigateTerminal,
+                onRootfsClick = onNavigateRootfs,
+                onSettingsClick = onNavigateSettings,
+            )
 
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 NavigableListDetailPaneScaffold(
                     navigator = navigator,
                     listPane = {
                         AnimatedPane(
-                            modifier = if (twoPane) Modifier.width(effectiveListWidth) else Modifier,
+                            modifier = Modifier.width(effectiveListWidth),
                         ) {
                             listPane(
-                                if (twoPane && currentSessionId != null) {
+                                if (currentSessionId != null) {
                                     com.openminis.app.ui.chat.ChatViewModelStore
                                         .rememberPersistedId(currentSessionId)
                                 } else null,
-                                if (twoPane && currentSessionId != null &&
+                                if (currentSessionId != null &&
                                     isDraftSessionId(
                                         com.openminis.app.ui.chat.ChatViewModelStore
                                             .rememberPersistedId(currentSessionId),
                                     )
                                 ) currentSessionId else null,
+                                false,
+                                {},
                             ) { sessionId ->
                                 selectedSessionId = sessionId
                                 scope.launch {
@@ -292,13 +407,13 @@ fun ChatSplitScaffold(
                                 ?.takeIf { it.pane == ListDetailPaneScaffoldRole.Detail }
                                 ?.contentKey
                             Row(Modifier.fillMaxSize()) {
-                                if (twoPane && !listCollapsed) {
+                                if (!listCollapsed) {
                                     ExpressiveSplitSeam()
                                 }
                                 Box(Modifier.weight(1f).focusable()) {
                                     if (sessionId == null) {
                                         NoConversationSelected(
-                                            onToggleSidebar = if (twoPane) toggleSidebar else null,
+                                            onToggleSidebar = toggleSidebar,
                                             sidebarCollapsed = listCollapsed,
                                             onNewChat = openNewDraft,
                                             onTerminalClick = onNavigateTerminal,
@@ -308,7 +423,6 @@ fun ChatSplitScaffold(
                                         detailPane(
                                             sessionId,
                                             {
-                                                selectedSessionId = null
                                                 scope.launch { navigator.navigateBack() }
                                             },
                                             openNewDraft,
@@ -321,7 +435,7 @@ fun ChatSplitScaffold(
                                                     )
                                                 }
                                             },
-                                            if (twoPane) toggleSidebar else null,
+                                            toggleSidebar,
                                             listCollapsed,
                                         )
                                     }
@@ -331,7 +445,7 @@ fun ChatSplitScaffold(
                     },
                 )
 
-                if (twoPane && !listCollapsed) {
+                if (!listCollapsed) {
                     val density = LocalDensity.current
                     Box(
                         modifier = Modifier
@@ -647,31 +761,57 @@ fun ChatSplitScaffoldRoute(
     memoryRepository: com.openminis.app.data.repository.MemoryRepository?,
     skillRepository: com.openminis.app.data.repository.SkillRepository?,
     mcpRepository: com.openminis.app.data.repository.MCPRepository?,
+    onActiveSessionChanged: (String?) -> Unit = {},
 ) {
+    val openRestoreBackup: () -> Unit = {
+        navController.currentBackStackEntry?.savedStateHandle?.set(Routes.BACKUP_INITIAL_TAB_KEY, 1)
+        navController.safeNavigate(Routes.BACKUP)
+    }
+
     ChatSplitScaffold(
         initialSessionId = initialSessionId,
+        onActiveSessionChanged = onActiveSessionChanged,
         onNavigateScheduled = { navController.safeNavigate(Routes.SCHEDULED_TASKS) },
         onNavigateTerminal = { navController.safeNavigate(Routes.terminal()) },
         onNavigateRootfs = { navController.safeNavigate(Routes.ROOTFS_MANAGEMENT) },
         onNavigateSettings = { navController.safeNavigate(Routes.SETTINGS) },
-        listPane = { selectedSessionId, draftPlaceholderId, onSessionSelected ->
+        listPane = { selectedSessionId, draftPlaceholderId, inDrawer, onCloseDrawer, onSessionSelected ->
             com.openminis.app.ui.sessions.SessionListScreen(
                 chatRepository = chatRepository,
                 providerRepository = providerRepository,
                 onSessionClick = onSessionSelected,
                 onNewChat = onSessionSelected,
-                onSettingsClick = { navController.safeNavigate(Routes.SETTINGS) },
-                onAddProviderClick = { navController.safeNavigate(Routes.ADD_PROVIDER) },
-                onSelectModelsClick = { navController.safeNavigate(Routes.ONBOARDING_MODELS) },
-                onRestoreBackupClick = {
-                    navController.currentBackStackEntry?.savedStateHandle?.set(Routes.BACKUP_INITIAL_TAB_KEY, 1)
-                    navController.safeNavigate(Routes.BACKUP)
+                onSettingsClick = {
+                    onCloseDrawer()
+                    navController.safeNavigate(Routes.SETTINGS)
                 },
-                onTerminalClick = { navController.safeNavigate(Routes.terminal()) },
-                onRootfsClick = { navController.safeNavigate(Routes.ROOTFS_MANAGEMENT) },
-                onScheduledTasksClick = { navController.safeNavigate(Routes.SCHEDULED_TASKS) },
+                onAddProviderClick = {
+                    onCloseDrawer()
+                    navController.safeNavigate(Routes.ADD_PROVIDER)
+                },
+                onSelectModelsClick = {
+                    onCloseDrawer()
+                    navController.safeNavigate(Routes.ONBOARDING_MODELS)
+                },
+                onRestoreBackupClick = {
+                    onCloseDrawer()
+                    openRestoreBackup()
+                },
+                onTerminalClick = {
+                    onCloseDrawer()
+                    navController.safeNavigate(Routes.terminal())
+                },
+                onRootfsClick = {
+                    onCloseDrawer()
+                    navController.safeNavigate(Routes.ROOTFS_MANAGEMENT)
+                },
+                onScheduledTasksClick = {
+                    onCloseDrawer()
+                    navController.safeNavigate(Routes.SCHEDULED_TASKS)
+                },
                 selectedSessionId = selectedSessionId,
                 draftPlaceholderId = draftPlaceholderId,
+                inDrawer = inDrawer,
             )
         },
         detailPane = { sessionId, onBackInPane, onNewChatInPane, onMoveToInPane,
@@ -708,6 +848,8 @@ fun ChatSplitScaffoldRoute(
                 },
                 onModelGroupsClick = { navController.safeNavigate(Routes.MODEL_GROUPS) },
                 onEditProviderClick = { id -> navController.safeNavigate(Routes.providerDetail(id)) },
+                onAddProviderClick = { navController.safeNavigate(Routes.ADD_PROVIDER) },
+                onRestoreBackupClick = openRestoreBackup,
             )
         },
     )

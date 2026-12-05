@@ -1525,7 +1525,11 @@ internal fun HelperTranscript(
                 // [T-android-scheduled-task-card] Same card in the read-only
                 // transcript: a scheduled task can fire into a child session.
                 is FlatChatItem.ScheduledTaskCardItem -> ScheduledTaskCard(marker = item.marker)
-                is FlatChatItem.AssistantHeader -> AssistantHeader()
+                is FlatChatItem.AssistantHeader -> AssistantHeader(
+                    modelId = item.modelId,
+                    modelDisplayName = item.modelDisplayName,
+                    providerType = item.providerType,
+                )
                 is FlatChatItem.AssistantText -> StreamingMarkdownText(content = item.block.content, isStreaming = item.isStreaming)
                 is FlatChatItem.AssistantMarkdownBlock -> StreamingMarkdownText(content = item.rawText, isStreaming = item.isStreaming)
                 // [T-android-thinking-auto-collapse] Same stream signal as the
@@ -1578,6 +1582,7 @@ internal fun HelperTranscript(
                     }
                 }
                 is FlatChatItem.AssistantLegacyContent -> StreamingMarkdownText(content = item.content, isStreaming = item.isStreaming)
+                is FlatChatItem.AssistantFooter -> Unit
             }
         }
     }

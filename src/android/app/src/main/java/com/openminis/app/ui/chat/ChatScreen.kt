@@ -88,6 +88,8 @@ fun ChatScreen(
     onPreviewAttachment: (FileItem) -> Unit = {},
     onModelGroupsClick: () -> Unit = {},
     onEditProviderClick: (instanceId: String) -> Unit = {},
+    onAddProviderClick: (() -> Unit)? = null,
+    onRestoreBackupClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -118,12 +120,16 @@ fun ChatScreen(
     val compactProgress by viewModel.compactProgress.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val modelName by viewModel.modelName.collectAsStateWithLifecycle()
+    val modelId by viewModel.modelId.collectAsStateWithLifecycle()
     val attachments by viewModel.attachments.collectAsStateWithLifecycle()
     val pastedTexts by viewModel.pastedTexts.collectAsStateWithLifecycle()
     val availableGroups by viewModel.availableGroups.collectAsStateWithLifecycle()
     val selectedGroupId by viewModel.selectedGroupId.collectAsStateWithLifecycle()
     val selectedGroupName by viewModel.selectedGroupName.collectAsStateWithLifecycle()
     val providerName by viewModel.providerName.collectAsStateWithLifecycle()
+    val providerType by viewModel.providerType.collectAsStateWithLifecycle()
+    val providerConfig by providerRepository.config.collectAsStateWithLifecycle()
+    val configLoaded by providerRepository.configLoaded.collectAsStateWithLifecycle()
     val showBrowserSheet by viewModel.showBrowserSheet.collectAsStateWithLifecycle()
     val showMemorySheet by viewModel.showMemorySheet.collectAsStateWithLifecycle()
     val memoryToolRecords by viewModel.memoryToolRecords.collectAsStateWithLifecycle()
@@ -337,7 +343,13 @@ fun ChatScreen(
                     onBrowseChatFiles = onBrowseChatFiles,
                     onNewChat = onNewChat,
                     onOpenTerminal = onOpenTerminal,
-                    onToggleSidebar = onToggleSidebar,
+                    onToggleSidebar = onToggleSidebar?.let { toggle ->
+                        {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            toggle()
+                        }
+                    },
                     providerName = providerName,
                     providerRepository = providerRepository,
                     selectedGroupId = selectedGroupId,
@@ -400,6 +412,10 @@ fun ChatScreen(
                         onOpenAgentTranscript = onOpenAgentTranscript,
                         onPreviewAttachment = onPreviewAttachment,
                         onEditProviderClick = onEditProviderClick,
+                        hasProviders = providerConfig.instances.isNotEmpty(),
+                        configLoaded = configLoaded,
+                        onAddProviderClick = onAddProviderClick,
+                        onRestoreBackupClick = onRestoreBackupClick,
                     )
 
                     ChatStatusDeck(
@@ -417,6 +433,7 @@ fun ChatScreen(
                         composerState = composerState,
                         overlays = overlays,
                         attachments = attachments,
+                        availableGroups = availableGroups,
                         chatInputFontScale = appearance.chatInputFontScale,
                         contextUsage = contextUsage,
                         contextUsageHint = contextUsageHint,
@@ -424,10 +441,16 @@ fun ChatScreen(
                         inputText = inputText,
                         isStreaming = isStreaming,
                         messages = messages,
+                        modelId = modelId,
+                        modelName = modelName,
+                        modelPickerInteraction = modelPickerInteraction,
                         onEditProviderClick = onEditProviderClick,
                         onPreviewAttachment = onPreviewAttachment,
                         pastedTexts = pastedTexts,
                         providerRepository = providerRepository,
+                        providerType = providerType,
+                        selectedGroupId = selectedGroupId,
+                        selectedGroupName = selectedGroupName,
                         viewModel = viewModel,
                         voiceScreenItems = voiceScreenItems,
                     )
@@ -498,6 +521,10 @@ private fun ChatTranscriptRegion(
     onOpenAgentTranscript: (String) -> Unit,
     onPreviewAttachment: (FileItem) -> Unit,
     onEditProviderClick: (String) -> Unit,
+    hasProviders: Boolean,
+    configLoaded: Boolean,
+    onAddProviderClick: (() -> Unit)?,
+    onRestoreBackupClick: (() -> Unit)?,
 ) {
     val context = LocalContext.current
 
@@ -585,6 +612,10 @@ private fun ChatTranscriptRegion(
             Box(modifier = Modifier.fillMaxSize()) {
                 if (messages.isEmpty() && !isStreaming) {
                     EmptyChatExpressiveHero(
+                        hasProviders = hasProviders,
+                        configLoaded = configLoaded,
+                        onAddProviderClick = onAddProviderClick,
+                        onRestoreBackupClick = onRestoreBackupClick,
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(horizontal = 32.dp),
@@ -599,6 +630,7 @@ private fun ChatTranscriptRegion(
                         perfFirstLayoutFired,
                         screenMountAtMs,
                         selectionController,
+                        selectionReader,
                         viewModel,
                         sharedEffect,
                     ) {
@@ -610,6 +642,7 @@ private fun ChatTranscriptRegion(
                             perfFirstLayoutFired = perfFirstLayoutFired,
                             screenMountAtMs = screenMountAtMs,
                             selectionController = selectionController,
+                            selectionReader = selectionReader,
                             viewModel = viewModel,
                             sharedEffect = sharedEffect,
                         )

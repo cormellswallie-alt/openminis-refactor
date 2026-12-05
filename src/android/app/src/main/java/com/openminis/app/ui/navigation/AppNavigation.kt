@@ -172,6 +172,7 @@ fun AppNavigation(
     memoryRepository: MemoryRepository? = null,
     navController: NavHostController = rememberNavController(),
     initialDeepLink: DeepLinkAction? = null,
+    onActiveSessionChanged: (String?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val mountedFoldersStore = remember {
@@ -179,14 +180,14 @@ fun AppNavigation(
     }
 
     HandleInitialDeepLinkEffect(initialDeepLink, navController)
-    ResolveLaunchSessionEffect(initialDeepLink, chatRepository, providerRepository, navController)
+    ResolveLaunchSessionEffect(initialDeepLink, chatRepository, providerRepository)
     HandleWarmShareEffect(navController)
 
-    val startDestination = resolveStartDestination(initialDeepLink)
+    val initialSessionId = remember(initialDeepLink) { resolveInitialSessionId(initialDeepLink) }
 
     NavHost(
         navController = navController,
-        startDestination = startDestination,
+        startDestination = Routes.SESSION_LIST,
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
@@ -217,13 +218,14 @@ fun AppNavigation(
     ) {
         composable(Routes.SESSION_LIST) {
             ChatSplitScaffoldRoute(
-                initialSessionId = null,
+                initialSessionId = initialSessionId,
                 navController = navController,
                 chatRepository = chatRepository,
                 providerRepository = providerRepository,
                 memoryRepository = memoryRepository,
                 skillRepository = skillRepository,
                 mcpRepository = mcpRepository,
+                onActiveSessionChanged = onActiveSessionChanged,
             )
         }
 
@@ -240,6 +242,7 @@ fun AppNavigation(
                 memoryRepository = memoryRepository,
                 skillRepository = skillRepository,
                 mcpRepository = mcpRepository,
+                onActiveSessionChanged = onActiveSessionChanged,
             )
         }
 
@@ -269,14 +272,6 @@ private fun HandleInitialDeepLinkEffect(
     LaunchedEffect(initialDeepLink) {
         when (initialDeepLink) {
             is DeepLinkAction.OpenTerminal -> navController.safeNavigate(Routes.terminal(initialDeepLink.initCommand))
-            is DeepLinkAction.OpenSession -> navController.safeNavigate(Routes.chat(initialDeepLink.sessionId)) {
-                popUpTo(Routes.SESSION_LIST) {
-                    inclusive = false
-                    saveState = true
-                }
-                launchSingleTop = true
-                restoreState = true
-            }
             is DeepLinkAction.CreateEnvironmentVariable -> {
                 DeepLinkCoordinator.setPendingEnvVarCreate(
                     initialDeepLink.key,
@@ -297,7 +292,6 @@ private fun ResolveLaunchSessionEffect(
     initialDeepLink: DeepLinkAction?,
     chatRepository: ChatRepository,
     providerRepository: ProviderRepository,
-    navController: NavHostController,
 ) {
     val context = LocalContext.current
     LaunchedEffect(Unit) {
@@ -326,12 +320,13 @@ private fun ResolveLaunchSessionEffect(
             "[XSessionDiag] launch/mode: rawMode=$rawMode effectiveMode=$mode " +
                 "hasPendingShare=$hasPendingShare hasAnySession=$hasAnySession hasAnyProvider=$hasAnyProvider",
         )
-        val target: String? = when {
-            hasPendingShare && mode == 3 -> Routes.chat("__new__${UUID.randomUUID()}")
+        // Chat-first root already initializes on a fresh draft session, so we only
+        // need to switch in place when policy resolves an existing session to resume.
+        val resumeSessionId: String? = when {
+            hasPendingShare -> null
             !hasAnySession && !hasAnyProvider -> null
-            mode == 1 -> launchSessions.firstOrNull { !it.isChild }?.let { Routes.chat(it.id) }
-            mode == 2 -> Routes.chat("__new__${UUID.randomUUID()}")
-            mode == 3 -> null
+            mode == 1 -> launchSessions.firstOrNull { !it.isChild }?.id
+            mode == 2 || mode == 3 -> null
             else -> {
                 val latest = launchSessions.firstOrNull { !it.isChild } ?: return@LaunchedEffect
                 val now = System.currentTimeMillis()
@@ -342,14 +337,11 @@ private fun ResolveLaunchSessionEffect(
                         "updatedAt=${latest.updatedAt} now=$now ageMs=${now - latest.updatedAt} thresholdMs=$autoThresholdMs " +
                         "fresh=$fresh -> ${if (fresh) "RESUME_EXISTING" else "NEW_DRAFT"}",
                 )
-                if (fresh) Routes.chat(latest.id) else Routes.chat("__new__${UUID.randomUUID()}")
+                if (fresh) latest.id else null
             }
         }
-        if (target != null) {
-            // T314: navigate directly at cold-start before start destination reaches RESUMED.
-            navController.navigate(target) {
-                popUpTo(Routes.SESSION_LIST) { inclusive = false }
-            }
+        if (resumeSessionId != null) {
+            WorkspaceSessionBus.switchTo(resumeSessionId)
         }
     }
 }
@@ -359,15 +351,12 @@ private fun HandleWarmShareEffect(navController: NavHostController) {
     val shareBufferVersion by ShareCoordinator.bufferVersion.collectAsStateWithLifecycle()
     LaunchedEffect(shareBufferVersion) {
         if (shareBufferVersion == 0) return@LaunchedEffect
-        if (navController.currentDestination?.route == Routes.SESSION_LIST) {
-            navController.safeNavigate(Routes.chat("__new__${UUID.randomUUID()}")) {
-                popUpTo(Routes.SESSION_LIST) { inclusive = false }
-            }
-        }
+        navController.popBackStack(Routes.SESSION_LIST, inclusive = false)
+        WorkspaceSessionBus.switchTo(newDraftSessionId())
     }
 }
 
-private fun resolveStartDestination(initialDeepLink: DeepLinkAction?): String {
+private fun resolveInitialSessionId(initialDeepLink: DeepLinkAction?): String? {
     val htmlShortcut = initialDeepLink as? DeepLinkAction.OpenHtmlPreview
     if (htmlShortcut != null) {
         DeepLinkCoordinator.setPendingHtmlPreview(
@@ -375,18 +364,19 @@ private fun resolveStartDestination(initialDeepLink: DeepLinkAction?): String {
             htmlShortcut.resourcePath,
             htmlShortcut.title,
         )
-        return Routes.chat(htmlShortcut.sessionId)
+        return htmlShortcut.sessionId
     }
     return when (initialDeepLink) {
+        is DeepLinkAction.OpenSession -> initialDeepLink.sessionId
         is DeepLinkAction.NewVoiceChat -> {
             DeepLinkCoordinator.setPendingChatAction(DeepLinkCoordinator.ChatAction.START_VOICE)
-            Routes.chat("__new__${UUID.randomUUID()}")
+            newDraftSessionId()
         }
         is DeepLinkAction.NewCameraChat -> {
             DeepLinkCoordinator.setPendingChatAction(DeepLinkCoordinator.ChatAction.OPEN_CAMERA)
-            Routes.chat("__new__${UUID.randomUUID()}")
+            newDraftSessionId()
         }
-        is DeepLinkAction.NewChat -> Routes.chat("__new__${UUID.randomUUID()}")
-        else -> Routes.SESSION_LIST
+        is DeepLinkAction.NewChat -> newDraftSessionId()
+        else -> null
     }
 }

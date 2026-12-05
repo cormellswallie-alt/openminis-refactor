@@ -3,7 +3,9 @@ package com.openminis.app.ui.chat
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -92,6 +94,7 @@ internal data class ChatMessageListControllers(
     val perfFirstLayoutFired: AtomicBoolean,
     val screenMountAtMs: Long,
     val selectionController: SelectionController,
+    val selectionReader: LazyReadAloudPlayer,
     val viewModel: ChatViewModel,
     val sharedEffect: OverscrollEffect?,
 )
@@ -338,7 +341,19 @@ private fun ChatFlatListItemContent(
             controllers = controllers,
             interactions = interactions,
         )
-        is FlatChatItem.AssistantHeader -> AssistantHeader()
+        is FlatChatItem.AssistantHeader -> {
+            val fallbackModelId by viewModel.modelId.collectAsStateWithLifecycle()
+            val fallbackModelName by viewModel.modelName.collectAsStateWithLifecycle()
+            val fallbackProviderType by viewModel.providerType.collectAsStateWithLifecycle()
+            AssistantHeader(
+                modelId = item.modelId,
+                modelDisplayName = item.modelDisplayName,
+                providerType = item.providerType,
+                fallbackModelId = fallbackModelId,
+                fallbackModelName = fallbackModelName,
+                fallbackProviderType = fallbackProviderType,
+            )
+        }
         is FlatChatItem.AssistantText -> BoundsTrackedBlock(
             messageId = item.messageId,
             slotKey = "text:${item.block.id}",
@@ -413,6 +428,63 @@ private fun ChatFlatListItemContent(
             onRevert = if (item.block.toolName == "compact") ({ viewModel.revertCompact() }) else null,
         )
         is FlatChatItem.AssistantTyping -> TypingIndicator()
+        is FlatChatItem.AssistantFooter -> {
+            val msgId = interactions.originalMessageId(item.messageId)
+            val context = controllers.context
+            AssistantMessageFooter(
+                copyText = item.copyText,
+                tokenUsage = item.tokenUsage,
+                isStreaming = isStreaming,
+                canRegenerate = item.hasPrecedingUser,
+                onCopyMarkdown = {
+                    MarkdownClipboard.copyMarkdown(context, item.copyText)
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.selection_copied_as_markdown_toast),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                },
+                onCopyPlainText = {
+                    MarkdownClipboard.copyPlain(context, item.copyText)
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.selection_copied_as_plain_text_toast),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                },
+                onRegenerate = {
+                    controllers.coroutineScope.launch { interactions.tracedScrollToItem("FOOTER-REGENERATE", 0, 0) }
+                    interactions.safeMutate { viewModel.regenerateAssistantMessage(msgId) }
+                },
+                onSpeak = {
+                    controllers.selectionReader.speak(item.copyText)
+                },
+                onShare = {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, item.copyText)
+                    }
+                    runCatching {
+                        context.startActivity(
+                            Intent.createChooser(shareIntent, context.getString(R.string.common_share)),
+                        )
+                    }
+                },
+                onQuoteToInput = {
+                    viewModel.appendToInputText(item.copyText)
+                    runCatching { controllers.inputFocusRequester.requestFocus() }
+                },
+                onCompactAbove = if (isStreaming) null else ({
+                    interactions.compactAboveTargetIdState.value = msgId
+                }),
+                onDeleteFromHere = if (isStreaming) null else ({
+                    interactions.deleteFromHereTargetIdState.value = msgId
+                }),
+                onToggleUsageDetails = {
+                    viewModel.toggleUsageCapsule(msgId)
+                },
+            )
+        }
         is FlatChatItem.AssistantUsage -> {
             val msgId = interactions.originalMessageId(item.messageId)
             Box(
@@ -622,6 +694,7 @@ private fun FlatChatItem.isCompacted(
     is FlatChatItem.AssistantInfo -> false
     is FlatChatItem.AssistantTyping -> false
     is FlatChatItem.AssistantError -> grayedMap[originalMessageId(messageId)] == true
+    is FlatChatItem.AssistantFooter -> grayedMap[originalMessageId(messageId)] == true
     is FlatChatItem.AssistantUsage -> grayedMap[originalMessageId(messageId)] == true
     is FlatChatItem.AssistantLegacyContent -> grayedMap[originalMessageId(messageId)] == true
 }

@@ -40,8 +40,8 @@ import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -116,26 +116,34 @@ internal fun ChatScreenTopBar(
     val showModelPickerState = overlays.showModelPickerState
     val showNewChatStopDialogState = overlays.showNewChatStopDialogState
     val showSkillsSheetState = overlays.showSkillsSheetState
-    val showThinkingLevelSheetState = overlays.showThinkingLevelSheetState
     val showTokenUsageSheetState = overlays.showTokenUsageSheetState
     var showChatMenu by showChatMenuState
-    var showModelPicker by showModelPickerState
     var showNewChatStopDialog by showNewChatStopDialogState
-    var showThinkingLevelSheet by showThinkingLevelSheetState
+    val rawSessionTitle by viewModel.sessionTitle.collectAsStateWithLifecycle()
+    val displayTitle = rawSessionTitle
+        .takeIf { it.isNotBlank() && it != ChatViewModel.UNTITLED_SESSION_TITLE }
+        ?: stringResource(R.string.new_chat)
 
     TopAppBar(
         title = {
-            ChatTopBarModelCapsule(
-                availableGroups = availableGroups,
-                modelName = modelName,
-                providerName = providerName,
-                providerRepository = providerRepository,
-                selectedGroupId = selectedGroupId,
-                selectedGroupName = selectedGroupName,
-                modelPickerInteraction = modelPickerInteraction,
-                viewModel = viewModel,
-                onOpenModelPicker = { showModelPicker = true },
-                onOpenThinkingSheet = { showThinkingLevelSheet = true },
+            Text(
+                text = displayTitle,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 17.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        coroutineScope.launch {
+                            viewModel.loadSessionEntity()?.let { editingSessionState.value = it }
+                        }
+                    }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
             )
         },
         navigationIcon = {
@@ -149,32 +157,30 @@ internal fun ChatScreenTopBar(
         actions = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.padding(end = 6.dp),
             ) {
-                FilledIconButton(
+                IconButton(
                     onClick = {
                         if (isStreaming) showNewChatStopDialog = true else onNewChat()
                     },
                     shapes = IconButtonDefaults.shapes(),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ),
                     modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
                         MinisIcons.SquareAndPencil,
                         contentDescription = stringResource(R.string.chat_menu_new_chat),
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
                 Box {
-                    FilledIconButton(
+                    IconButton(
                         onClick = { showChatMenu = true },
                         shapes = IconButtonDefaults.shapes(),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        colors = IconButtonDefaults.iconButtonColors(
                             contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
                         modifier = Modifier.size(40.dp),
@@ -182,7 +188,7 @@ internal fun ChatScreenTopBar(
                         Icon(
                             Icons.Default.MoreVert,
                             contentDescription = "More",
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(21.dp),
                         )
                     }
                     ChatTopBarOverflowMenu(
@@ -213,7 +219,7 @@ internal fun ChatScreenTopBar(
             containerColor = ChatColors.background,
             scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
         ),
-        expandedHeight = 64.dp,
+        expandedHeight = 58.dp,
     )
 }
 
@@ -224,42 +230,47 @@ private fun ChatTopBarNavButton(
     onBack: () -> Unit,
     onToggleSidebar: (() -> Unit)?,
 ) {
-    val buttonColors = IconButtonDefaults.filledIconButtonColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    val buttonColors = IconButtonDefaults.iconButtonColors(
         contentColor = MaterialTheme.colorScheme.onSurface,
     )
-    if (!isTwoPane) {
-        FilledIconButton(
-            onClick = onBack,
-            shapes = IconButtonDefaults.shapes(),
-            colors = buttonColors,
-            modifier = Modifier.padding(start = 6.dp, end = 2.dp).size(40.dp),
-        ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
-        }
-    } else if (onToggleSidebar != null) {
-        FilledIconButton(
+    if (onToggleSidebar != null) {
+        IconButton(
             onClick = onToggleSidebar,
             shapes = IconButtonDefaults.shapes(),
             colors = buttonColors,
-            modifier = Modifier.padding(start = 6.dp, end = 2.dp).size(40.dp),
+            modifier = Modifier.padding(start = 4.dp).size(40.dp),
         ) {
             Icon(
                 Icons.Filled.Menu,
                 contentDescription = stringResource(
-                    if (sidebarCollapsed) R.string.chat_show_sidebar else R.string.chat_hide_sidebar,
+                    if (isTwoPane && !sidebarCollapsed) R.string.chat_hide_sidebar else R.string.chat_show_sidebar,
                 ),
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(22.dp),
             )
+        }
+    } else {
+        IconButton(
+            onClick = onBack,
+            shapes = IconButtonDefaults.shapes(),
+            colors = buttonColors,
+            modifier = Modifier.padding(start = 4.dp).size(40.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(21.dp))
         }
     }
 }
 
+/**
+ * Compact model-vendor & thinking-level pill strip positioned directly above
+ * the composer deck so model switching stays one-thumb accessible without
+ * crowding or clashing with the top app bar.
+ */
 @Composable
-private fun ChatTopBarModelCapsule(
+internal fun ChatComposerModelStrip(
     availableGroups: List<ModelGroup>,
+    modelId: String,
     modelName: String,
-    providerName: String,
+    providerType: String,
     providerRepository: ProviderRepository,
     selectedGroupId: String?,
     selectedGroupName: String,
@@ -267,6 +278,7 @@ private fun ChatTopBarModelCapsule(
     viewModel: ChatViewModel,
     onOpenModelPicker: () -> Unit,
     onOpenThinkingSheet: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val noFontPad = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
     val fallbackTrigger by viewModel.fallbackTrigger.collectAsStateWithLifecycle()
@@ -280,126 +292,97 @@ private fun ChatTopBarModelCapsule(
         }
     }
 
-    val capsuleShape = RoundedCornerShape(16.dp)
     val pulseOverlay = fallbackPulseAlpha.value
-    val capsuleBg = if (pulseOverlay > 0.01f) {
+    val pillBg = if (pulseOverlay > 0.01f) {
         lerp(
             MaterialTheme.colorScheme.surfaceContainerHigh,
             MaterialTheme.colorScheme.errorContainer,
             (0.75f * pulseOverlay).coerceIn(0f, 1f),
         )
     } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (ChatColors.isDark) 0.78f else 0.92f)
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (ChatColors.isDark) 0.72f else 0.88f)
     }
 
-    Box(
-        contentAlignment = Alignment.CenterStart,
-        modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
-    ) {
-        Column(
-            horizontalAlignment = Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier
-                .background(capsuleBg, capsuleShape)
-                .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f), capsuleShape)
-                .clip(capsuleShape)
-                .clickable(interactionSource = modelPickerInteraction, indication = ripple(), onClick = onOpenModelPicker)
-                .padding(horizontal = 11.dp, vertical = 5.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                val groupNameDisplay = selectedGroupName.ifEmpty {
-                    if (selectedGroupId == null) {
-                        modelName
-                    } else {
-                        val defaultGroupId = providerRepository.defaultPrimaryGroupId
-                        availableGroups.firstOrNull { it.id == defaultGroupId }?.name
-                            ?: stringResource(R.string.common_default)
-                    }
-                }.ifEmpty { stringResource(R.string.model_picker_no_model_selected) }
+    val thinkingLevel by viewModel.thinkingLevel.collectAsStateWithLifecycle()
+    val fastBadgeEligible by viewModel.showFastModeToggle.collectAsStateWithLifecycle()
+    val fastBadgeOn by viewModel.fastModeEnabled.collectAsStateWithLifecycle()
 
-                if (selectedGroupId != null) {
-                    Icon(
-                        Icons.Default.Layers,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(13.dp),
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .background(
-                                if (modelName.isNotEmpty()) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.tertiary,
-                                CircleShape,
-                            ),
-                    )
-                }
-                if (groupNameDisplay.isNotEmpty()) {
-                    Text(
-                        text = groupNameDisplay,
-                        fontSize = 13.5.sp,
-                        lineHeight = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = noFontPad,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Icon(
-                        Icons.Default.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
+    val primaryLabel = modelName.ifBlank {
+        selectedGroupName.ifBlank {
+            if (selectedGroupId != null) {
+                val defaultGroupId = providerRepository.defaultPrimaryGroupId
+                availableGroups.firstOrNull { it.id == defaultGroupId }?.name
+                    ?: stringResource(R.string.common_default)
+            } else {
+                ""
             }
-            if (providerName.isNotEmpty() || modelName.isNotEmpty()) {
-                val thinkingLevelBadgeState by viewModel.thinkingLevel.collectAsStateWithLifecycle()
-                val fastBadgeEligible by viewModel.showFastModeToggle.collectAsStateWithLifecycle()
-                val fastBadgeOn by viewModel.fastModeEnabled.collectAsStateWithLifecycle()
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    if (fastBadgeEligible && fastBadgeOn) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(13.dp).background(MaterialTheme.colorScheme.tertiary, CircleShape),
-                        ) {
-                            Icon(
-                                Icons.Default.Bolt,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiary,
-                                modifier = Modifier.size(9.dp),
-                            )
-                        }
-                    }
-                    Text(
-                        text = if (providerName.isNotEmpty() && modelName.isNotEmpty()) {
-                            "$providerName · $modelName"
-                        } else {
-                            modelName.ifEmpty { providerName }
-                        },
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = noFontPad,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (viewModel.availableThinkingLevels.isNotEmpty() &&
-                        (thinkingLevelBadgeState.isEnabled || viewModel.currentModelSupportsReasoning)
-                    ) {
-                        ThinkingLevelBadge(level = thinkingLevelBadgeState, onClick = onOpenThinkingSheet)
-                    }
-                }
+        }
+    }.ifBlank { stringResource(R.string.model_picker_no_model_selected) }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .clip(CircleShape)
+                .background(pillBg, CircleShape)
+                .clickable(
+                    interactionSource = modelPickerInteraction,
+                    indication = ripple(),
+                    onClick = onOpenModelPicker,
+                )
+                .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        ) {
+            ModelVendorGlyph(
+                modelId = modelId,
+                modelDisplayName = modelName,
+                providerType = providerType,
+                size = 15.dp,
+            )
+            if (fastBadgeEligible && fastBadgeOn) {
+                Icon(
+                    Icons.Default.Bolt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(13.dp),
+                )
             }
+            Text(
+                text = primaryLabel,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = noFontPad,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (selectedGroupId != null) {
+                Icon(
+                    Icons.Default.Layers,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+            Icon(
+                Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+
+        if (viewModel.availableThinkingLevels.isNotEmpty() &&
+            (thinkingLevel.isEnabled || viewModel.currentModelSupportsReasoning)
+        ) {
+            ThinkingLevelBadge(level = thinkingLevel, onClick = onOpenThinkingSheet)
         }
     }
 }

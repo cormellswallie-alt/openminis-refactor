@@ -284,6 +284,22 @@ internal fun ChatViewModel.rerunFromToolBlockImpl(assistantMessageId: String, bl
         return true
     }
 
+internal fun ChatViewModel.regenerateAssistantMessageImpl(assistantMessageId: String) {
+        if (runState.isStreaming.value) return
+        val messages = _messages.value
+        val asstIdx = messages.indexOfFirst { it.id == assistantMessageId }
+        if (asstIdx < 0) return
+        val precedingUser = (asstIdx - 1 downTo 0).asSequence()
+            .map { messages[it] }
+            .firstOrNull {
+                it.role == "user" &&
+                    it.content.isNotBlank() &&
+                    !com.openminis.app.agent.jobs.AgentCallback.isCallbackText(it.content) &&
+                    com.openminis.app.scheduled.ScheduledTaskMarker.parse(it.content) == null
+            } ?: return
+        retryFromMessageImpl(precedingUser.id)
+    }
+
 internal fun ChatViewModel.retryFromMessageImpl(messageId: String) {
         if (runState.isStreaming.value) return
         // [T-android-mute-reset-on-drain] Retry is new work, as on iOS.

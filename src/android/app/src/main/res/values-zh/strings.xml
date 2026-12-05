@@ -2246,4 +2246,14 @@
     <string name="appearance_color_theme_cobalt">钴蓝</string>
     <string name="appearance_color_theme_warm">暖阳</string>
     <string name="appearance_color_theme_rose">玫瑰</string>
+    <string name="chat_assistant_fallback_name">助手</string>
+    <string name="chat_footer_regenerate">重新生成</string>
+    <string name="chat_footer_more">更多操作</string>
+    <string name="chat_footer_copy_plain">复制纯文本</string>
+    <string name="chat_footer_quote">引用到输入框</string>
+    <string name="chat_footer_compact_above">压缩以上对话</string>
+    <string name="chat_footer_context">上下文</string>
+    <string name="chat_empty_setup_provider_hint">添加模型提供商即可开始对话</string>
+    <string name="drawer_no_history_yet">暂无对话记录</string>
+    <string name="onboarding_restore_backup">从备份恢复</string>
 </resources>

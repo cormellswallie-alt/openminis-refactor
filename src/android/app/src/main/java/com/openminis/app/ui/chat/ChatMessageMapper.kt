@@ -194,6 +194,9 @@ object ChatMessageMapper {
                 tokenUsage = if (entity.role == "assistant") ChatTokenUsage.parse(entity.tokenUsage) else null,
                 completedAt = if (entity.role == "assistant") entity.createdAt else null,
                 error = entity.errorInfo?.takeIf { it.isNotBlank() },
+                modelId = if (entity.role == "assistant") entity.modelId else null,
+                modelDisplayName = if (entity.role == "assistant") entity.modelDisplayName else null,
+                providerType = if (entity.role == "assistant") entity.providerType else null,
             )
         }.let { messages ->
             val merged = mutableListOf<ChatMessage>()
@@ -218,6 +221,9 @@ object ChatMessageMapper {
                         error = msg.error ?: prev.error,
                         tokenUsage = msg.tokenUsage ?: prev.tokenUsage,
                         completedAt = msg.completedAt ?: prev.completedAt,
+                        modelId = msg.modelId ?: prev.modelId,
+                        modelDisplayName = msg.modelDisplayName ?: prev.modelDisplayName,
+                        providerType = msg.providerType ?: prev.providerType,
                     )
                 } else {
                     merged.add(msg)

@@ -43,7 +43,13 @@ data class ChatTokenUsage(
     val cacheCreationTokens: Int,
     val cacheReadTokens: Int,
     val latestContextTokens: Int,
+    val streamMs: Long = 0L,
 ) {
+    val tokensPerSecond: Double?
+        get() = if (outputTokens > 0 && streamMs >= 100L) {
+            outputTokens.toDouble() / (streamMs.toDouble() / 1000.0)
+        } else null
+
     companion object {
         fun parse(json: String?): ChatTokenUsage? {
             if (json.isNullOrBlank()) return null
@@ -55,6 +61,7 @@ data class ChatTokenUsage(
                     cacheCreationTokens = o.optInt("cacheCreationTokens", 0),
                     cacheReadTokens = o.optInt("cacheReadTokens", 0),
                     latestContextTokens = o.optInt("latestContextTokens", 0),
+                    streamMs = o.optLong("streamMs", 0L),
                 )
                 // An all-zero row carries nothing worth a capsule.
                 if (u.inputTokens == 0 && u.outputTokens == 0 &&
@@ -127,6 +134,12 @@ data class ChatMessage(
     // only when usage is present.
     val tokenUsage: ChatTokenUsage? = null,
     val completedAt: Long? = null,
+    // Model attribution snapshot for rendering the vendor SVG logo + model name
+    // on each assistant message header (populated at stream start, turn persist,
+    // and DB load; null for legacy rows which fall back to the active model).
+    val modelId: String? = null,
+    val modelDisplayName: String? = null,
+    val providerType: String? = null,
 ) {
     /**
      * [T-bridge-message-ui-leak-android] True when this UI message is the

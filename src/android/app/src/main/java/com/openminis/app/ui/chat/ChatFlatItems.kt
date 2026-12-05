@@ -53,7 +53,12 @@ internal sealed class FlatChatItem {
         override fun hashCode(): Int = message.hashCode() * 31 + precededByUser.hashCode()
     }
 
-    data class AssistantHeader(val messageId: String) : FlatChatItem() {
+    data class AssistantHeader(
+        val messageId: String,
+        val modelId: String? = null,
+        val modelDisplayName: String? = null,
+        val providerType: String? = null,
+    ) : FlatChatItem() {
         override val key = "header:$messageId"
         override val contentType = "header"
     }
@@ -246,6 +251,38 @@ internal sealed class FlatChatItem {
     ) : FlatChatItem() {
         override val key = "usage:$messageId"
         override val contentType = "usage"
+    }
+
+    /**
+     * Action bar + compact speed/context stats rendered beneath a completed
+     * assistant turn (Copy, Regenerate, Read Aloud, Share, More + tok/s & ctx).
+     */
+    class AssistantFooter(
+        val messageId: String,
+        val copyText: String,
+        val tokenUsage: ChatTokenUsage? = null,
+        val completedAt: Long? = null,
+        val hasPrecedingUser: Boolean = true,
+    ) : FlatChatItem() {
+        override val key = "footer:$messageId"
+        override val contentType = "footer"
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is AssistantFooter) return false
+            return messageId == other.messageId &&
+                copyText.length == other.copyText.length &&
+                tokenUsage == other.tokenUsage &&
+                completedAt == other.completedAt &&
+                hasPrecedingUser == other.hasPrecedingUser
+        }
+        override fun hashCode(): Int {
+            var h = messageId.hashCode()
+            h = h * 31 + copyText.length
+            h = h * 31 + (tokenUsage?.hashCode() ?: 0)
+            h = h * 31 + (completedAt?.hashCode() ?: 0)
+            h = h * 31 + hasPrecedingUser.hashCode()
+            return h
+        }
     }
 
     /**
@@ -478,6 +515,13 @@ internal fun buildFlatChatItems(
             is FlatChatItem.AssistantTyping -> item.copy(messageId = "${item.messageId}#$n")
             is FlatChatItem.AssistantError -> item.copy(messageId = "${item.messageId}#$n")
             is FlatChatItem.AssistantUsage -> item.copy(messageId = "${item.messageId}#$n")
+            is FlatChatItem.AssistantFooter -> FlatChatItem.AssistantFooter(
+                messageId = "${item.messageId}#$n",
+                copyText = item.copyText,
+                tokenUsage = item.tokenUsage,
+                completedAt = item.completedAt,
+                hasPrecedingUser = item.hasPrecedingUser,
+            )
             is FlatChatItem.AssistantLegacyContent -> FlatChatItem.AssistantLegacyContent(
                 messageId = "${item.messageId}#$n",
                 content = item.content,
@@ -544,7 +588,16 @@ internal fun buildFlatChatItems(
             .firstOrNull { it.role != "system" && !com.openminis.app.agent.jobs.AgentCallback.isCallbackText(it.content) }
         val isResumeContinuation = prevNonSystem?.role == "assistant"
         if (!isSystem && !isResumeContinuation) {
-            out.add(dedupe(FlatChatItem.AssistantHeader(message.id)))
+            out.add(
+                dedupe(
+                    FlatChatItem.AssistantHeader(
+                        messageId = message.id,
+                        modelId = message.modelId,
+                        modelDisplayName = message.modelDisplayName,
+                        providerType = message.providerType,
+                    ),
+                ),
+            )
         }
 
         val blocks = message.toolBlocks
@@ -672,6 +725,36 @@ internal fun buildFlatChatItems(
         // Inline error banner
         message.error?.let {
             out.add(dedupe(FlatChatItem.AssistantError(message.id, it)))
+        }
+
+        // Action footer closes every completed non-system assistant turn that has
+        // visible output (unless a resume-continuation assistant turn follows right after).
+        val nextNonSystem = (idx + 1 until messages.size).asSequence()
+            .map { messages[it] }
+            .firstOrNull { it.role != "system" && !com.openminis.app.agent.jobs.AgentCallback.isCallbackText(it.content) }
+        val followedByResumeContinuation = nextNonSystem?.role == "assistant"
+        val hasPrecedingUser = (idx - 1 downTo 0).asSequence()
+            .map { messages[it] }
+            .any {
+                it.role == "user" &&
+                    it.content.isNotBlank() &&
+                    !com.openminis.app.agent.jobs.AgentCallback.isCallbackText(it.content) &&
+                    com.openminis.app.scheduled.ScheduledTaskMarker.parse(it.content) == null
+            }
+        if (!isSystem && !message.isStreaming && !followedByResumeContinuation &&
+            (joinedMarkdown.isNotBlank() || hasVisibleContent)
+        ) {
+            out.add(
+                dedupe(
+                    FlatChatItem.AssistantFooter(
+                        messageId = message.id,
+                        copyText = joinedMarkdown,
+                        tokenUsage = message.tokenUsage,
+                        completedAt = message.completedAt,
+                        hasPrecedingUser = hasPrecedingUser,
+                    ),
+                ),
+            )
         }
 
         // [T-android-usage-capsule-time] Usage capsule closes the turn. Gated on

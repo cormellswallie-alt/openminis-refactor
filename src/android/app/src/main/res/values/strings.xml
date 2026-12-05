@@ -2440,4 +2440,14 @@
     <string name="appearance_color_theme_cobalt">Cobalt</string>
     <string name="appearance_color_theme_warm">Warm</string>
     <string name="appearance_color_theme_rose">Rose</string>
+    <string name="chat_assistant_fallback_name">Assistant</string>
+    <string name="chat_footer_regenerate">Regenerate</string>
+    <string name="chat_footer_more">More actions</string>
+    <string name="chat_footer_copy_plain">Copy plain text</string>
+    <string name="chat_footer_quote">Add to input</string>
+    <string name="chat_footer_compact_above">Compact above</string>
+    <string name="chat_footer_context">context</string>
+    <string name="chat_empty_setup_provider_hint">Add a model provider to start chatting</string>
+    <string name="drawer_no_history_yet">No chat history yet</string>
+    <string name="onboarding_restore_backup">Restore Backup</string>
 </resources>

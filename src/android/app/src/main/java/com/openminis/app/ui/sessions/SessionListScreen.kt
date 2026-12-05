@@ -178,18 +178,8 @@ fun SessionListScreen(
      * list has no selection until the draft is saved).
      */
     selectedSessionId: String? = null,
-    /**
-     * [T-android-draft-placeholder-row] Id of an unsaved draft the detail pane
-     * is showing. Renders a synthetic "New Chat / No messages yet" row at the
-     * top so the two-pane list always has a row matching the chat on screen.
-     *
-     * The row is a pure view construct with no database backing: a session is
-     * created only by `ChatViewModel.ensureSession()` on the first send, so an
-     * abandoned draft simply stops being passed here and the row disappears —
-     * nothing to clean up. Mirrors iOS `ContentView.displaySessions`, which
-     * prepends the same placeholder in split mode.
-     */
     draftPlaceholderId: String? = null,
+    inDrawer: Boolean = false,
 ) {
     val context = LocalContext.current
     // T46: hoist VM ownership to the NavBackStackEntry's ViewModelStore so
@@ -510,11 +500,33 @@ fun SessionListScreen(
         }
     }
 
+    val isWaitingInitialLoad = !effectiveInitialReady ||
+        (sessions.isEmpty() && !effectiveConfigReady && !(isSearchActive && searchQuery.isNotBlank()))
+    val containerBg = if (inDrawer) {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    } else {
+        MaterialTheme.colorScheme.background
+    }
+
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = containerBg,
+        bottomBar = {
+            if (inDrawer && !isSelecting && !isWaitingInitialLoad) {
+                DrawerWorkspaceFooter(
+                    scheduledTaskCount = scheduledTaskCount,
+                    onScheduledClick = onScheduledTasksClick,
+                    onTerminalClick = onTerminalClick,
+                    onBrowserClick = {
+                        browserTabPool.ensureTabForUI()
+                        showBrowserSheet = true
+                    },
+                    onSettingsClick = onSettingsClick,
+                )
+            }
+        },
         topBar = {
             Surface(
-                color = MaterialTheme.colorScheme.background,
+                color = containerBg,
                 modifier = Modifier.fillMaxWidth().statusBarsPadding(),
             ) {
                 Column(
@@ -584,13 +596,42 @@ fun SessionListScreen(
                             Spacer(Modifier.width(12.dp))
                             Text(
                                 text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.headlineSmall,
+                                style = if (inDrawer) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
+
+                            if (inDrawer) {
+                                IconButton(
+                                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
+                                    onClick = {
+                                        if (!hasProviders) {
+                                            onAddProviderClick()
+                                        } else {
+                                            scope.launch {
+                                                val sessionId = viewModel.createNewSession()
+                                                if (sessionId != null) onNewChatGuarded(sessionId)
+                                                else onSelectModelsClick()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.size(38.dp),
+                                    colors = IconButtonDefaults.iconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ),
+                                ) {
+                                    Icon(
+                                        com.openminis.app.ui.components.MinisIcons.SquareAndPencil,
+                                        contentDescription = stringResource(R.string.new_chat),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                            }
 
                             Box {
                                 IconButton(
@@ -676,10 +717,14 @@ fun SessionListScreen(
                         if (hasProviders && (sessions.isNotEmpty() || isSearchActive)) {
                             Surface(
                                 shape = CircleShape,
-                                color = com.openminis.app.ui.theme.expressiveChromeColor(),
+                                color = if (inDrawer) {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                } else {
+                                    com.openminis.app.ui.theme.expressiveChromeColor()
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
+                                    .heightIn(min = if (inDrawer) 44.dp else 48.dp),
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -764,9 +809,6 @@ fun SessionListScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            val isWaitingInitialLoad = !effectiveInitialReady ||
-                (sessions.isEmpty() && !effectiveConfigReady && !(isSearchActive && searchQuery.isNotBlank()))
-
             if (isWaitingInitialLoad) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -800,6 +842,43 @@ fun SessionListScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    } else if (inDrawer) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (hasProviders) R.string.drawer_no_history_yet
+                                    else R.string.chat_empty_setup_provider_hint,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            MinisTonalButton(
+                                onClick = {
+                                    if (!hasProviders) {
+                                        onAddProviderClick()
+                                    } else {
+                                        scope.launch {
+                                            val sessionId = viewModel.createNewSession()
+                                            if (sessionId != null) onNewChatGuarded(sessionId)
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (hasProviders) R.string.new_chat else R.string.add_provider,
+                                    ),
+                                )
+                            }
+                        }
                     } else {
                         OnboardingLanding(
                             hasProviders = hasProviders,
@@ -819,7 +898,9 @@ fun SessionListScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 112.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            bottom = if (inDrawer) 16.dp else 112.dp,
+                        ),
                     ) {
                         val existingFolderIds = folders.mapTo(HashSet()) { it.id }
 
@@ -1081,7 +1162,7 @@ fun SessionListScreen(
                     onDelete = { showBulkDeleteDialog = true },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
-            } else if (!isWaitingInitialLoad) {
+            } else if (!isWaitingInitialLoad && !inDrawer) {
                 ExpressiveWorkspaceDock(
                     scheduledTaskCount = scheduledTaskCount,
                     modelGroups = providerConfig.modelGroups,

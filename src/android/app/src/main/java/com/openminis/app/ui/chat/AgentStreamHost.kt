@@ -295,6 +295,7 @@ internal class ChatViewModelStreamHost(private val vm: ChatViewModel) : AgentStr
     }
 
     override fun appendAssistantPlaceholder(assistantId: String, thinkingLevel: ThinkingLevel) {
+        val snap = vm.currentModelSnapshot()
         vm._messages.value = vm._messages.value + ChatMessage(
             id = assistantId,
             role = "assistant",
@@ -302,6 +303,9 @@ internal class ChatViewModelStreamHost(private val vm: ChatViewModel) : AgentStr
             isStreaming = true,
             isAwaitingModelResponse = true,
             thinkingLevel = thinkingLevel,
+            modelId = snap?.modelId,
+            modelDisplayName = snap?.displayName?.ifBlank { null } ?: vm.modelName.value.ifBlank { null },
+            providerType = snap?.providerTypeRaw?.ifBlank { null },
         )
     }
 

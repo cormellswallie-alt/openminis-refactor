@@ -45,10 +45,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CloseFullscreen
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.DropdownMenuItem
 import com.openminis.app.BuildConfig
 import com.openminis.app.R
@@ -125,43 +136,329 @@ private val usageClockFormatter = ThreadLocal.withInitial {
 }
 
 @Composable
-internal fun AssistantHeader() {
-    val soulMeta by com.openminis.app.agent.SoulStore.cachedMetadata.collectAsStateWithLifecycle()
-    val displayName = soulMeta.name.ifBlank { com.openminis.app.agent.SoulMetadata.DEFAULT.name }
-    val primary = MaterialTheme.colorScheme.primary
-    val tertiary = MaterialTheme.colorScheme.tertiary
-    val sparkleBrush = remember(primary, tertiary) {
-        Brush.linearGradient(colors = listOf(primary, tertiary))
-    }
+internal fun AssistantHeader(
+    modelId: String? = null,
+    modelDisplayName: String? = null,
+    providerType: String? = null,
+    fallbackModelId: String? = null,
+    fallbackModelName: String? = null,
+    fallbackProviderType: String? = null,
+) {
+    val effectiveModelId = modelId?.takeIf { it.isNotBlank() }
+        ?: fallbackModelId?.takeIf { it.isNotBlank() }
+    val effectiveProviderType = providerType?.takeIf { it.isNotBlank() }
+        ?: fallbackProviderType?.takeIf { it.isNotBlank() }
+    val displayName = modelDisplayName?.takeIf { it.isNotBlank() }
+        ?: fallbackModelName?.takeIf { it.isNotBlank() }
+        ?: effectiveModelId?.substringAfterLast('/')
+        ?: stringResource(R.string.chat_assistant_fallback_name)
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .padding(top = 14.dp, bottom = 6.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .background(MaterialTheme.colorScheme.primaryContainer, MaterialShapes.Sunny.toShape()),
-            contentAlignment = Alignment.Center,
-        ) {
-            com.openminis.app.ui.settings.SoulIconGlyph(
-                icon = soulMeta.icon,
-                sizeDp = 16.dp,
-                emojiSp = 13.sp,
-                sparkleTint = sparkleBrush,
-            )
-        }
-        Spacer(modifier = Modifier.width(9.dp))
+        ModelVendorAvatar(
+            modelId = effectiveModelId,
+            modelDisplayName = displayName,
+            providerType = effectiveProviderType,
+            size = 26.dp,
+            iconSize = 15.dp,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = displayName,
             style = MaterialTheme.typography.titleSmall.copy(
-                fontSize = 15.sp,
+                fontSize = 14.5.sp,
                 lineHeight = 20.sp,
                 letterSpacing = (-0.1).sp,
             ),
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/**
+ * Action toolbar + compact generation speed / context caption placed directly
+ * beneath every completed assistant reply.
+ */
+@Composable
+internal fun AssistantMessageFooter(
+    copyText: String,
+    tokenUsage: ChatTokenUsage?,
+    isStreaming: Boolean,
+    canRegenerate: Boolean,
+    onCopyMarkdown: () -> Unit,
+    onCopyPlainText: () -> Unit,
+    onRegenerate: () -> Unit,
+    onSpeak: () -> Unit,
+    onShare: () -> Unit,
+    onQuoteToInput: () -> Unit,
+    onCompactAbove: (() -> Unit)?,
+    onDeleteFromHere: (() -> Unit)?,
+    onToggleUsageDetails: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var copiedFeedback by remember { mutableStateOf(false) }
+    var moreExpanded by remember { mutableStateOf(false) }
+    val actionInk = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+    val disabledInk = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.offset(x = (-6).dp),
+        ) {
+            // 1. Copy Markdown
+            FooterActionIconButton(
+                enabled = copyText.isNotBlank(),
+                contentDescription = stringResource(R.string.common_copy),
+                onClick = {
+                    onCopyMarkdown()
+                    copiedFeedback = true
+                    scope.launch {
+                        kotlinx.coroutines.delay(1_600L)
+                        copiedFeedback = false
+                    }
+                },
+            ) {
+                Icon(
+                    imageVector = if (copiedFeedback) Icons.Default.Check else Icons.Outlined.ContentCopy,
+                    contentDescription = stringResource(R.string.common_copy),
+                    tint = when {
+                        copiedFeedback -> MaterialTheme.colorScheme.primary
+                        copyText.isNotBlank() -> actionInk
+                        else -> disabledInk
+                    },
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            // 2. Regenerate reply
+            FooterActionIconButton(
+                enabled = !isStreaming && canRegenerate,
+                contentDescription = stringResource(R.string.chat_footer_regenerate),
+                onClick = onRegenerate,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = stringResource(R.string.chat_footer_regenerate),
+                    tint = if (!isStreaming && canRegenerate) actionInk else disabledInk,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+
+            // 3. Read aloud (TTS)
+            FooterActionIconButton(
+                enabled = copyText.isNotBlank(),
+                contentDescription = stringResource(R.string.read_aloud_group),
+                onClick = onSpeak,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
+                    contentDescription = stringResource(R.string.read_aloud_group),
+                    tint = if (copyText.isNotBlank()) actionInk else disabledInk,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+
+            // 4. Share reply
+            FooterActionIconButton(
+                enabled = copyText.isNotBlank(),
+                contentDescription = stringResource(R.string.common_share),
+                onClick = onShare,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Share,
+                    contentDescription = stringResource(R.string.common_share),
+                    tint = if (copyText.isNotBlank()) actionInk else disabledInk,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            // 5. Overflow actions
+            Box {
+                FooterActionIconButton(
+                    enabled = true,
+                    contentDescription = stringResource(R.string.chat_footer_more),
+                    onClick = { moreExpanded = true },
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.chat_footer_more),
+                        tint = actionInk,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                MinisMenu(
+                    expanded = moreExpanded,
+                    onDismissRequest = { moreExpanded = false },
+                ) {
+                    if (copyText.isNotBlank()) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.chat_footer_copy_plain)) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.Description,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                moreExpanded = false
+                                onCopyPlainText()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.chat_footer_quote)) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.FormatQuote,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                moreExpanded = false
+                                onQuoteToInput()
+                            },
+                        )
+                    }
+                    if (onCompactAbove != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.chat_footer_compact_above)) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.CloseFullscreen,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                moreExpanded = false
+                                onCompactAbove()
+                            },
+                        )
+                    }
+                    if (onDeleteFromHere != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(R.string.chat_longpress_delete_from_here),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                moreExpanded = false
+                                onDeleteFromHere()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Subtle generation metrics line (e.g. "⚡ 107.1 tok/s   📚 343 上下文")
+        if (tokenUsage != null) {
+            val tps = tokenUsage.tokensPerSecond
+            val ctx = tokenUsage.latestContextTokens
+            val outTokens = tokenUsage.outputTokens
+            val metaInk = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f)
+            if (tps != null || ctx > 0 || outTokens > 0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onToggleUsageDetails)
+                        .padding(vertical = 2.dp),
+                ) {
+                    if (tps != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Bolt,
+                                contentDescription = null,
+                                tint = metaInk,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = String.format(java.util.Locale.US, "%.1f tok/s", tps),
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                                color = metaInk,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (ctx > 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Layers,
+                                contentDescription = null,
+                                tint = metaInk,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = "${formatTokenCount(ctx)} ${stringResource(R.string.chat_footer_context)}",
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                                color = metaInk,
+                                maxLines = 1,
+                            )
+                        }
+                    } else if (tps == null && outTokens > 0) {
+                        Text(
+                            text = "${formatTokenCount(outTokens)} tokens",
+                            fontSize = 11.5.sp,
+                            lineHeight = 15.sp,
+                            color = metaInk,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FooterActionIconButton(
+    enabled: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }
 
@@ -271,7 +568,11 @@ internal fun AssistantMessageView(
             .fillMaxWidth()
             .padding(vertical = 2.dp),
     ) {
-        AssistantHeader()
+        AssistantHeader(
+            modelId = message.modelId,
+            modelDisplayName = message.modelDisplayName,
+            providerType = message.providerType,
+        )
 
         // Render blocks in original order — text, thinking, and tool calls interleaved
         // exactly as they arrived in the stream (each assistant turn may contain multiple

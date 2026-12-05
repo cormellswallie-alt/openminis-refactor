@@ -13,6 +13,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import com.openminis.app.data.model.ModelGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -73,6 +75,7 @@ internal fun ChatScreenComposer(
     composerState: ChatComposerState,
     overlays: ChatScreenOverlayState,
     attachments: List<InputAttachment>,
+    availableGroups: List<ModelGroup>,
     chatInputFontScale: Float,
     contextUsage: ContextUsage?,
     contextUsageHint: ContextUsageHint?,
@@ -80,10 +83,16 @@ internal fun ChatScreenComposer(
     inputText: String,
     isStreaming: Boolean,
     messages: List<ChatMessage>,
+    modelId: String,
+    modelName: String,
+    modelPickerInteraction: MutableInteractionSource,
     onEditProviderClick: (String) -> Unit,
     onPreviewAttachment: (FileItem) -> Unit,
     pastedTexts: List<PastedText>,
     providerRepository: ProviderRepository,
+    providerType: String,
+    selectedGroupId: String?,
+    selectedGroupName: String,
     viewModel: ChatViewModel,
     voiceScreenItems: VoiceScreenItemsHolder,
 ) {
@@ -186,6 +195,21 @@ internal fun ChatScreenComposer(
         )
         val deckShape = RoundedCornerShape(ExpressiveTokens.ComposerRadius)
         val showMoveCapsule by viewModel.hasInjectedShareContent.collectAsStateWithLifecycle()
+
+        ChatComposerModelStrip(
+            availableGroups = availableGroups,
+            modelId = modelId,
+            modelName = modelName,
+            providerType = providerType,
+            providerRepository = providerRepository,
+            selectedGroupId = selectedGroupId,
+            selectedGroupName = selectedGroupName,
+            modelPickerInteraction = modelPickerInteraction,
+            viewModel = viewModel,
+            onOpenModelPicker = { overlays.showModelPickerState.value = true },
+            onOpenThinkingSheet = { overlays.showThinkingLevelSheetState.value = true },
+            modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 6.dp),
+        )
 
         Box(
             modifier = Modifier

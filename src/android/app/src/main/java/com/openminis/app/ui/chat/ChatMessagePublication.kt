@@ -158,7 +158,13 @@ internal suspend fun ChatViewModel.persistAssistantTurn(
             _messages.value = _messages.value.map { m ->
                 if (m.id == uiAssistantId) {
                     hit = true
-                    m.copy(tokenUsage = stampedUsage ?: m.tokenUsage, completedAt = entity.createdAt)
+                    m.copy(
+                        tokenUsage = stampedUsage ?: m.tokenUsage,
+                        completedAt = entity.createdAt,
+                        modelId = entity.modelId ?: m.modelId,
+                        modelDisplayName = entity.modelDisplayName ?: m.modelDisplayName,
+                        providerType = entity.providerType ?: m.providerType,
+                    )
                 } else m
             }
             AppLogger.info(

@@ -45,6 +45,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +72,139 @@ import com.openminis.app.ui.components.MinisTonalButton
 import androidx.compose.material.icons.filled.Add
 import com.openminis.app.ui.theme.MaterialShapes
 import com.openminis.app.ui.theme.toShape
+
+@Composable
+internal fun DrawerWorkspaceFooter(
+    scheduledTaskCount: Int,
+    onScheduledClick: () -> Unit,
+    onTerminalClick: () -> Unit,
+    onBrowserClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .navigationBarsPadding(),
+    ) {
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+            thickness = 0.5.dp,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Compact tools strip (Scheduled tasks · Terminal · Browser)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DrawerQuickToolChip(
+                    icon = Icons.Outlined.Schedule,
+                    label = stringResource(R.string.sessionlist_scheduled_tasks),
+                    badgeCount = scheduledTaskCount,
+                    onClick = onScheduledClick,
+                    modifier = Modifier.weight(1f),
+                )
+                DrawerQuickToolChip(
+                    icon = Icons.Outlined.Terminal,
+                    label = stringResource(R.string.sessionlist_shell_terminal),
+                    onClick = onTerminalClick,
+                    modifier = Modifier.weight(1f),
+                )
+                DrawerQuickToolChip(
+                    icon = Icons.Outlined.Language,
+                    label = stringResource(R.string.sessionlist_open_browser),
+                    onClick = onBrowserClick,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // Prominent Settings entry at the bottom of the drawer
+            val settingsShape = RoundedCornerShape(16.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(settingsShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh, settingsShape)
+                    .clickable(onClick = onSettingsClick)
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.settings_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerQuickToolChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeCount: Int = 0,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.9f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+    ) {
+        if (badgeCount > 0) {
+            BadgedBox(badge = { Badge { Text("$badgeCount") } }) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

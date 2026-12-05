@@ -48,8 +48,14 @@ internal class ChatModelStateStore {
     private val _modelName = MutableStateFlow("")
     val modelName: StateFlow<String> = _modelName.asStateFlow()
 
+    private val _modelId = MutableStateFlow("")
+    val modelId: StateFlow<String> = _modelId.asStateFlow()
+
     private val _providerName = MutableStateFlow("")
     val providerName: StateFlow<String> = _providerName.asStateFlow()
+
+    private val _providerType = MutableStateFlow("")
+    val providerType: StateFlow<String> = _providerType.asStateFlow()
 
     private val _activeEntryId = MutableStateFlow<String?>(null)
     val activeEntryId: StateFlow<String?> = _activeEntryId.asStateFlow()
@@ -117,8 +123,10 @@ internal class ChatModelStateStore {
         provider: LLMProvider?,
     ) {
         currentModel = entry.model
+        _modelId.value = entry.model.id
         _modelName.value = entry.model.displayName
         _providerName.value = instance.label.ifEmpty { entry.model.provider }
+        _providerType.value = instance.providerType.name
         _selectedGroupId.value = null
         _selectedGroupName.value = ""
         _activeEntryId.value = entry.id
@@ -133,8 +141,10 @@ internal class ChatModelStateStore {
         provider: LLMProvider,
     ) {
         currentModel = entry.model
+        _modelId.value = entry.model.id
         _modelName.value = entry.model.displayName
         _providerName.value = instance.label.ifEmpty { entry.model.provider }
+        _providerType.value = instance.providerType.name
         _selectedGroupName.value = group.name
         _activeEntryId.value = entry.id
         currentProvider = provider
@@ -147,9 +157,11 @@ internal class ChatModelStateStore {
         provider: LLMProvider?,
     ) {
         currentModel = entry.model
+        _modelId.value = entry.model.id
         _modelName.value = entry.model.displayName
         _activeEntryId.value = entry.id
         _providerName.value = instance.label.ifEmpty { entry.model.provider }
+        _providerType.value = instance.providerType.name
         if (provider != null) currentProvider = provider
     }
 
@@ -166,6 +178,7 @@ internal class ChatModelStateStore {
         if (markPreviousFailed) noteEntryFailed(_activeEntryId.value)
         recentlyFailedEntryIds.remove(candidate.entryId)
         currentProvider = candidate.provider
+        _modelId.value = candidate.provider.model.id
         _modelName.value = candidate.provider.model.displayName
         val newEntry = config.modelEntries.find { it.id == candidate.entryId }
         if (newEntry != null) {
@@ -173,6 +186,7 @@ internal class ChatModelStateStore {
             currentModel = newEntry.model
             config.instances.find { it.id == newEntry.providerInstanceId }?.let { inst ->
                 _providerName.value = inst.label.ifEmpty { newEntry.model.provider }
+                _providerType.value = inst.providerType.name
             }
         }
         if (bumpFallbackTrigger) _fallbackTrigger.value++
