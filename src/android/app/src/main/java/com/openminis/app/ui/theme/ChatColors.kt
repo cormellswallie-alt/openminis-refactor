@@ -139,17 +139,20 @@ fun expressiveChatPalette(scheme: ColorScheme, isDark: Boolean): ChatPalette {
     return base.copy(
         background = scheme.background,
         secondaryBg = scheme.surfaceContainer,
-        inputBg = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest,
+        // M3 Expressive: the composer dock is a tonal surface (no outline / drop
+        // shadow); hierarchy comes from container tone + shape, not borders.
+        inputBg = scheme.surfaceContainerHigh,
         inputIconBg = scheme.surfaceContainerHighest,
-        inputBorder = scheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.55f),
+        inputIconBorder = Color.Transparent,
+        inputBorder = scheme.outlineVariant.copy(alpha = if (isDark) 0.28f else 0.32f),
         primaryText = scheme.onSurface,
         secondaryText = scheme.onSurfaceVariant,
         tertiaryText = scheme.outline,
         disabledText = scheme.onSurface.copy(alpha = 0.36f),
         userBubble = scheme.primaryContainer,
         onUserBubble = scheme.onPrimaryContainer,
-        toolBg = scheme.surfaceContainerLow,
-        toolBorder = scheme.outlineVariant.copy(alpha = 0.45f),
+        toolBg = scheme.surfaceContainer,
+        toolBorder = scheme.outlineVariant.copy(alpha = 0.30f),
         toolCapsuleBg = scheme.surfaceContainerHigh,
         separator = scheme.outlineVariant.copy(alpha = 0.5f),
         sendButton = scheme.primary,
@@ -165,6 +168,7 @@ fun expressiveChatPalette(scheme: ColorScheme, isDark: Boolean): ChatPalette {
         sheetHeaderBg = scheme.surfaceContainerLow,
         sheetHeaderBorder = scheme.outlineVariant.copy(alpha = 0.35f),
         fabAccent = scheme.primaryContainer,
+        inputShadow = Color.Transparent,
     )
 }
 

@@ -4,7 +4,10 @@ import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -29,9 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.openminis.app.ui.components.decorativePhase
-import com.openminis.app.ui.components.decorativePingPong
-import com.openminis.app.ui.components.rememberDecorativeTick
 
 // ============================================================================
 // Google Material 3 Expressive Color System
@@ -123,21 +123,44 @@ fun minisFabColor(): Color = MaterialTheme.colorScheme.primaryContainer
 // Material 3 Expressive Shape Architecture & Articulated Group Helpers
 // ============================================================================
 
+/**
+ * Full M3 Expressive corner scale (adds largeIncreased / extraLargeIncreased /
+ * extraExtraLarge). New UI should read `MaterialTheme.shapes.*` instead of
+ * hard-coding `RoundedCornerShape(N.dp)`.
+ */
 val ExpressiveShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(22.dp),
-    large = RoundedCornerShape(26.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+    largeIncreased = RoundedCornerShape(24.dp),
+    extraLargeIncreased = RoundedCornerShape(32.dp),
+    extraExtraLarge = RoundedCornerShape(48.dp),
 )
 
 object ExpressiveTokens {
-    val OuterGroupRadius = 26.dp
+    /** Outer corners of a segmented (articulated) group — M3E list group. */
+    val OuterGroupRadius = 24.dp
+    /** Inner corners between connected segments. */
     val InnerGroupRadius = 6.dp
-    val GroupItemGap = 3.dp
-    val BentoCornerRadius = 26.dp
-    val SheetTopRadius = 32.dp
+    /** Gap between connected segments. */
+    val GroupItemGap = 2.dp
+    val BentoCornerRadius = 28.dp
+    val SheetTopRadius = 28.dp
     val PillCornerRadius = 999.dp
+
+    // --- Chat layout tokens (shared by the redesigned chat surface) ---
+    /** Max readable width of the transcript & composer on wide windows. */
+    val ChatContentMaxWidth = 840.dp
+    /** Horizontal gutter of the transcript and the composer dock. */
+    val ChatGutter = 16.dp
+    /** Corner radius of the floating composer dock. */
+    val ComposerRadius = 28.dp
+    /** Corner radius of message bubbles / cards in the transcript. */
+    val BubbleRadius = 24.dp
+    /** Small "tail" corner of a message bubble. */
+    val BubbleTailRadius = 6.dp
 }
 
 /**
@@ -192,26 +215,38 @@ fun expressivePolygonShape(seed: Int): Shape {
 }
 
 /**
- * Material 3 Expressive loading indicator powered by [rememberDecorativeTick].
+ * Material 3 Expressive loading indicator.
  *
- * Renders both the breathingSunny badge and rotating arc inside a single isolated
- * GPU layer (`graphicsLayer()`) without `Outline.Generic` RenderNode clipping or
- * `SuspendAnimation` spring loops — zero per-frame recomposition, zero re-layout,
- * and complete immunity to OEM RenderThread / `ANIMATOR_DURATION_SCALE == 0f` hangs.
+ * Delegates to the official `androidx.compose.material3.LoadingIndicator` (the
+ * morphing-polygon M3 Expressive spinner). When the system animator duration
+ * scale is 0 ("Remove animations" / battery saver on some OEMs) infinite
+ * transitions would spin a frame loop for nothing, so we fall back to a static
+ * Sunny badge + arc drawn in a single GPU layer — the same zero-recomposition
+ * fallback the previous hand-rolled indicator used.
  */
 @Composable
 fun ExpressiveLoadingIndicator(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
 ) {
-    val tick = rememberDecorativeTick()
-    val containerTint = remember(color) { color.copy(alpha = 0.20f) }
-    var cachedSide = remember { floatArrayOf(-1f) }
-    var cachedPath = remember { arrayOf<androidx.compose.ui.graphics.Path?>(null) }
-    Canvas(
-        modifier = modifier.graphicsLayer(),
-    ) {
-        val nanos = tick.value
+    val context = LocalContext.current
+    val animationsDisabled = remember(context) {
+        runCatching {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+    if (!animationsDisabled) {
+        LoadingIndicator(modifier = modifier, color = color)
+        return
+    }
+    val containerTint = remember(color) { color.copy(alpha = 0.22f) }
+    val cachedSide = remember { floatArrayOf(-1f) }
+    val cachedPath = remember { arrayOf<androidx.compose.ui.graphics.Path?>(null) }
+    Canvas(modifier = modifier.graphicsLayer()) {
         val side = size.minDimension * 0.94f
         if (side > 1f) {
             if (cachedPath[0] == null || cachedSide[0] != side) {
@@ -220,32 +255,21 @@ fun ExpressiveLoadingIndicator(
             }
             val badgePath = cachedPath[0]
             if (badgePath != null && !badgePath.isEmpty) {
-                val badgePhase = decorativePhase(nanos, 2400)
-                val pulse = 0.88f + 0.12f * decorativePingPong(badgePhase * 2f)
-                val dx = (size.width - side) * 0.5f
-                val dy = (size.height - side) * 0.5f
                 withTransform({
-                    translate(left = dx, top = dy)
-                    scale(pulse, pulse, pivot = Offset(side * 0.5f, side * 0.5f))
-                    rotate(badgePhase * 360f, pivot = Offset(side * 0.5f, side * 0.5f))
-                }) {
-                    drawPath(path = badgePath, color = containerTint)
-                }
+                    translate(left = (size.width - side) * 0.5f, top = (size.height - side) * 0.5f)
+                }) { drawPath(path = badgePath, color = containerTint) }
             }
         }
         val arcSide = size.minDimension * 0.64f
         if (arcSide > 2f) {
             val strokePx = (size.minDimension * 0.14f).coerceIn(1.75.dp.toPx(), 3.5.dp.toPx())
             val arcDiameter = (arcSide - strokePx).coerceAtLeast(1f)
-            val left = (size.width - arcDiameter) * 0.5f
-            val top = (size.height - arcDiameter) * 0.5f
-            val spinAngle = decorativePhase(nanos, 900) * 360f
             drawArc(
                 color = color,
-                startAngle = spinAngle,
+                startAngle = -90f,
                 sweepAngle = 255f,
                 useCenter = false,
-                topLeft = Offset(left, top),
+                topLeft = Offset((size.width - arcDiameter) * 0.5f, (size.height - arcDiameter) * 0.5f),
                 size = Size(arcDiameter, arcDiameter),
                 style = Stroke(width = strokePx, cap = StrokeCap.Round),
             )
@@ -370,8 +394,9 @@ fun MinisTheme(
     val typography = scaledExpressiveTypography(fontScale)
     val chatPalette = expressiveChatPalette(colorScheme, darkTheme)
 
-    MaterialTheme(
+    MaterialExpressiveTheme(
         colorScheme = colorScheme,
+        motionScheme = MotionScheme.expressive(),
         shapes = ExpressiveShapes,
         typography = typography,
     ) {
@@ -385,24 +410,49 @@ private fun TextStyle.scale(factor: Float): TextStyle =
         lineHeight = lineHeight * factor,
     )
 
+/** M3 Expressive "emphasized" companion style: one weight step heavier. */
+private fun TextStyle.emphasized(): TextStyle {
+    val w = (fontWeight ?: FontWeight.Normal).weight
+    return copy(fontWeight = FontWeight((w + 200).coerceAtMost(900)))
+}
+
 private fun scaledExpressiveTypography(factor: Float): Typography {
-    val base = ExpressiveBaseTypography
-    if (factor == 1f) return base
+    val b = ExpressiveBaseTypography
+    val dl = b.displayLarge.scale(factor)
+    val dm = b.displayMedium.scale(factor)
+    val ds = b.displaySmall.scale(factor)
+    val hl = b.headlineLarge.scale(factor)
+    val hm = b.headlineMedium.scale(factor)
+    val hs = b.headlineSmall.scale(factor)
+    val tl = b.titleLarge.scale(factor)
+    val tm = b.titleMedium.scale(factor)
+    val ts = b.titleSmall.scale(factor)
+    val bl = b.bodyLarge.scale(factor)
+    val bm = b.bodyMedium.scale(factor)
+    val bs = b.bodySmall.scale(factor)
+    val ll = b.labelLarge.scale(factor)
+    val lm = b.labelMedium.scale(factor)
+    val ls = b.labelSmall.scale(factor)
     return Typography(
-        displayLarge = base.displayLarge.scale(factor),
-        displayMedium = base.displayMedium.scale(factor),
-        displaySmall = base.displaySmall.scale(factor),
-        headlineLarge = base.headlineLarge.scale(factor),
-        headlineMedium = base.headlineMedium.scale(factor),
-        headlineSmall = base.headlineSmall.scale(factor),
-        titleLarge = base.titleLarge.scale(factor),
-        titleMedium = base.titleMedium.scale(factor),
-        titleSmall = base.titleSmall.scale(factor),
-        bodyLarge = base.bodyLarge.scale(factor),
-        bodyMedium = base.bodyMedium.scale(factor),
-        bodySmall = base.bodySmall.scale(factor),
-        labelLarge = base.labelLarge.scale(factor),
-        labelMedium = base.labelMedium.scale(factor),
-        labelSmall = base.labelSmall.scale(factor),
+        displayLarge = dl, displayMedium = dm, displaySmall = ds,
+        headlineLarge = hl, headlineMedium = hm, headlineSmall = hs,
+        titleLarge = tl, titleMedium = tm, titleSmall = ts,
+        bodyLarge = bl, bodyMedium = bm, bodySmall = bs,
+        labelLarge = ll, labelMedium = lm, labelSmall = ls,
+        displayLargeEmphasized = dl.emphasized(),
+        displayMediumEmphasized = dm.emphasized(),
+        displaySmallEmphasized = ds.emphasized(),
+        headlineLargeEmphasized = hl.emphasized(),
+        headlineMediumEmphasized = hm.emphasized(),
+        headlineSmallEmphasized = hs.emphasized(),
+        titleLargeEmphasized = tl.emphasized(),
+        titleMediumEmphasized = tm.emphasized(),
+        titleSmallEmphasized = ts.emphasized(),
+        bodyLargeEmphasized = bl.emphasized(),
+        bodyMediumEmphasized = bm.emphasized(),
+        bodySmallEmphasized = bs.emphasized(),
+        labelLargeEmphasized = ll.emphasized(),
+        labelMediumEmphasized = lm.emphasized(),
+        labelSmallEmphasized = ls.emphasized(),
     )
 }

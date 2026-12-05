@@ -150,6 +150,12 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+        // [m3-expressive] Opt the whole module into the Material 3 (Expressive)
+        // experimental surface so components don't each need @OptIn.
+        freeCompilerArgs += listOf(
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
+        )
     }
 
     buildFeatures {
@@ -284,11 +290,14 @@ dependencies {
 
     val composeBom = platform("androidx.compose:compose-bom:2025.09.00")
     implementation(composeBom)
-    // Keep Material 3 aligned with compose-bom:2025.09.00 (1.3.2) so lifecycle (2.8.7),
-    // savedstate (1.2.1), activity-compose (1.9.3), and navigation-compose (2.8.5)
-    // share one binary-compatible owner & SavedState graph; Material 3 Expressive
-    // polygons come from standalone graphics-shapes:1.0.1 via ExpressivePolygons.kt.
-    implementation("androidx.compose.material3:material3")
+    // [m3-expressive] Material 3 Expressive (MaterialExpressiveTheme, MotionScheme
+    // .expressive(), LoadingIndicator, ButtonGroup, ToggleButton, FloatingToolbar,
+    // SplitButton, MaterialShapes...). 1.5.0-alpha18 is the newest Material 3 build
+    // that still targets compileSdk 35+/AGP 8.6+ (alpha19+ require compileSdk 37 &
+    // AGP 9.1). It lifts compose ui/foundation to 1.11.0-beta02, which in turn needs
+    // lifecycle 2.9.2 / savedstate 1.3.2 — lifecycle, activity-compose and
+    // navigation-compose below are bumped together so the owner graph stays aligned.
+    implementation("androidx.compose.material3:material3:1.5.0-alpha18")
     implementation("androidx.graphics:graphics-shapes:1.0.1")
     implementation("androidx.compose.material:material-icons-extended")
 
@@ -315,17 +324,17 @@ dependencies {
 
     // Core
     implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.2")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.2")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.2")
     // ProcessLifecycleOwner — used by XAIOAuthManager to detect Custom
     // Tab dismissal (T-xai-oauth-stop-resume port iOS d1dbdd5d).
-    implementation("androidx.lifecycle:lifecycle-process:2.8.7")
-    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-process:2.9.2")
+    implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     // Navigation
-    implementation("androidx.navigation:navigation-compose:2.8.5")
+    implementation("androidx.navigation:navigation-compose:2.9.6")
 
     // Room
     implementation("androidx.room:room-runtime:2.6.1")
