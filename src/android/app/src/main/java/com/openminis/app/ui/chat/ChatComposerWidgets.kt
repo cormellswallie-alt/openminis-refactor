@@ -892,7 +892,7 @@ internal fun FloatingToolStatusBar(
     val isRunning = block.toolStatus == ToolBlockStatus.RUNNING ||
         block.toolStatus == ToolBlockStatus.STREAMING ||
         block.toolStatus == ToolBlockStatus.PENDING
-    val toolAccent = toolAccentColor(block.toolName)
+    val toolAccent = expressiveToolAccent(block.toolName)
     val previewEnabled = LocalToolPreviewEnabled.current
 
     // iOS layout: ZStack(alignment: .bottomLeading)
@@ -928,9 +928,9 @@ internal fun FloatingToolStatusBar(
                 )
             } else {
                 val (icon, tint) = when {
-                    isDone -> Icons.Default.CheckCircle to ToolCheckColor
-                    isFailed -> Icons.Default.Error to ToolErrorColor
-                    isCancelled -> Icons.Default.Close to ToolCancelColor
+                    isDone -> Icons.Default.CheckCircle to MaterialTheme.colorScheme.primary
+                    isFailed -> Icons.Default.Error to MaterialTheme.colorScheme.error
+                    isCancelled -> Icons.Default.Close to MaterialTheme.colorScheme.outline
                     else -> Icons.Default.Build to MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
