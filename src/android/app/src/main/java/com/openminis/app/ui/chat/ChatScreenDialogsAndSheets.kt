@@ -252,6 +252,7 @@ internal fun ChatScreenSheetsAndOverlays(
     onEditProviderClick: (String) -> Unit,
 ) {
     val showTokenUsageSheetState = overlays.showTokenUsageSheetState
+    val showBackgroundSheetState = overlays.showBackgroundSheetState
     val showSkillsSheetState = overlays.showSkillsSheetState
     val showMcpsSheetState = overlays.showMcpsSheetState
     val showThinkingLevelSheetState = overlays.showThinkingLevelSheetState
@@ -263,6 +264,12 @@ internal fun ChatScreenSheetsAndOverlays(
     val previewImageGalleryState = overlays.previewImageGalleryState
     val previewVideoFileState = overlays.previewVideoFileState
     val webAppSheetTargetState = overlays.webAppSheetTargetState
+    if (showBackgroundSheetState.value) {
+        com.openminis.app.ui.settings.ChatBackgroundSheet(
+            onDismiss = { showBackgroundSheetState.value = false },
+        )
+    }
+
     if (showBrowserSheet) {
         BrowserSheet(
             tabPool = viewModel.browserTabPool,

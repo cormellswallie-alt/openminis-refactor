@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
@@ -28,6 +29,9 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.ui.text.style.TextOverflow
+import com.openminis.app.ui.components.MinisMenuDivider
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
@@ -83,6 +87,10 @@ internal fun ChatComposerActionBar(
     inputText: String,
     isStreaming: Boolean,
     messages: List<ChatMessage>,
+    modelId: String,
+    modelName: String,
+    providerType: String,
+    selectedGroupName: String,
     viewModel: ChatViewModel,
 ) {
 
@@ -109,6 +117,13 @@ internal fun ChatComposerActionBar(
             cameraPermissionLauncher = cameraPermissionLauncher,
             mediaPickerLauncher = mediaPickerLauncher,
             filePickerLauncher = filePickerLauncher,
+            modelId = modelId,
+            modelName = modelName,
+            providerType = providerType,
+            selectedGroupName = selectedGroupName,
+            viewModel = viewModel,
+            onOpenModelPicker = { overlays.showModelPickerState.value = true },
+            onOpenThinkingSheet = { overlays.showThinkingLevelSheetState.value = true },
         )
 
         Spacer(modifier = Modifier.width(8.dp))
@@ -237,7 +252,21 @@ private fun ComposerAttachButton(
     cameraPermissionLauncher: ActivityResultLauncher<String>,
     mediaPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>,
     filePickerLauncher: ActivityResultLauncher<Array<String>>,
+    modelId: String,
+    modelName: String,
+    providerType: String,
+    selectedGroupName: String,
+    viewModel: ChatViewModel,
+    onOpenModelPicker: () -> Unit,
+    onOpenThinkingSheet: () -> Unit,
 ) {
+    val thinkingLevel by viewModel.thinkingLevel.collectAsStateWithLifecycle()
+    val showThinkingItem = viewModel.availableThinkingLevels.isNotEmpty() &&
+        (thinkingLevel.isEnabled || viewModel.currentModelSupportsReasoning)
+    val modelLabel = modelName.ifBlank {
+        selectedGroupName.ifBlank { stringResource(R.string.chat_attach_switch_model) }
+    }
+
     Box {
         InputCircleButton(
             onClick = { onShowAttachMenuChange(true) },
@@ -289,6 +318,85 @@ private fun ComposerAttachButton(
                     filePickerLauncher.launch(arrayOf("*/*"))
                 },
             )
+            MinisMenuDivider()
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = modelLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                leadingIcon = {
+                    ModelVendorGlyph(
+                        modelId = modelId,
+                        modelDisplayName = modelName,
+                        providerType = providerType,
+                        size = 20.dp,
+                    )
+                },
+                trailingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    onShowAttachMenuChange(false)
+                    onOpenModelPicker()
+                },
+            )
+            if (showThinkingItem) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.chat_attach_thinking_level),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Lightbulb,
+                            contentDescription = null,
+                            tint = if (thinkingLevel.isEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    trailingIcon = {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (thinkingLevel.isEnabled) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                        ) {
+                            Text(
+                                text = thinkingLevel.localizedName(context),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (thinkingLevel.isEnabled) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    },
+                    onClick = {
+                        onShowAttachMenuChange(false)
+                        onOpenThinkingSheet()
+                    },
+                )
+            }
         }
     }
 }

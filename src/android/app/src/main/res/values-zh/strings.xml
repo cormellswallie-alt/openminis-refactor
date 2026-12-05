@@ -2256,4 +2256,13 @@
     <string name="chat_empty_setup_provider_hint">添加模型提供商即可开始对话</string>
     <string name="drawer_no_history_yet">暂无对话记录</string>
     <string name="onboarding_restore_backup">从备份恢复</string>
+    <string name="chat_attach_switch_model">切换模型</string>
+    <string name="chat_attach_thinking_level">深度思考</string>
+    <string name="appearance_chat_background">主界面背景图</string>
+    <string name="appearance_chat_bg_import">导入</string>
+    <string name="appearance_chat_bg_change">更换图片</string>
+    <string name="appearance_chat_bg_clear">移除</string>
+    <string name="appearance_chat_bg_opacity">透明度</string>
+    <string name="appearance_chat_bg_preview_user">你好</string>
+    <string name="appearance_chat_bg_preview_reply">你好！有什么需要我做的吗？</string>
 </resources>

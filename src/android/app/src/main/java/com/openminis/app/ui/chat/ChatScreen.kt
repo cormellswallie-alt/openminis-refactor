@@ -1,8 +1,10 @@
 package com.openminis.app.ui.chat
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
@@ -190,6 +192,7 @@ fun ChatScreen(
 
     // ─── Controllers, launchers, and side effects ───────────────────────
     val appearance = rememberChatAppearanceSettings(context)
+    val chatBgState = com.openminis.app.ui.settings.rememberChatBackgroundState(context)
     val mediaLaunchers = rememberChatMediaLaunchers(sessionId, context, viewModel)
     val scroll = rememberChatScrollController(sessionId, listState, messages, isStreaming, viewModel)
     val hasHardwareKeyboard = rememberHasHardwareKeyboard()
@@ -325,15 +328,27 @@ fun ChatScreen(
         },
         LocalMarkdownSessionId provides sessionId,
     ) {
-        Scaffold(
-            containerColor = ChatColors.background,
-            contentWindowInsets = WindowInsets(0),
-            topBar = {
-                ChatScreenTopBar(
-                    overlays = overlays,
-                    availableGroups = availableGroups,
-                    coroutineScope = coroutineScope,
-                    isStreaming = isStreaming,
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ChatColors.background),
+        ) {
+            if (chatBgState.hasImage) {
+                com.openminis.app.ui.settings.ChatBackgroundImageLayer(
+                    state = chatBgState,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Scaffold(
+                containerColor = if (chatBgState.hasImage) Color.Transparent else ChatColors.background,
+                contentWindowInsets = WindowInsets(0),
+                topBar = {
+                    ChatScreenTopBar(
+                        overlays = overlays,
+                        availableGroups = availableGroups,
+                        coroutineScope = coroutineScope,
+                        hasBackgroundImage = chatBgState.hasImage,
+                        isStreaming = isStreaming,
                     isTwoPane = isTwoPane,
                     mcpRepository = mcpRepository,
                     memoryRepository = memoryRepository,
@@ -433,23 +448,21 @@ fun ChatScreen(
                         composerState = composerState,
                         overlays = overlays,
                         attachments = attachments,
-                        availableGroups = availableGroups,
                         chatInputFontScale = appearance.chatInputFontScale,
                         contextUsage = contextUsage,
                         contextUsageHint = contextUsageHint,
                         coroutineScope = coroutineScope,
+                        hasBackgroundImage = chatBgState.hasImage,
                         inputText = inputText,
                         isStreaming = isStreaming,
                         messages = messages,
                         modelId = modelId,
                         modelName = modelName,
-                        modelPickerInteraction = modelPickerInteraction,
                         onEditProviderClick = onEditProviderClick,
                         onPreviewAttachment = onPreviewAttachment,
                         pastedTexts = pastedTexts,
                         providerRepository = providerRepository,
                         providerType = providerType,
-                        selectedGroupId = selectedGroupId,
                         selectedGroupName = selectedGroupName,
                         viewModel = viewModel,
                         voiceScreenItems = voiceScreenItems,
@@ -467,6 +480,7 @@ fun ChatScreen(
                     )
                 }
             }
+        }
         }
 
         ChatScreenSheetsAndOverlays(

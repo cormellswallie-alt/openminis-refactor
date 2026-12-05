@@ -5,7 +5,15 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.LocaleList
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -298,6 +306,9 @@ fun AppearanceScreen(
                 )
             }
         }
+
+        // -- Chat Background Image & Opacity --
+        ChatBackgroundSettingsCard(accentColor = tilePurple)
 
         // -- Launch Session (2x2 Expressive Bento Grid) --
         SettingsSection {
@@ -844,6 +855,189 @@ fun AppearanceScreen(
         }
 
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun ChatBackgroundSettingsCard(accentColor: Color) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val bgState = rememberChatBackgroundState(context)
+    var importing by remember { mutableStateOf(false) }
+
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            importing = true
+            scope.launch {
+                ChatBackgroundStore.importBackground(context, uri)
+                importing = false
+            }
+        }
+    }
+
+    SettingsSection {
+        SettingsRow(
+            icon = Icons.Outlined.Wallpaper,
+            iconColor = accentColor,
+            title = stringResource(R.string.appearance_chat_background),
+            onClick = if (!importing) {
+                {
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
+            } else null,
+            showChevron = !bgState.hasImage,
+            showDivider = false,
+            trailing = if (!bgState.hasImage) {
+                {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.appearance_chat_bg_import),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+            } else null,
+        )
+
+        if (bgState.hasImage) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Live preview showing the imported wallpaper at current opacity
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(164.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(ChatColors.background),
+                ) {
+                    ChatBackgroundImageLayer(
+                        state = bgState,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .clip(
+                                    RoundedCornerShape(
+                                        topStart = 18.dp,
+                                        topEnd = 18.dp,
+                                        bottomStart = 18.dp,
+                                        bottomEnd = 5.dp,
+                                    ),
+                                )
+                                .background(ChatColors.userBubble)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.appearance_chat_bg_preview_user),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ChatColors.onUserBubble,
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.appearance_chat_bg_preview_reply),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Opacity slider
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.appearance_chat_bg_opacity),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Text(
+                                text = "${(bgState.alpha * 100f).roundToInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                    Slider(
+                        value = bgState.alpha,
+                        onValueChange = { ChatBackgroundStore.setAlpha(context, it) },
+                        valueRange = 0.05f..1.0f,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                // Replace / Remove buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MinisTonalButton(
+                        onClick = {
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        enabled = !importing,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.appearance_chat_bg_change))
+                    }
+                    MinisTonalButton(
+                        onClick = { ChatBackgroundStore.clearBackground(context) },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(R.string.appearance_chat_bg_clear),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

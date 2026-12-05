@@ -38,6 +38,7 @@ internal class ChatScreenOverlayState {
     val showMcpsSheetState: MutableState<Boolean> = mutableStateOf(false)
     val showTokenUsageSheetState: MutableState<Boolean> = mutableStateOf(false)
     val showMoveSheetState: MutableState<Boolean> = mutableStateOf(false)
+    val showBackgroundSheetState: MutableState<Boolean> = mutableStateOf(false)
 
     // Confirmation dialogs
     val showClearChatDialogState: MutableState<Boolean> = mutableStateOf(false)

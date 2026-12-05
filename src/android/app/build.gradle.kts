@@ -41,8 +41,8 @@ android {
         applicationId = "com.openminis.next.m3e"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "2.0.0-next.6-m3e"
+        versionCode = 36
+        versionName = "2.0.0-next.7-m3e"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

@@ -38,6 +38,8 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -89,6 +91,7 @@ internal fun ChatScreenTopBar(
     overlays: ChatScreenOverlayState,
     availableGroups: List<ModelGroup>,
     coroutineScope: CoroutineScope,
+    hasBackgroundImage: Boolean,
     isStreaming: Boolean,
     isTwoPane: Boolean,
     mcpRepository: MCPRepository?,
@@ -209,6 +212,7 @@ internal fun ChatScreenTopBar(
                         onShowSkillsSheet = { showSkillsSheetState.value = true },
                         onShowMcpsSheet = { showMcpsSheetState.value = true },
                         onShowTokenUsageSheet = { showTokenUsageSheetState.value = true },
+                        onShowBackgroundSheet = { overlays.showBackgroundSheetState.value = true },
                         onShowEnhancedCacheDialog = { showEnhancedCacheDialogState.value = true },
                     )
                 }
@@ -216,8 +220,12 @@ internal fun ChatScreenTopBar(
         },
         windowInsets = WindowInsets.statusBars,
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = ChatColors.background,
-            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = if (hasBackgroundImage) Color.Transparent else ChatColors.background,
+            scrolledContainerColor = if (hasBackgroundImage) {
+                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
         ),
         expandedHeight = 58.dp,
     )
@@ -406,6 +414,7 @@ private fun ChatTopBarOverflowMenu(
     onShowSkillsSheet: () -> Unit,
     onShowMcpsSheet: () -> Unit,
     onShowTokenUsageSheet: () -> Unit,
+    onShowBackgroundSheet: () -> Unit,
     onShowEnhancedCacheDialog: () -> Unit,
 ) {
     MinisMenu(expanded = expanded, onDismissRequest = onDismiss) {
@@ -426,6 +435,14 @@ private fun ChatTopBarOverflowMenu(
                 coroutineScope.launch { onEditSessionLoaded(viewModel.loadSessionEntity()) }
             },
             leadingIcon = { MenuItemIcon(Icons.Outlined.Edit) },
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.appearance_chat_background)) },
+            onClick = {
+                onDismiss()
+                onShowBackgroundSheet()
+            },
+            leadingIcon = { MenuItemIcon(Icons.Outlined.Wallpaper) },
         )
         MinisMenuDivider()
         DropdownMenuItem(

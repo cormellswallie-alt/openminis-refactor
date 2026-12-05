@@ -75,23 +75,21 @@ internal fun ChatScreenComposer(
     composerState: ChatComposerState,
     overlays: ChatScreenOverlayState,
     attachments: List<InputAttachment>,
-    availableGroups: List<ModelGroup>,
     chatInputFontScale: Float,
     contextUsage: ContextUsage?,
     contextUsageHint: ContextUsageHint?,
     coroutineScope: CoroutineScope,
+    hasBackgroundImage: Boolean,
     inputText: String,
     isStreaming: Boolean,
     messages: List<ChatMessage>,
     modelId: String,
     modelName: String,
-    modelPickerInteraction: MutableInteractionSource,
     onEditProviderClick: (String) -> Unit,
     onPreviewAttachment: (FileItem) -> Unit,
     pastedTexts: List<PastedText>,
     providerRepository: ProviderRepository,
     providerType: String,
-    selectedGroupId: String?,
     selectedGroupName: String,
     viewModel: ChatViewModel,
     voiceScreenItems: VoiceScreenItemsHolder,
@@ -196,21 +194,6 @@ internal fun ChatScreenComposer(
         val deckShape = RoundedCornerShape(ExpressiveTokens.ComposerRadius)
         val showMoveCapsule by viewModel.hasInjectedShareContent.collectAsStateWithLifecycle()
 
-        ChatComposerModelStrip(
-            availableGroups = availableGroups,
-            modelId = modelId,
-            modelName = modelName,
-            providerType = providerType,
-            providerRepository = providerRepository,
-            selectedGroupId = selectedGroupId,
-            selectedGroupName = selectedGroupName,
-            modelPickerInteraction = modelPickerInteraction,
-            viewModel = viewModel,
-            onOpenModelPicker = { overlays.showModelPickerState.value = true },
-            onOpenThinkingSheet = { overlays.showThinkingLevelSheetState.value = true },
-            modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 6.dp),
-        )
-
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -232,7 +215,10 @@ internal fun ChatScreenComposer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(deckShape)
-                    .background(deckSurfaceColor)
+                    .background(
+                        if (hasBackgroundImage) deckSurfaceColor.copy(alpha = 0.88f)
+                        else deckSurfaceColor,
+                    )
                     .contextUsageGlow(
                         tier = contextUsage?.tier ?: ContextUsage.Tier.NORMAL,
                         cornerRadius = ExpressiveTokens.ComposerRadius,
@@ -293,6 +279,10 @@ internal fun ChatScreenComposer(
                     inputText = inputText,
                     isStreaming = isStreaming,
                     messages = messages,
+                    modelId = modelId,
+                    modelName = modelName,
+                    providerType = providerType,
+                    selectedGroupName = selectedGroupName,
                     viewModel = viewModel,
                 )
             }
