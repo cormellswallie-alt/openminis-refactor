@@ -154,7 +154,7 @@ fun SkillsManagementScreen(
             // (sort-key items with check marks, divider, direction toggle).
             Box {
                 var sortMenuExpanded by remember { mutableStateOf(false) }
-                IconButton(onClick = { sortMenuExpanded = true }) {
+                IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = { sortMenuExpanded = true }) {
                     Icon(
                         Icons.AutoMirrored.Filled.Sort,
                         contentDescription = stringResource(R.string.filebrowser_sort_by),
@@ -210,7 +210,7 @@ fun SkillsManagementScreen(
                     )
                 }
             }
-            IconButton(onClick = { showAddMenu = true }) {
+            IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = { showAddMenu = true }) {
                 Icon(Icons.Default.Add, contentDescription = stringResource(R.string.skill_add))
             }
         },
@@ -897,7 +897,7 @@ fun SkillDetailScreen(
                     is UpdateStatus.Done -> {
                         DetailDivider()
                         DetailRow {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(10.dp))
                             Text(stringResource(R.string.skill_detail_updated), style = MaterialTheme.typography.bodySmall, color = Color(0xFF10B981))
                         }

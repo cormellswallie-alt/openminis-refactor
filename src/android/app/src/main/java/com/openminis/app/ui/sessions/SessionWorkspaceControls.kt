@@ -124,7 +124,7 @@ internal fun ExpressiveWorkspaceDock(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    IconButton(onClick = onScheduledClick) {
+                    IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = onScheduledClick) {
                         if (scheduledTaskCount > 0) {
                             BadgedBox(badge = { Badge { Text("$scheduledTaskCount") } }) {
                                 Icon(
@@ -139,19 +139,19 @@ internal fun ExpressiveWorkspaceDock(
                             )
                         }
                     }
-                    IconButton(onClick = onTerminalClick) {
+                    IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = onTerminalClick) {
                         Icon(
                             Icons.Outlined.Terminal,
                             contentDescription = stringResource(R.string.sessionlist_shell_terminal),
                         )
                     }
-                    IconButton(onClick = onBrowserClick) {
+                    IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = onBrowserClick) {
                         Icon(
                             Icons.Outlined.Language,
                             contentDescription = stringResource(R.string.sessionlist_open_browser),
                         )
                     }
-                    IconButton(onClick = onSettingsClick) {
+                    IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = onSettingsClick) {
                         Icon(
                             Icons.Outlined.Settings,
                             contentDescription = stringResource(R.string.sessionlist_settings),

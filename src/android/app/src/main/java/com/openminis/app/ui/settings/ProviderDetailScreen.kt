@@ -178,7 +178,8 @@ fun ProviderDetailScreen(
         title = instance.label,
         onBack = onBack,
         actions = {
-            IconButton(onClick = {
+            IconButton(
+    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),onClick = {
                 AppLogger.info(TAG, "Export instance ${instance.id} (${instance.label})")
                 exportProviderInstance(exportContext, providerRepository, instance)
             }) {
@@ -1244,7 +1245,7 @@ private fun ApiKeyCredentialBlock(
                 PasswordVisualTransformation()
             },
             trailingIcon = {
-                IconButton(onClick = onToggleVisibility) {
+                IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = onToggleVisibility) {
                     Icon(
                         if (keyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                         contentDescription = if (keyVisible) "Hide" else "Show",
@@ -1291,7 +1292,7 @@ private fun ApiKeyCredentialBlock(
                     style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onToggleVisibility) {
+                IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = onToggleVisibility) {
                     Icon(
                         if (keyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                         contentDescription = if (keyVisible) "Hide" else "Show",

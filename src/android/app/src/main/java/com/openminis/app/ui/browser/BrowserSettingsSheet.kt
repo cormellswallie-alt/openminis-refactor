@@ -394,6 +394,7 @@ fun BrowserSettingsSheet(
                                     modifier = Modifier.weight(1f),
                                 )
                                 IconButton(
+                                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                                     onClick = {
                                         CookieManager.getInstance().setCookie(domain, "")
                                         CookieManager.getInstance().flush()

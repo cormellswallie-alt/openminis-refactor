@@ -489,7 +489,8 @@ private fun CompactSummarySheet(
         title = "Compact Summary",
         onDismiss = onDismiss,
         leadingAction = {
-            IconButton(onClick = {
+            IconButton(
+    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),onClick = {
                 clipboard.setText(androidx.compose.ui.text.AnnotatedString(summary))
                 copied = true
                 scope.launch {

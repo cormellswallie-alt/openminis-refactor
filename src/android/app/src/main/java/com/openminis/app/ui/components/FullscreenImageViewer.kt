@@ -241,6 +241,7 @@ fun FullscreenImageViewer(
                 modifier = Modifier.align(Alignment.TopEnd),
             ) {
                 IconButton(
+                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                     onClick = onDismiss,
                     modifier = Modifier
                         .statusBarsPadding()

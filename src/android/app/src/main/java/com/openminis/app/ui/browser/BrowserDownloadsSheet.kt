@@ -228,6 +228,7 @@ private fun DownloadRow(
         when (entry.state) {
             BrowserTabPool.DownloadState.DOWNLOADING -> {
                 IconButton(
+                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                     onClick = onCancel,
                     modifier = Modifier
                         .size(36.dp)
@@ -246,6 +247,7 @@ private fun DownloadRow(
             }
             BrowserTabPool.DownloadState.COMPLETED -> {
                 IconButton(
+                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                     onClick = onOpen,
                     modifier = Modifier
                         .size(36.dp)

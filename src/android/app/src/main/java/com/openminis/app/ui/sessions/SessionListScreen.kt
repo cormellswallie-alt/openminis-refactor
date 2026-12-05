@@ -594,6 +594,7 @@ fun SessionListScreen(
 
                             Box {
                                 IconButton(
+                                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                                     onClick = { showOverflowMenu = true },
                                     modifier = Modifier.size(40.dp),
                                     colors = IconButtonDefaults.iconButtonColors(

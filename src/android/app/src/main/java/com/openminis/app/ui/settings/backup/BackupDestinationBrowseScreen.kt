@@ -178,7 +178,7 @@ private fun PackageRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = onDelete) {
+            IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = onDelete) {
                 Icon(
                     Icons.Outlined.Delete,
                     contentDescription = stringResource(R.string.backup_dest_delete_confirm),

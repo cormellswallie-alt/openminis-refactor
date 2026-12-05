@@ -879,7 +879,7 @@ private fun StorageSessionSearchBar(
             modifier = Modifier.weight(1f),
             trailingIcon = if (query.isNotEmpty()) {
                 {
-                    androidx.compose.material3.IconButton(onClick = { onQueryChange("") }) {
+                    androidx.compose.material3.IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = { onQueryChange("") }) {
                         Icon(
                             Icons.Default.Close,
                             contentDescription = stringResource(R.string.common_clear),
@@ -890,7 +890,7 @@ private fun StorageSessionSearchBar(
             } else null,
         )
         Spacer(Modifier.width(6.dp))
-        androidx.compose.material3.TextButton(onClick = onToggleSort) {
+        androidx.compose.material3.TextButton(shapes = androidx.compose.material3.ButtonDefaults.shapes(), onClick = onToggleSort) {
             Icon(
                 Icons.Default.SwapVert,
                 contentDescription = null,

@@ -769,7 +769,7 @@ private fun PickerRow(
         label = { Text(title) },
         trailingIcon = if (onClear != null) {
             {
-                IconButton(onClick = onClear) {
+                IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = onClear) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(0.dp))
                     Text("✕", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

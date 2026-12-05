@@ -420,7 +420,7 @@ private fun BackupTab(
         CategorySwitchRow(
             title = stringResource(R.string.backup_encrypt_backup),
             icon = Icons.Outlined.Lock,
-            iconColor = Color(0xFF10B981),
+            iconColor = MaterialTheme.colorScheme.tertiary,
             checked = encrypt,
             onCheckedChange = { vm.setEncrypt(it) },
             enabled = !running,
@@ -456,6 +456,7 @@ private fun BackupTab(
                     },
                     trailingIcon = {
                         IconButton(
+                            shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                             onClick = { revealPassphrase = !revealPassphrase },
                             enabled = !running,
                         ) {
@@ -1045,7 +1046,7 @@ private fun RestoreTab(
                 serverDestinations.forEachIndexed { i, r ->
                     RestoreSourceRow(
                         icon = Icons.Outlined.Cloud,
-                        iconColor = Color(0xFF8B5CF6),
+                        iconColor = MaterialTheme.colorScheme.secondary,
                         label = r.name,
                         subtitle = stringResource(
                             R.string.backup_dest_row_subtitle,
@@ -1081,7 +1082,7 @@ private fun RestoreTab(
             )
             RestoreSourceRow(
                 icon = Icons.Outlined.Cloud,
-                iconColor = Color(0xFF8B5CF6),
+                iconColor = MaterialTheme.colorScheme.secondary,
                 label = stringResource(R.string.backup_choose_server),
                 enabled = !running,
                 // [T-android-restore-server-list] ALWAYS the same destination:
@@ -1198,6 +1199,7 @@ private fun RestoreTab(
                     },
                     trailingIcon = {
                         IconButton(
+                            shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                             onClick = { revealRestorePassphrase = !revealRestorePassphrase },
                             enabled = !running,
                         ) {
@@ -1384,7 +1386,7 @@ private fun DestinationsSection(
         // knew what either did.
         RestoreSourceRow(
             icon = Icons.Outlined.Add,
-            iconColor = Color(0xFF10B981),
+            iconColor = MaterialTheme.colorScheme.tertiary,
             label = stringResource(R.string.backup_manage_destinations),
             enabled = enabled,
             onClick = onManage,
@@ -2046,7 +2048,8 @@ private fun RestoreProgressSection(
             title = { Text(stringResource(R.string.restore_stop_title)) },
             text = { Text(stringResource(R.string.restore_stop_message)) },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(
+    shapes = androidx.compose.material3.ButtonDefaults.shapes(),onClick = {
                     confirmStop = false
                     vm.stopRunningRestore()
                 }) {
@@ -2058,7 +2061,7 @@ private fun RestoreProgressSection(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmStop = false }) {
+                TextButton(shapes = androidx.compose.material3.ButtonDefaults.shapes(), onClick = { confirmStop = false }) {
                     Text(stringResource(R.string.restore_stop_cancel))
                 }
             },

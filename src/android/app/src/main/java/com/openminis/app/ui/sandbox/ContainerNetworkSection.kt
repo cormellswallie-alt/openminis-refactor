@@ -119,6 +119,7 @@ internal fun ContainerNetworkSection() {
                 )
                 val normalizedDraft = parsed.servers.joinToString("\n")
                 Button(
+                    shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                     onClick = { persist(DnsMode.CUSTOM, draft, toast = true); draft = normalizedDraft },
                     enabled = parsed.isValid && normalizedDraft != savedServers,
                     modifier = Modifier.align(Alignment.End).padding(top = 4.dp),

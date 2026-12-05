@@ -414,6 +414,7 @@ private fun FileItemRow(
         // Delete button for non-directory items
         if (!item.isDirectory) {
             IconButton(
+                shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                 onClick = onDelete,
                 modifier = Modifier
                     .size(34.dp)

@@ -61,7 +61,7 @@ fun CopilotDisclaimerDialog(
             Icon(
                 Icons.Default.Warning,
                 contentDescription = null,
-                tint = Color(0xFFD97706),
+                tint = MaterialTheme.colorScheme.tertiary,
                 modifier = Modifier.size(36.dp),
             )
         },

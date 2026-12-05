@@ -139,6 +139,7 @@ fun BrowserSheet(
         onDismiss = onDismiss,
         leadingAction = {
             IconButton(
+                shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                 onClick = { showSettings = true },
                 modifier = Modifier
                     .size(38.dp)
@@ -170,6 +171,7 @@ fun BrowserSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
+                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                     onClick = { scope.launch { tabPool.newTabFromUI() } },
                     enabled = tabs.size < 3 && !isAgentBusy,
                     modifier = Modifier
@@ -218,6 +220,7 @@ fun BrowserSheet(
                     }
                 }
                 IconButton(
+                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                     onClick = { showHistory = true },
                     enabled = !isAgentBusy,
                     modifier = Modifier
@@ -287,6 +290,7 @@ fun BrowserSheet(
                     if (isLoading) {
                         Spacer(modifier = Modifier.width(4.dp))
                         IconButton(
+                            shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                             onClick = { selectedTab?.manager?.stopLoading() },
                             modifier = Modifier.size(28.dp),
                         ) {
@@ -513,6 +517,7 @@ private fun TabChip(
         if (showClose) {
             Spacer(Modifier.width(4.dp))
             IconButton(
+                shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                 onClick = onClose,
                 modifier = Modifier.size(16.dp),
             ) {
@@ -546,6 +551,7 @@ private fun ToolbarIcon(
         else -> MaterialTheme.colorScheme.onSurface
     }
     IconButton(
+        shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier

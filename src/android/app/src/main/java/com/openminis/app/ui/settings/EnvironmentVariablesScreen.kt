@@ -81,7 +81,7 @@ fun EnvironmentVariablesScreen(
         // T75-part1 moved Add off a FAB onto the top-bar action slot;
         // kept here for visual continuity.
         actions = {
-            IconButton(onClick = { showAddSheet = true }) {
+            IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = { showAddSheet = true }) {
                 Icon(Icons.Default.Add, contentDescription = stringResource(R.string.env_var_add))
             }
         },
@@ -149,7 +149,8 @@ fun EnvironmentVariablesScreen(
                         onClick = { editEntryId = entry.id },
                         trailing = {
                             Row {
-                                IconButton(onClick = {
+                                IconButton(
+    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),onClick = {
                                     visibleKeys.value = if (isVisible)
                                         visibleKeys.value - entry.key
                                     else
@@ -161,7 +162,8 @@ fun EnvironmentVariablesScreen(
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
-                                IconButton(onClick = {
+                                IconButton(
+    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),onClick = {
                                     val v = envVarRepository.getValue(entry.key) ?: ""
                                     clipboardManager.setText(AnnotatedString("${entry.key}=$v"))
                                 }) {
@@ -171,7 +173,7 @@ fun EnvironmentVariablesScreen(
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
-                                IconButton(onClick = { deleteEntryId = entry.id }) {
+                                IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = { deleteEntryId = entry.id }) {
                                     Icon(
                                         Icons.Default.Delete,
                                         contentDescription = stringResource(R.string.common_delete),

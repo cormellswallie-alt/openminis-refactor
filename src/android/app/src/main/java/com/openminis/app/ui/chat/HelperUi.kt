@@ -1407,7 +1407,8 @@ fun AgentTranscriptScreen(sessionId: String, onBack: () -> Unit) {
                 },
                 actions = {
                     if (isStreaming) {
-                        IconButton(onClick = {
+                        IconButton(
+    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),onClick = {
                             // [T-android-stop-sibling-subagent] Stop the whole
                             // fan-out this run belongs to, matching the card's
                             // Stop; a run with no delegating parent still stops

@@ -495,7 +495,7 @@ private fun PastedTextPreviewDialog(
                         .padding(top = 8.dp),
                     horizontalArrangement = Arrangement.End,
                 ) {
-                    TextButton(onClick = onDismiss) {
+                    TextButton(shapes = androidx.compose.material3.ButtonDefaults.shapes(), onClick = onDismiss) {
                         Text(stringResource(android.R.string.ok))
                     }
                 }

@@ -70,6 +70,7 @@ fun ExpressiveNavIconButton(
     contentDescription: String? = "Back",
 ) {
     IconButton(
+        shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
         onClick = onClick,
         modifier = modifier
             .padding(start = 6.dp)
@@ -115,6 +116,7 @@ fun ExpressiveTopBarActionButton(
         else -> MaterialTheme.colorScheme.onSurface
     }
     IconButton(
+        shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
@@ -259,7 +261,8 @@ fun SettingsScaffold(
                     )
                 }
                 useCollapsingHeader -> {
-                    MediumTopAppBar(
+                    // [m3-expressive] M3 Expressive flexible collapsing header.
+                    androidx.compose.material3.MediumFlexibleTopAppBar(
                         title = {
                             Text(
                                 title,

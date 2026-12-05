@@ -482,6 +482,7 @@ private fun PromptCard(prompt: String) {
                 modifier = Modifier.weight(1f),
             )
             IconButton(
+                shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                 onClick = { copy(context, prompt) },
                 modifier = Modifier
                     .size(34.dp)

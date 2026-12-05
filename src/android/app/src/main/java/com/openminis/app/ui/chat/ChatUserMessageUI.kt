@@ -248,6 +248,7 @@ internal fun UserMessageBubble(
                         }
                         if (isQueued && onWithdraw != null) {
                             IconButton(
+                                shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                                 onClick = onWithdraw,
                                 modifier = Modifier
                                     .size(40.dp)
@@ -552,6 +553,7 @@ private fun ImageGalleryDialog(
                 )
             }
             IconButton(
+                shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                 onClick = onDismiss,
                 modifier = Modifier
                     .align(Alignment.TopEnd)

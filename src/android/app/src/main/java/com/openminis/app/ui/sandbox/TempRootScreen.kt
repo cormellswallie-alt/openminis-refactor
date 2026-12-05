@@ -165,6 +165,7 @@ fun TempRootScreen(
         onBack = onBack,
         actions = {
             IconButton(
+                shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                 onClick = { rescanDiagnostics() },
                 enabled = !scanning,
             ) {
@@ -342,6 +343,7 @@ fun TempRootScreen(
                         horizontalArrangement = Arrangement.End,
                     ) {
                         OutlinedButton(
+                            shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                             onClick = { rescanDiagnostics() },
                             enabled = !scanning,
                         ) {
@@ -653,6 +655,7 @@ fun TempRootScreen(
                             )
                         }
                         Switch(
+                            thumbContent = com.openminis.app.ui.components.minisSwitchThumb(useMountMaster),
                             checked = useMountMaster,
                             onCheckedChange = { useMountMaster = it },
                         )
@@ -680,6 +683,7 @@ fun TempRootScreen(
                             )
                         }
                         Switch(
+                            thumbContent = com.openminis.app.ui.components.minisSwitchThumb(abstractSocket),
                             checked = abstractSocket,
                             onCheckedChange = { abstractSocket = it },
                         )
@@ -692,6 +696,7 @@ fun TempRootScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Button(
+                        shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                         onClick = {
                             if (busyBridge) return@Button
                             scope.launch {
@@ -748,6 +753,7 @@ fun TempRootScreen(
 
                     if (isBridgeConnected) {
                         OutlinedButton(
+                            shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                             onClick = {
                                 if (busyBridge) return@OutlinedButton
                                 scope.launch {
@@ -918,6 +924,7 @@ private fun NoMatchedTempRootCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Button(
+                shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                 onClick = onAskAiSearch,
                 modifier = Modifier.weight(1f),
             ) {
@@ -933,7 +940,7 @@ private fun NoMatchedTempRootCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            OutlinedButton(onClick = onOpenTracker) {
+            OutlinedButton(shapes = androidx.compose.material3.ButtonDefaults.shapes(), onClick = onOpenTracker) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                     contentDescription = null,
@@ -1060,6 +1067,7 @@ private fun MatchedProjectCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(
+                    shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                     onClick = onAskAi,
                     modifier = Modifier.weight(1f),
                 ) {
@@ -1076,7 +1084,7 @@ private fun MatchedProjectCard(
                     )
                 }
 
-                OutlinedButton(onClick = onOpenRepo) {
+                OutlinedButton(shapes = androidx.compose.material3.ButtonDefaults.shapes(), onClick = onOpenRepo) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                         contentDescription = null,

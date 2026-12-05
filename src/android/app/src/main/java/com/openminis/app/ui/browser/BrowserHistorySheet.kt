@@ -129,7 +129,7 @@ fun BrowserHistorySheet(
                 },
                 trailingIcon = if (searchQuery.isNotEmpty()) {
                     {
-                        IconButton(onClick = { searchQuery = "" }) {
+                        IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = { searchQuery = "" }) {
                             Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                     }

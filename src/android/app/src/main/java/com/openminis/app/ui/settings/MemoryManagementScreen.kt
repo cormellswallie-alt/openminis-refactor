@@ -248,7 +248,7 @@ private fun MemoryFileRow(
         // Android-convention equivalent; GLOBAL.md passes onDelete = null
         // and keeps its chevron-only layout.
         if (onDelete != null) {
-            IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+            IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = onDelete, modifier = Modifier.size(32.dp)) {
                 Icon(
                     Icons.Outlined.Delete,
                     contentDescription = stringResource(R.string.common_delete),

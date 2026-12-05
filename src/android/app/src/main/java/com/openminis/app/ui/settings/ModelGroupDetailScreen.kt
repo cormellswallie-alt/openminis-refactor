@@ -328,7 +328,8 @@ fun ModelGroupDetailScreen(
                                     )
                                 },
                                 trailingContent = {
-                                    IconButton(onClick = {
+                                    IconButton(
+    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),onClick = {
                                         val newIds = memberIds.toMutableList().apply { remove(entryId) }
                                         memberIds = newIds
                                         providerRepository.updateGroup(group.copy(memberEntryIds = newIds.toMutableList()))
@@ -376,6 +377,7 @@ fun ModelGroupDetailScreen(
                                 },
                                 leadingContent = {
                                     IconButton(
+                                        shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                                         modifier = Modifier.draggableHandle(),
                                         onClick = {},
                                     ) {
@@ -384,7 +386,7 @@ fun ModelGroupDetailScreen(
                                 },
                                 trailingContent = {
                                     Box {
-                                        IconButton(onClick = { showMenu = true }) {
+                                        IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = { showMenu = true }) {
                                             Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.model_group_detail_more_options))
                                         }
                                         com.openminis.app.ui.components.MinisMenu(
@@ -445,7 +447,7 @@ fun ModelGroupDetailScreen(
                             )
                         },
                         icon = Icons.Default.Psychology,
-                        iconColor = Color(0xFF8B5CF6),
+                        iconColor = MaterialTheme.colorScheme.secondary,
                         showDivider = reasoningEnabled,
                     )
                     if (reasoningEnabled) {
@@ -580,7 +582,7 @@ fun ModelGroupDetailScreen(
                             }
                         },
                         icon = Icons.Default.Memory,
-                        iconColor = Color(0xFF4F46E5),
+                        iconColor = MaterialTheme.colorScheme.primary,
                         showDivider = contextEnabled,
                     )
                     if (contextEnabled) {

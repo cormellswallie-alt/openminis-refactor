@@ -225,6 +225,7 @@ private fun CodeBlockView(block: MarkdownParser.Block.CodeBlock) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             IconButton(
+                shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                 onClick = {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newPlainText("code", block.code))

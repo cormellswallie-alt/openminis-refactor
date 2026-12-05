@@ -204,6 +204,7 @@ fun SubAgentsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                     // can neither move nor be displaced by the row below it.
                     if (roster.size > 1 && !def.isBuiltIn) {
                         IconButton(
+                            shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                             onClick = { move(repo, roster, i, i - 1); generation++ },
                             enabled = i > 1,
                         ) {
@@ -213,6 +214,7 @@ fun SubAgentsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                             )
                         }
                         IconButton(
+                            shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                             onClick = { move(repo, roster, i, i + 1); generation++ },
                             enabled = i < roster.lastIndex,
                         ) {
@@ -475,7 +477,7 @@ fun SubAgentDetailScreen(agentId: String, onBack: () -> Unit) {
                     persist()
                 },
                 icon = Icons.Default.Psychology,
-                iconColor = Color(0xFF8B5CF6),
+                iconColor = MaterialTheme.colorScheme.secondary,
                 showDivider = on,
             )
             if (on) {

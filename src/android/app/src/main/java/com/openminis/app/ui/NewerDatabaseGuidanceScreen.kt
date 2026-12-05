@@ -70,7 +70,7 @@ fun NewerDatabaseGuidanceScreen(onExit: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
-                    Button(onClick = onExit, modifier = Modifier.fillMaxWidth()) {
+                    Button(shapes = androidx.compose.material3.ButtonDefaults.shapes(), onClick = onExit, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.newer_db_exit))
                     }
                 }

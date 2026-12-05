@@ -551,7 +551,7 @@ private fun ColumnScope.ApiKeyConfigSection(
                 singleLine = true,
                 visualTransformation = if (showApiKeyPlaintext) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
-                    IconButton(onClick = { showApiKeyPlaintext = !showApiKeyPlaintext }) {
+                    IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = { showApiKeyPlaintext = !showApiKeyPlaintext }) {
                         Icon(
                             if (showApiKeyPlaintext) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                             contentDescription = if (showApiKeyPlaintext) "Hide" else "Show",
@@ -796,7 +796,7 @@ private fun ColumnScope.OAuthConfigSection(
                     Icon(
                         Icons.Default.CheckCircle,
                         contentDescription = null,
-                        tint = Color(0xFF10B981),
+                        tint = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.size(20.dp),
                     )
                     Spacer(Modifier.width(8.dp))

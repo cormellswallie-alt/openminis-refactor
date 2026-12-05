@@ -307,8 +307,8 @@ internal fun SessionExportSummaryDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onShare) { Text(stringResource(R.string.common_share)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+        confirmButton = { TextButton(shapes = androidx.compose.material3.ButtonDefaults.shapes(), onClick = onShare) { Text(stringResource(R.string.common_share)) } },
+        dismissButton = { TextButton(shapes = androidx.compose.material3.ButtonDefaults.shapes(), onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
     )
 }
 

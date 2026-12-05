@@ -245,6 +245,7 @@ fun RootSandboxStatusCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedButton(
+                    shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                     onClick = {
                         if (!probing) {
                             probing = true
@@ -274,6 +275,7 @@ fun RootSandboxStatusCard(
                 }
 
                 Button(
+                    shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                     onClick = onOpenPacketCapture,
                     modifier = Modifier.weight(1f),
                 ) {
@@ -292,6 +294,7 @@ fun RootSandboxStatusCard(
             }
 
             OutlinedButton(
+                shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                 onClick = onOpenTempRoot,
                 modifier = Modifier.fillMaxWidth(),
             ) {

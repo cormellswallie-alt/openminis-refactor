@@ -494,6 +494,7 @@ private fun NoConversationSelected(
                     contentAlignment = Alignment.Center,
                 ) {
                     IconButton(
+                        shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                         onClick = onToggleSidebar,
                         modifier = Modifier.size(40.dp),
                         colors = IconButtonDefaults.iconButtonColors(

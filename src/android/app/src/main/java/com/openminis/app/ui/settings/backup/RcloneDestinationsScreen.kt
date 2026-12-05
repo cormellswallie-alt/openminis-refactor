@@ -499,7 +499,7 @@ internal fun FolderBrowser(vm: RcloneDestinationsViewModel, onSaved: (String) ->
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
-            IconButton(onClick = { showNewFolder = true }, enabled = !busy) {
+            IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = { showNewFolder = true }, enabled = !busy) {
                 Icon(
                     Icons.Outlined.CreateNewFolder,
                     contentDescription = stringResource(R.string.backup_dest_new_folder),

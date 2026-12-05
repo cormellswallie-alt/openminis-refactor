@@ -121,6 +121,7 @@ fun SessionMemorySheet(
         leadingAction = if (mode != MemorySheetMode.List) {
             {
                 IconButton(
+                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                     onClick = {
                         if (isEditing) {
                             // Cancel edit, stay on detail.
@@ -286,6 +287,7 @@ private fun DetailToolbar(
     ) {
         if (showEdit) {
             IconButton(
+                shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                 onClick = onEdit,
                 modifier = Modifier
                     .size(38.dp)
@@ -309,6 +311,7 @@ private fun DetailToolbar(
         }
         if (showRevoke) {
             IconButton(
+                shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                 onClick = onRevoke,
                 modifier = Modifier
                     .size(38.dp)

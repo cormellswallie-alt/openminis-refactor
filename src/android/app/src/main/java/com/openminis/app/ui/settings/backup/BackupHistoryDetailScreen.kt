@@ -99,7 +99,7 @@ fun BackupHistoryDetailScreen(
         title = formatTimestamp(record.startedAt),
         onBack = onBack,
         actions = {
-            IconButton(onClick = { confirmRemove = true }) {
+            IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = { confirmRemove = true }) {
                 Icon(
                     Icons.Outlined.Delete,
                     contentDescription = stringResource(R.string.backup_history_remove),

@@ -592,6 +592,7 @@ fun PacketCaptureScreen(
 
             SettingsCardBlock {
                 FilledTonalButton(
+                    shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                     onClick = {
                         val committed = buildSettingsFromInputs()
                         ifaceInput = committed.defaultInterface
@@ -813,6 +814,7 @@ private fun LiveRuntimeStatusBlock(
         if (anyCaptureRunning) {
             Spacer(modifier = Modifier.height(10.dp))
             Button(
+                shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                 onClick = onStopAndClean,
                 enabled = !busyStop,
                 modifier = Modifier.fillMaxWidth(),
@@ -842,6 +844,7 @@ private fun LiveRuntimeStatusBlock(
 
         // Prominent CTA button: Launch AI Capture in Chat
         Button(
+            shapes = androidx.compose.material3.ButtonDefaults.shapes(),
             onClick = onLaunchAiChat,
             enabled = toolEnabled,
             modifier = Modifier.fillMaxWidth(),
@@ -936,6 +939,7 @@ private fun SystemCaManagementBlock(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             FilledTonalButton(
+                shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                 onClick = onInstall,
                 enabled = rootActive && !busy,
                 modifier = Modifier.weight(1f),
@@ -950,6 +954,7 @@ private fun SystemCaManagementBlock(
             }
 
             OutlinedButton(
+                shapes = androidx.compose.material3.ButtonDefaults.shapes(),
                 onClick = onUninstall,
                 enabled = rootActive && !busy && caStatus.installedInSystem,
                 modifier = Modifier.weight(1f),

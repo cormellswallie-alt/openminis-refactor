@@ -284,6 +284,7 @@ internal fun AskUserToolCard(
 
                 if (isLiveInteractive && draftState != null) {
                     IconButton(
+                        shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                         onClick = { showFullSheet = true },
                         modifier = Modifier.size(34.dp),
                         colors = IconButtonDefaults.iconButtonColors(
@@ -763,6 +764,7 @@ private fun QuestionnaireModalSheet(
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(
+                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                     onClick = onDismiss,
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,

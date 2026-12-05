@@ -235,7 +235,7 @@ private fun GoalHistorySheet(
                     modifier = Modifier.weight(1f),
                 )
                 if (goals.any { it.isActive }) {
-                    TextButton(onClick = onCancelActive) {
+                    TextButton(shapes = androidx.compose.material3.ButtonDefaults.shapes(), onClick = onCancelActive) {
                         Text(
                             text = stringResource(R.string.chat_goal_cancel_button),
                             color = MaterialTheme.colorScheme.error,

@@ -119,6 +119,7 @@ fun StandardChatSheetHeader(
         )
         Spacer(modifier = Modifier.weight(1f))
         IconButton(
+            shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
             onClick = onDismiss,
             modifier = Modifier.size(38.dp),
             colors = IconButtonDefaults.iconButtonColors(

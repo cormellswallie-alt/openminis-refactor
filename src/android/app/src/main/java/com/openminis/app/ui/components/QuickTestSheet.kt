@@ -190,6 +190,7 @@ fun QuickTestSheet(
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(
+                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                     onClick = { runAll(scope, context, entry, providerRepository, runs) },
                     enabled = !isRunning,
                     modifier = Modifier
@@ -419,7 +420,7 @@ private fun AudioReplyContent(data: ByteArray) {
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { if (!isPlaying) play() }) {
+        IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = { if (!isPlaying) play() }) {
             Icon(
                 if (isPlaying) Icons.Outlined.GraphicEq else Icons.Filled.PlayArrow,
                 contentDescription = stringResource(

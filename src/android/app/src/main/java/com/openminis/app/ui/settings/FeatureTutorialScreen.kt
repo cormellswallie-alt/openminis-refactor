@@ -116,7 +116,7 @@ fun FeatureTutorialScreen(
                 },
                 trailingIcon = if (searchQuery.isNotEmpty()) {
                     {
-                        IconButton(onClick = { searchQuery = "" }) {
+                        IconButton(shapes = androidx.compose.material3.IconButtonDefaults.shapes(), onClick = { searchQuery = "" }) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = stringResource(R.string.common_clear),

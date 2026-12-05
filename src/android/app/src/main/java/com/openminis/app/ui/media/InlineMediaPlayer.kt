@@ -152,6 +152,7 @@ fun InlineAudioPlayer(
                 ) {
                     // Play/Pause button
                     IconButton(
+                        shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                         onClick = {
                             if (isPlaying) {
                                 mediaPlayer.pause()
@@ -198,6 +199,7 @@ fun InlineAudioPlayer(
                     if (isPlaying) {
                         Spacer(Modifier.width(8.dp))
                         IconButton(
+                            shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                             onClick = {
                                 mediaPlayer.seekTo(0)
                                 mediaPlayer.pause()
@@ -524,6 +526,7 @@ private fun FullscreenVideoContent(file: File, onDismiss: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
+                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                     onClick = {
                         val v = videoView ?: return@IconButton
                         try {

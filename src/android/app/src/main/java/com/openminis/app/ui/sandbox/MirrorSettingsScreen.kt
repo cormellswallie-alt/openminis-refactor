@@ -498,7 +498,7 @@ fun MirrorsSectionView(onNavigate: (MirrorCategory) -> Unit) {
     ListItem(
         headlineContent = { Text(if (vm.isTesting) stringResource(R.string.mirror_test_speed_testing) else stringResource(R.string.mirror_detect_fast_label)) },
         leadingContent = {
-            CircleIconBadge(icon = Icons.Filled.Bolt, tint = Color(0xFFD97706))
+            CircleIconBadge(icon = Icons.Filled.Bolt, tint = MaterialTheme.colorScheme.tertiary)
         },
         modifier = Modifier
             .fillMaxWidth()
@@ -727,7 +727,7 @@ fun MirrorCategoryDetailScreen(
             ListItem(
                 headlineContent = { Text(if (vm.isTesting) stringResource(R.string.mirror_test_speed_testing) else stringResource(R.string.mirror_test_speed_label)) },
                 leadingContent = {
-                    CircleIconBadge(icon = Icons.Filled.Bolt, tint = Color(0xFFD97706))
+                    CircleIconBadge(icon = Icons.Filled.Bolt, tint = MaterialTheme.colorScheme.tertiary)
                 },
                 modifier = Modifier
                     .fillMaxWidth()

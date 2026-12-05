@@ -1,5 +1,6 @@
 package com.openminis.app.ui.settings.backup
 
+import androidx.compose.material3.MaterialTheme
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
@@ -92,7 +93,7 @@ internal fun ChatImportSection(enabled: Boolean = true) {
     ) {
         RestoreSourceRow(
             icon = Icons.Outlined.Forum,
-            iconColor = Color(0xFF10B981),
+            iconColor = MaterialTheme.colorScheme.tertiary,
             label = if (running) progressText ?: readingText else stringResource(R.string.chat_import_row),
             enabled = enabled && !running,
             onClick = {
@@ -123,7 +124,7 @@ internal fun ChatImportSection(enabled: Boolean = true) {
             title = { Text(resultTitle ?: "") },
             text = { Text(resultBody ?: "") },
             confirmButton = {
-                TextButton(onClick = { resultTitle = null; resultBody = null }) {
+                TextButton(shapes = androidx.compose.material3.ButtonDefaults.shapes(), onClick = { resultTitle = null; resultBody = null }) {
                     Text(stringResource(R.string.chat_import_ok))
                 }
             },

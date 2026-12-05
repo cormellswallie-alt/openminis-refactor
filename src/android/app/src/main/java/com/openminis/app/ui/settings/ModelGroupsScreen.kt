@@ -739,6 +739,7 @@ private fun AgentLoopRow(
         // IconButton is Compose's clickable container and consumes pointer
         // events, letting the dragHandleModifier route gestures correctly.
         IconButton(
+            shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
             onClick = {},
             modifier = dragHandleModifier.size(36.dp),
         ) {
@@ -771,6 +772,7 @@ private fun AgentLoopRow(
             }
         }
         IconButton(
+            shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
             onClick = onRemove,
             modifier = Modifier.size(36.dp),
         ) {
@@ -968,6 +970,7 @@ private fun GroupRow(
             // a bare Icon has no pointer consumer, so draggableHandle() would
             // never receive ACTION_DOWN/MOVE.
             IconButton(
+                shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                 onClick = {},
                 modifier = dragHandleModifier.size(36.dp),
             ) {
