@@ -1,5 +1,10 @@
 package com.openminis.app.ui.chat
 
+import com.openminis.app.ui.theme.ExpressiveTokens
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
 import android.content.Context
 import android.graphics.Paint
 import androidx.activity.result.ActivityResultLauncher
@@ -131,7 +136,7 @@ internal fun ChatScreenComposer(
             .onGloballyPositioned { composerWidthPx = it.size.width }
             .navigationBarsPadding()
             .padding(horizontal = 12.dp)
-            .padding(top = 2.dp, bottom = 8.dp),
+            .padding(top = 4.dp, bottom = 10.dp),
     ) {
         val showSlashMenu by viewModel.showSlashMenu.collectAsStateWithLifecycle()
         val slashFilter by viewModel.slashFilter.collectAsStateWithLifecycle()
@@ -162,27 +167,20 @@ internal fun ChatScreenComposer(
             onInputFieldValueChange = { inputFieldValue = it },
         )
 
-        val deckSurfaceColor = if (ChatColors.isDark) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLowest
-        }
-        val deckBorderColor = if (inputFocused) {
-            MaterialTheme.colorScheme.primary.copy(alpha = if (ChatColors.isDark) 0.50f else 0.42f)
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (ChatColors.isDark) 0.42f else 0.58f)
-        }
-        val inputBgArgb = deckSurfaceColor.toArgb()
-        val shadowPaint = remember(inputBgArgb) {
-            Paint().apply {
-                color = inputBgArgb
-                isAntiAlias = true
-            }
-        }
+        // [m3-expressive] The composer is a tonal surface: hierarchy comes from the
+        // container tone + the 28dp expressive shape, not from a hand-drawn
+        // nativeCanvas shadow + outline. Focus deepens the tone one step.
+        val deckSurfaceColor by animateColorAsState(
+            targetValue = if (inputFocused) {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+            label = "composerDeckTone",
+        )
+        val deckShape = RoundedCornerShape(ExpressiveTokens.ComposerRadius)
         val showMoveCapsule by viewModel.hasInjectedShareContent.collectAsStateWithLifecycle()
-        val pendingToolSteers by viewModel.pendingToolSteers.collectAsStateWithLifecycle()
-        val activeGoal by viewModel.activeGoal.collectAsStateWithLifecycle()
-        val goalHistory by viewModel.goalHistory.collectAsStateWithLifecycle()
 
         Box(
             modifier = Modifier
@@ -204,14 +202,11 @@ internal fun ChatScreenComposer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .composerDeckSurface(
-                        shadowPaint = shadowPaint,
-                        deckBorderColor = deckBorderColor,
-                        inputFocused = inputFocused,
-                    )
+                    .clip(deckShape)
+                    .background(deckSurfaceColor)
                     .contextUsageGlow(
                         tier = contextUsage?.tier ?: ContextUsage.Tier.NORMAL,
-                        cornerRadius = 28.dp,
+                        cornerRadius = ExpressiveTokens.ComposerRadius,
                         animate = !animationsDisabled(context),
                     )
                     .padding(top = if (attachments.isNotEmpty()) 10.dp else 6.dp),
@@ -221,26 +216,8 @@ internal fun ChatScreenComposer(
                     onClick = { showMoveSheet = true },
                 )
 
-                ComposerGoalBanner(
-                    activeGoal = activeGoal,
-                    goalHistory = goalHistory,
-                    onCancelGoal = { viewModel.cancelActiveGoal() },
-                )
-
-                ComposerPlanModeBanner(
-                    visible = executionMode.isReadOnly,
-                    isStreaming = isStreaming,
-                    onApproveAndExecute = { viewModel.approvePlanAndExecute() },
-                    onExitPlanMode = { viewModel.togglePlanMode() },
-                )
-
-                ComposerSteeringTray(
-                    enabled = steeringModeEnabled,
-                    isStreaming = isStreaming,
-                    pendingSteers = pendingToolSteers,
-                    onRemoveNote = { viewModel.removePendingToolSteer(it) },
-                    onDisableMode = { viewModel.setSteeringModeEnabled(false) },
-                )
+                // Goal / plan-approval / steering-queue banners moved out of the
+                // composer into the unified ChatStatusDeck (see ChatStatusDeck.kt).
 
                 PastedTextChipsRow(
                     pastedTexts = pastedTexts,
@@ -317,33 +294,6 @@ internal fun ChatScreenComposer(
             isEnqueue = isStreaming,
         )
     }
-}
-
-private fun Modifier.composerDeckSurface(
-    shadowPaint: Paint,
-    deckBorderColor: Color,
-    inputFocused: Boolean,
-): Modifier = drawBehind {
-    val radiusPx = 28.dp.toPx()
-    val canvas = drawContext.canvas.nativeCanvas
-    // Pass 1: subtle ambient halo; Pass 2: soft downward spot shadow.
-    shadowPaint.setShadowLayer(6.dp.toPx(), 0f, 0f, android.graphics.Color.argb(18, 0, 0, 0))
-    canvas.drawRoundRect(0f, 0f, size.width, size.height, radiusPx, radiusPx, shadowPaint)
-    shadowPaint.setShadowLayer(12.dp.toPx(), 0f, 4.dp.toPx(), android.graphics.Color.argb(24, 0, 0, 0))
-    canvas.drawRoundRect(0f, 0f, size.width, size.height, radiusPx, radiusPx, shadowPaint)
-
-    val strokePx = (if (inputFocused) 1.25.dp else 1.dp).toPx()
-    val half = strokePx * 0.5f
-    drawRoundRect(
-        color = deckBorderColor,
-        topLeft = Offset(half, half),
-        size = Size(
-            (size.width - strokePx).coerceAtLeast(0f),
-            (size.height - strokePx).coerceAtLeast(0f),
-        ),
-        cornerRadius = CornerRadius(radiusPx, radiusPx),
-        style = Stroke(width = strokePx),
-    )
 }
 
 @Composable

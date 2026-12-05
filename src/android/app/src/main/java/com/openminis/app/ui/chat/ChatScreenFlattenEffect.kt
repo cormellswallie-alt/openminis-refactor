@@ -125,8 +125,11 @@ internal fun rememberBottomReserveForFloatingTools(
         }
     }
 
-    // 65dp thumbnailHeight + 14dp buffer; 20dp gap above composer when no tool bar is shown.
-    val bottomReserve = if (hasFloatingTools) 65.dp + 14.dp else 20.dp
+    // [m3-expressive] The live tool bar no longer floats over the transcript — it is
+    // laid out in ChatStatusDeck *below* the list — so the list only needs a small
+    // breathing gap. `hasFloatingTools` is still observed so the reserve-change
+    // follow logic below keeps pinning to bottom when the deck appears.
+    val bottomReserve = if (hasFloatingTools) 12.dp else 16.dp
 
     LaunchedEffect(bottomReserve) {
         val lastAppend = scroll.lastUserAppendMsState.value

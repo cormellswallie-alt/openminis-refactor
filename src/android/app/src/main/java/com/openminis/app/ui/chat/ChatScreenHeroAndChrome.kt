@@ -396,18 +396,28 @@ internal fun EmptyChatExpressiveHero(
         modifier = modifier,
     ) {
         Box(contentAlignment = Alignment.Center) {
+            // [m3-expressive] Layered polygon hero: soft tertiary Cookie12 halo,
+            // primaryContainer Clover ring, bold primary Sunny core.
             Box(
                 modifier = Modifier
-                    .size(92.dp)
+                    .size(132.dp)
                     .background(
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
                         MaterialShapes.Cookie12Sided.toShape(),
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .size(100.dp)
+                    .background(
+                        MaterialTheme.colorScheme.primaryContainer,
+                        MaterialShapes.Clover4Leaf.toShape(),
                     ),
             )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(58.dp)
+                    .size(64.dp)
                     .background(MaterialTheme.colorScheme.primary, MaterialShapes.Sunny.toShape()),
             ) {
                 Icon(
@@ -421,7 +431,7 @@ internal fun EmptyChatExpressiveHero(
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = heroName,
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.headlineLargeEmphasized,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

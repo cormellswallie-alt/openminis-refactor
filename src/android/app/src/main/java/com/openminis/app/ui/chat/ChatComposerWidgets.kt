@@ -915,13 +915,9 @@ internal fun FloatingToolStatusBar(
                 .fillMaxWidth()
                 .height(barHeight)
                 .align(Alignment.BottomCenter)
-                .shadow(
-                    elevation = 10.dp,
-                    shape = RoundedCornerShape(19.dp),
-                    ambientColor = Color.Black.copy(alpha = 0.08f),
-                    spotColor = Color.Black.copy(alpha = 0.14f),
-                )
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(19.dp))
+                // [m3-expressive] Laid out in ChatStatusDeck (no longer floating over
+                // the transcript): tonal card, no drop shadow.
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.large)
                 .padding(start = barStartPadding, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

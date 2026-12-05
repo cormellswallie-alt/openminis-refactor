@@ -96,7 +96,7 @@ internal fun LiveStepChecklistBanner(
             animationSpec = tween(durationMillis = 260),
             label = "stepChecklistProgress",
         )
-        val shape = RoundedCornerShape(18.dp)
+        val shape = MaterialTheme.shapes.large
         val headerTitle = when {
             current.isAllSucceeded -> stringResource(R.string.steps_banner_all_done, current.totalCount)
             current.activeStepTitle != null -> current.activeStepTitle!!
@@ -111,17 +111,11 @@ internal fun LiveStepChecklistBanner(
 
         Column(
             modifier = Modifier
+                // [m3-expressive] Lives in the unified ChatStatusDeck above the composer:
+                // tonal container, no outline.
                 .fillMaxWidth()
-                .wrapContentWidth(Alignment.CenterHorizontally)
-                .widthIn(max = CHAT_MAX_CONTENT_WIDTH)
-                .padding(horizontal = 12.dp, vertical = 4.dp)
                 .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                    shape = shape,
-                ),
+                .background(MaterialTheme.colorScheme.surfaceContainer),
         ) {
             Row(
                 modifier = Modifier

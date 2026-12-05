@@ -128,8 +128,6 @@ fun ChatScreen(
     val showMemorySheet by viewModel.showMemorySheet.collectAsStateWithLifecycle()
     val memoryToolRecords by viewModel.memoryToolRecords.collectAsStateWithLifecycle()
     val pendingQuestionnaire by viewModel.pendingQuestionnaire.collectAsStateWithLifecycle()
-    val activeStepChecklist by viewModel.activeStepChecklist.collectAsStateWithLifecycle()
-    val stepChecklistDismissed by viewModel.stepChecklistDismissed.collectAsStateWithLifecycle()
     val inputText by viewModel.inputText.collectAsStateWithLifecycle()
 
     // ─── Local UI & overlay state ───────────────────────────────────────
@@ -367,15 +365,16 @@ fun ChatScreen(
                         }
                     }
 
-                    LiveStepChecklistBanner(
-                        checklist = activeStepChecklist,
-                        dismissed = stepChecklistDismissed,
-                        isStreaming = isStreaming,
-                        onDismiss = { viewModel.dismissStepChecklist() },
-                    )
+                    // [m3-expressive] New chat structure:
+                    //   TopAppBar
+                    //   ├─ transcript (weight 1f; nothing overlays it any more)
+                    //   ├─ ChatStatusDeck (tools · checklist · goal · plan · steering)
+                    //   └─ composer
+                    val lastToolBlocks = rememberLiveToolBlocks(sessionId, messages, viewModel)
 
                     ChatTranscriptRegion(
                         modifier = Modifier.weight(1f),
+                        lastToolBlocks = lastToolBlocks,
                         sessionId = sessionId,
                         chatPaneWidthPx = chatPaneWidthPx,
                         messages = messages,
@@ -400,6 +399,14 @@ fun ChatScreen(
                         onOpenAgentTranscript = onOpenAgentTranscript,
                         onPreviewAttachment = onPreviewAttachment,
                         onEditProviderClick = onEditProviderClick,
+                    )
+
+                    ChatStatusDeck(
+                        viewModel = viewModel,
+                        isStreaming = isStreaming,
+                        lastToolBlocks = lastToolBlocks,
+                        onOpenTerminalWithCommand = onOpenTerminalWithCommand,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
                     )
 
                     ChatScreenComposer(
@@ -466,7 +473,6 @@ fun ChatScreen(
                         onNewChat = onNewChat,
                     )
                 }
-                ChatTopGradientFade()
             }
         }
 
@@ -508,6 +514,7 @@ fun ChatScreen(
 @Composable
 private fun ChatTranscriptRegion(
     modifier: Modifier,
+    lastToolBlocks: List<AssistantBlock>,
     sessionId: String,
     chatPaneWidthPx: Int,
     messages: List<ChatMessage>,
@@ -536,7 +543,6 @@ private fun ChatTranscriptRegion(
     val context = LocalContext.current
 
     Box(modifier = modifier) {
-        var toolBarHeightPx by remember { mutableStateOf(0) }
         val callbackDetailBlockState = remember { mutableStateOf<AssistantBlock?>(null) }
         val lastColdPrewarmMsState = remember(sessionId) { mutableStateOf(-1L) }
         val coldOpenSummaryEmittedState = remember(sessionId) { mutableStateOf(false) }
@@ -745,26 +751,19 @@ private fun ChatTranscriptRegion(
             }
         }
 
-        val lastToolBlocks = rememberLiveToolBlocks(sessionId, messages, viewModel)
-        ChatFloatingToolBarOverlay(
-            lastToolBlocks = lastToolBlocks,
-            onToolBarHeightPxChange = { toolBarHeightPx = it },
-            onStop = { viewModel.cancelStream() },
-            onOpenTerminalWithCommand = onOpenTerminalWithCommand,
-            onOpenDetail = { viewModel.openToolDetail(it) },
-        )
-
+        // The live tool bar now lives in ChatStatusDeck below the transcript, so the
+        // only thing floating over the list is the scroll-jump stack (12dp inset).
         val upFabVisible = messages.isNotEmpty() && !scroll.isNearBottom.value
         val downFabVisible =
             scroll.userScrolledAwayState.value && scroll.contentOverflows.value && messages.isNotEmpty()
-        val fabBaseDp = if (lastToolBlocks.isNotEmpty()) 80.dp else 8.dp
         val fabStackTopDp = when {
-            upFabVisible -> fabBaseDp + 46.dp + 36.dp
-            downFabVisible -> fabBaseDp + 36.dp
+            upFabVisible && downFabVisible -> 12.dp + 48.dp + 8.dp + 40.dp
+            downFabVisible -> 12.dp + 48.dp
+            upFabVisible -> 12.dp + 40.dp
             else -> 0.dp
         }
         SpeechPlayerCapsule(
-            bottomObstructionPx = toolBarHeightPx,
+            bottomObstructionPx = 0,
             additionalObstructionDp = fabStackTopDp,
             onEditProvider = onEditProviderClick,
         )
@@ -783,7 +782,6 @@ private fun ChatTranscriptRegion(
             coroutineScope = coroutineScope,
             isNearBottom = scroll.isNearBottom,
             lastJumpedUserIdState = scroll.lastJumpedUserIdState,
-            lastToolBlocks = lastToolBlocks,
             messages = messages,
             scrollToPreviousUserTurn = scroll.scrollToPreviousUserTurn,
             tracedScrollToItem = scroll.tracedScrollToItem,

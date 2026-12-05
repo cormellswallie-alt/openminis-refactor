@@ -7,7 +7,16 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,6 +37,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
 
+/**
+ * [m3-expressive] Scroll-jump controls.
+ *
+ * The transcript now sits *above* the bottom dock (status deck + composer) in a
+ * Column, so nothing overlays the list any more and these buttons simply hug the
+ * transcript's bottom-end corner — no per-state magic offsets. Both buttons live
+ * in one vertical stack with expressive enter/exit and press-morphing shapes.
+ */
 @Composable
 internal fun BoxScope.ChatScrollButtons(
     chatPaneWidthPx: Int,
@@ -35,7 +52,6 @@ internal fun BoxScope.ChatScrollButtons(
     coroutineScope: kotlinx.coroutines.CoroutineScope,
     isNearBottom: State<Boolean>,
     lastJumpedUserIdState: MutableState<String?>,
-    lastToolBlocks: List<AssistantBlock>,
     messages: List<ChatMessage>,
     scrollToPreviousUserTurn: suspend () -> Unit,
     tracedScrollToItem: suspend (String, Int, Int) -> Unit,
@@ -44,83 +60,79 @@ internal fun BoxScope.ChatScrollButtons(
     var lastJumpedUserId by lastJumpedUserIdState
     var userScrolledAway by userScrolledAwayState
 
-
-    // [T-android-scroll-fab-content-inset] Keep the two scroll buttons on the conversation's right
-    // edge, not the pane's.
+    // [T-android-scroll-fab-content-inset] Keep the buttons on the conversation's right edge.
     val fabEndInset = with(LocalDensity.current) {
         val leftover = chatPaneWidthPx.toDp() - CHAT_MAX_CONTENT_WIDTH
         if (leftover > 0.dp) leftover / 2 else 0.dp
     }
+    val upVisible = messages.isNotEmpty() && !isNearBottom.value
+    val downVisible = userScrolledAway && contentOverflows.value && messages.isNotEmpty()
+    val spatial = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
 
-    // T138 T170 [T-android-scrollbtn-turn-walk] Scroll-to-bottom FAB (iOS: circle chevron.down,
-    // bottom-right) phase 2 v3: show on user-scroll intent, not transient layout state.
-    if (messages.isNotEmpty() && !isNearBottom.value) {
-        val upBaseBottom = if (lastToolBlocks.isNotEmpty()) 80.dp else 8.dp
-        androidx.compose.material3.FilledIconButton(
-            onClick = {
-                // [T-android-updown-fab-asymmetry] Arm the same flag a finger-drag would.
-                userScrolledAway = true
-                coroutineScope.launch { scrollToPreviousUserTurn() }
-            },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 12.dp + fabEndInset, bottom = upBaseBottom + 46.dp)
-                .shadow(6.dp, RoundedCornerShape(14.dp))
-                .size(36.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
+    Column(
+        modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .padding(end = 16.dp + fabEndInset, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        AnimatedVisibility(
+            visible = upVisible,
+            enter = scaleIn(spatial) + fadeIn(),
+            exit = scaleOut(spatial) + fadeOut(),
         ) {
-            Icon(
-                // Matches iOS's `arrow.up.to.line` (AIChatView.swift:2501):
-                // an arrow pointing at a top line reads as "jump to a top
-                // anchor" for the turn-walk, and keeps this button visually
-                // distinct from the down button's plain chevron.
-                imageVector = Icons.Default.VerticalAlignTop,
-                contentDescription = "Scroll to previous message",
-                modifier = Modifier.size(20.dp),
-            )
+            FilledTonalIconButton(
+                onClick = {
+                    // [T-android-updown-fab-asymmetry] Arm the same flag a finger-drag would.
+                    userScrolledAway = true
+                    coroutineScope.launch { scrollToPreviousUserTurn() }
+                },
+                shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier.size(40.dp),
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            ) {
+                // iOS `arrow.up.to.line` — "jump to previous turn anchor".
+                Icon(
+                    imageVector = Icons.Default.VerticalAlignTop,
+                    contentDescription = "Scroll to previous message",
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
-    }
-
-    if (userScrolledAway && contentOverflows.value && messages.isNotEmpty()) {
-        val fabBottomPadding = if (lastToolBlocks.isNotEmpty()) 80.dp else 8.dp
-        androidx.compose.material3.FilledIconButton(
-            onClick = {
-                // [T-android-scroll-fab-down-stuck] Clear the scrolled-away intent SYNCHRONOUSLY on tap — that
-                // alone hides the FAB (its gate is userScrolledAway).
-                userScrolledAway = false
-                // [T-android-scrollbtn-turn-walk] Jumping to the
-                // bottom resets the up-button's turn-walk (iOS does
-                // the same in its forceScrollToBottom handler).
-                lastJumpedUserId = null
-                coroutineScope.launch {
-                    tracedScrollToItem("FAB-DOWN", 0, 0)
-                    // Second pin after a frame: the first scroll may
-                    // land short while late-measuring items shift the
-                    // true bottom; re-issue once layout settles.
-                    kotlinx.coroutines.delay(100)
-                    tracedScrollToItem("FAB-DOWN/settle", 0, 0)
-                }
-            },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 12.dp + fabEndInset, bottom = fabBottomPadding)
-                .shadow(6.dp, RoundedCornerShape(14.dp))
-                .size(36.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
+        AnimatedVisibility(
+            visible = downVisible,
+            enter = scaleIn(spatial) + fadeIn(),
+            exit = scaleOut(spatial) + fadeOut(),
         ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = "Scroll to bottom",
-                modifier = Modifier.size(20.dp),
-            )
+            FilledIconButton(
+                onClick = {
+                    // [T-android-scroll-fab-down-stuck] Clear the scrolled-away intent synchronously.
+                    userScrolledAway = false
+                    // [T-android-scrollbtn-turn-walk] Jumping to bottom resets the turn-walk.
+                    lastJumpedUserId = null
+                    coroutineScope.launch {
+                        tracedScrollToItem("FAB-DOWN", 0, 0)
+                        // Second pin after a frame: late-measuring items may shift the true bottom.
+                        kotlinx.coroutines.delay(100)
+                        tracedScrollToItem("FAB-DOWN/settle", 0, 0)
+                    }
+                },
+                shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier.size(48.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Scroll to bottom",
+                    modifier = Modifier.size(26.dp),
+                )
+            }
         }
     }
 }

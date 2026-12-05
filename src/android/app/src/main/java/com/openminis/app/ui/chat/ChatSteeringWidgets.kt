@@ -27,7 +27,12 @@ import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,67 +46,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openminis.app.R
-
-/**
- * Opt-in Mid-Loop Steering toggle button in [ChatComposerActionBar].
- * Compact icon circle when OFF; expands into a highlighted pill with label
- * and pending-note count when explicitly enabled by the user.
- */
-@Composable
-internal fun ComposerSteerTogglePill(
-    enabled: Boolean,
-    pendingCount: Int,
-    onToggle: () -> Unit,
-) {
-    if (!enabled && pendingCount == 0) {
-        InputCircleButton(
-            onClick = onToggle,
-            isActive = false,
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.AltRoute,
-                contentDescription = stringResource(R.string.chat_steer_toggle_label),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp),
-            )
-        }
-    } else {
-        val label = if (pendingCount > 0) {
-            "${stringResource(R.string.chat_steer_toggle_label)} · $pendingCount"
-        } else {
-            stringResource(R.string.chat_steer_toggle_label)
-        }
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(onClick = onToggle),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.AltRoute,
-                    contentDescription = stringResource(R.string.chat_steer_toggle_label),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                    ),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
 
 /**
  * Compact status strip & removable staged-steering chips rendered inside the
@@ -125,10 +69,10 @@ internal fun ComposerSteeringTray(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f))
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                // [m3-expressive] Standalone tonal card inside the unified ChatStatusDeck.
+                .clip(MaterialTheme.shapes.large)
+                .background(MaterialTheme.colorScheme.primaryContainer)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -222,60 +166,6 @@ internal fun ComposerSteeringTray(
 }
 
 /**
- * Plan / Code mode toggle button in [ChatComposerActionBar].
- * Compact icon circle in Code mode; highlighted tertiary pill in read-only Plan mode.
- */
-@Composable
-internal fun ComposerPlanModePill(
-    isPlanMode: Boolean,
-    onToggle: () -> Unit,
-) {
-    if (!isPlanMode) {
-        InputCircleButton(
-            onClick = onToggle,
-            isActive = false,
-        ) {
-            Icon(
-                imageVector = Icons.Default.EditNote,
-                contentDescription = stringResource(R.string.chat_plan_toggle_label),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp),
-            )
-        }
-    } else {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.tertiaryContainer,
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(onClick = onToggle),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.EditNote,
-                    contentDescription = stringResource(R.string.chat_plan_toggle_label),
-                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = stringResource(R.string.chat_plan_toggle_label),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                    ),
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-/**
  * Compact Plan Mode status banner with one-tap "Approve & Execute" transition to Code mode.
  */
 @Composable
@@ -293,10 +183,10 @@ internal fun ComposerPlanModeBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f))
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                // [m3-expressive] Standalone tonal card inside the unified ChatStatusDeck.
+                .clip(MaterialTheme.shapes.large)
+                .background(MaterialTheme.colorScheme.tertiaryContainer)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -359,6 +249,81 @@ internal fun ComposerPlanModeBanner(
                     contentDescription = stringResource(R.string.chat_plan_exit_cd),
                     tint = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.75f),
                     modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * [m3-expressive] Single entry point for the two agent run modes, replacing the
+ * old pair of "circle → pill" buttons (and their duplicated banners in the
+ * composer). A connected M3 Expressive [ButtonGroup] of [ToggleButton]s: each
+ * segment morphs its shape when checked and reveals its label, so the active
+ * mode is readable at a glance. Extra context/actions for an active mode (plan
+ * approval, queued steering notes) live in the ChatStatusDeck above the composer.
+ */
+@Composable
+internal fun ComposerModeToggleGroup(
+    isPlanMode: Boolean,
+    steeringEnabled: Boolean,
+    pendingSteerCount: Int,
+    onTogglePlan: () -> Unit,
+    onToggleSteer: () -> Unit,
+) {
+    val planLabel = stringResource(R.string.chat_plan_toggle_label)
+    val steerLabel = stringResource(R.string.chat_steer_toggle_label)
+    val steerChecked = steeringEnabled || pendingSteerCount > 0
+    ButtonGroup(
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        ToggleButton(
+            checked = isPlanMode,
+            onCheckedChange = { onTogglePlan() },
+            shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+            colors = ToggleButtonDefaults.toggleButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                checkedContainerColor = MaterialTheme.colorScheme.tertiary,
+                checkedContentColor = MaterialTheme.colorScheme.onTertiary,
+            ),
+            contentPadding = PaddingValues(horizontal = if (isPlanMode) 12.dp else 10.dp),
+            modifier = Modifier.height(36.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.EditNote,
+                contentDescription = planLabel,
+                modifier = Modifier.size(18.dp),
+            )
+            if (isPlanMode) {
+                Spacer(Modifier.width(6.dp))
+                Text(planLabel, style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
+            }
+        }
+        ToggleButton(
+            checked = steerChecked,
+            onCheckedChange = { onToggleSteer() },
+            shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+            colors = ToggleButtonDefaults.toggleButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                checkedContainerColor = MaterialTheme.colorScheme.primary,
+                checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+            contentPadding = PaddingValues(horizontal = if (steerChecked) 12.dp else 10.dp),
+            modifier = Modifier.height(36.dp),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.AltRoute,
+                contentDescription = steerLabel,
+                modifier = Modifier.size(18.dp),
+            )
+            if (steerChecked) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (pendingSteerCount > 0) "$steerLabel · $pendingSteerCount" else steerLabel,
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    maxLines = 1,
                 )
             }
         }

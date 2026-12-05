@@ -134,15 +134,12 @@ internal fun ChatComposerActionBar(
             val steeringModeEnabled by viewModel.steeringModeEnabled.collectAsStateWithLifecycle()
             val pendingToolSteers by viewModel.pendingToolSteers.collectAsStateWithLifecycle()
             Spacer(modifier = Modifier.width(8.dp))
-            ComposerPlanModePill(
+            ComposerModeToggleGroup(
                 isPlanMode = executionMode.isReadOnly,
-                onToggle = { viewModel.togglePlanMode() },
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            ComposerSteerTogglePill(
-                enabled = steeringModeEnabled,
-                pendingCount = pendingToolSteers.size,
-                onToggle = { viewModel.toggleSteeringMode() },
+                steeringEnabled = steeringModeEnabled,
+                pendingSteerCount = pendingToolSteers.size,
+                onTogglePlan = { viewModel.togglePlanMode() },
+                onToggleSteer = { viewModel.toggleSteeringMode() },
             )
         }
 
@@ -474,7 +471,7 @@ private fun ComposerSendOrStopControl(
     if (showStop) {
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(44.dp)
                 .background(MaterialTheme.colorScheme.error, MaterialShapes.Cookie9Sided.toShape())
                 .clickable { viewModel.cancelStream() },
             contentAlignment = Alignment.Center,

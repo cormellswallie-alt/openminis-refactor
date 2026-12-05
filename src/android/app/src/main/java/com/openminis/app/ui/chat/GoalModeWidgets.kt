@@ -93,9 +93,9 @@ internal fun ComposerGoalBanner(
         val record = latestRecord ?: return@AnimatedVisibility
         val isActive = record.isActive
         val containerColor = when (record.status) {
-            GoalStatus.ACTIVE -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.58f)
-            GoalStatus.COMPLETED -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
-            GoalStatus.CANCELLED -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            GoalStatus.ACTIVE -> MaterialTheme.colorScheme.secondaryContainer
+            GoalStatus.COMPLETED -> MaterialTheme.colorScheme.primaryContainer
+            GoalStatus.CANCELLED -> MaterialTheme.colorScheme.surfaceContainerHighest
         }
         val contentColor = when (record.status) {
             GoalStatus.ACTIVE -> MaterialTheme.colorScheme.onSecondaryContainer
@@ -106,11 +106,11 @@ internal fun ComposerGoalBanner(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(16.dp))
+                // [m3-expressive] Standalone tonal card inside the unified ChatStatusDeck.
+                .clip(MaterialTheme.shapes.large)
                 .background(containerColor)
                 .clickable { showHistorySheet = true }
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

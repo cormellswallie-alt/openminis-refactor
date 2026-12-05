@@ -213,15 +213,26 @@ fun ComposerSendButton(
         }
     }
     val a11yLabel = stringResource(R.string.send_return_mode_a11y_action)
+    // [m3-expressive] Shape-morphing send button: a quiet circle while there is
+    // nothing to send, morphing into a bold rounded square (expressive spatial
+    // spring) in the primary color once the message can be sent.
+    val cornerPercent by androidx.compose.animation.core.animateIntAsState(
+        targetValue = if (canActivate) 32 else 50,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "sendCorner",
+    )
+    val sendContainer by androidx.compose.animation.animateColorAsState(
+        targetValue = if (canActivate) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.surfaceContainerHighest,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "sendContainer",
+    )
+    val sendShape = androidx.compose.foundation.shape.RoundedCornerShape(percent = cornerPercent)
     Box(
         modifier = modifier
-            .size(40.dp)
-            .background(
-                if (canActivate) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.surfaceContainerHighest,
-                CircleShape,
-            )
-            .clip(CircleShape)
+            .size(44.dp)
+            .background(sendContainer, sendShape)
+            .clip(sendShape)
             .combinedClickable(
                 onClick = {
                     val since = if (lastDismissAt < 0) -1L else SystemClock.uptimeMillis() - lastDismissAt

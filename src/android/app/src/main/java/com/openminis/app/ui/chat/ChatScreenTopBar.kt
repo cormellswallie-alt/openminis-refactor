@@ -148,17 +148,17 @@ internal fun ChatScreenTopBar(
         actions = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(end = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(end = 8.dp),
             ) {
                 FilledIconButton(
                     onClick = {
                         if (isStreaming) showNewChatStopDialog = true else onNewChat()
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shapes = IconButtonDefaults.shapes(),
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
                     modifier = Modifier.size(40.dp),
                 ) {
@@ -171,9 +171,9 @@ internal fun ChatScreenTopBar(
                 Box {
                     FilledIconButton(
                         onClick = { showChatMenu = true },
-                        shape = RoundedCornerShape(14.dp),
+                        shapes = IconButtonDefaults.shapes(),
                         colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
                         modifier = Modifier.size(40.dp),
@@ -209,10 +209,10 @@ internal fun ChatScreenTopBar(
         },
         windowInsets = WindowInsets.statusBars,
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = ChatColors.background.copy(alpha = 0.94f),
-            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+            containerColor = ChatColors.background,
+            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
         ),
-        expandedHeight = 58.dp,
+        expandedHeight = 64.dp,
     )
 }
 
@@ -224,13 +224,13 @@ private fun ChatTopBarNavButton(
     onToggleSidebar: (() -> Unit)?,
 ) {
     val buttonColors = IconButtonDefaults.filledIconButtonColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
     )
     if (!isTwoPane) {
         FilledIconButton(
             onClick = onBack,
-            shape = RoundedCornerShape(14.dp),
+            shapes = IconButtonDefaults.shapes(),
             colors = buttonColors,
             modifier = Modifier.padding(start = 6.dp, end = 2.dp).size(40.dp),
         ) {
@@ -239,7 +239,7 @@ private fun ChatTopBarNavButton(
     } else if (onToggleSidebar != null) {
         FilledIconButton(
             onClick = onToggleSidebar,
-            shape = RoundedCornerShape(14.dp),
+            shapes = IconButtonDefaults.shapes(),
             colors = buttonColors,
             modifier = Modifier.padding(start = 6.dp, end = 2.dp).size(40.dp),
         ) {
