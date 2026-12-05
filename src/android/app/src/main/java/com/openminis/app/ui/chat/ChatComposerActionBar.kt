@@ -75,21 +75,26 @@ import kotlinx.coroutines.flow.combine
  */
 @Composable
 internal fun ChatComposerActionBar(
+    sendActions: ChatSendActions,
+    composerState: ChatComposerState,
+    overlays: ChatScreenOverlayState,
+    mediaLaunchers: ChatMediaLaunchers,
     attachments: List<InputAttachment>,
-    cameraPermissionLauncher: ActivityResultLauncher<String>,
-    context: Context,
-    filePickerLauncher: ActivityResultLauncher<Array<String>>,
     inputText: String,
     isStreaming: Boolean,
-    launchCamera: () -> Unit,
-    mediaPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>,
     messages: List<ChatMessage>,
-    performSendOrEnqueue: (String) -> Unit,
-    showAttachMenu: Boolean,
-    onShowAttachMenuChange: (Boolean) -> Unit,
     viewModel: ChatViewModel,
-    onVoiceUsedSinceClearChange: (Boolean) -> Unit,
 ) {
+
+    val performSendOrEnqueue = sendActions.performSendOrEnqueue
+    val onVoiceUsedSinceClearChange = { v: Boolean -> composerState.voiceUsedSinceClearState.value = v }
+    val showAttachMenu = overlays.showAttachMenuState.value
+    val onShowAttachMenuChange = { v: Boolean -> overlays.showAttachMenuState.value = v }
+    val cameraPermissionLauncher = mediaLaunchers.cameraPermissionLauncher
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val filePickerLauncher = mediaLaunchers.filePickerLauncher
+    val launchCamera = mediaLaunchers.launchCamera
+    val mediaPickerLauncher = mediaLaunchers.mediaPickerLauncher
     Row(
         modifier = Modifier
             .fillMaxWidth()

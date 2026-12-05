@@ -67,51 +67,56 @@ import kotlin.math.abs
 )
 @Composable
 internal fun ChatScreenComposer(
+    sendActions: ChatSendActions,
+    scroll: ChatScrollController,
+    mediaLaunchers: ChatMediaLaunchers,
+    composerState: ChatComposerState,
+    overlays: ChatScreenOverlayState,
     attachments: List<InputAttachment>,
-    cameraPermissionLauncher: ActivityResultLauncher<String>,
     chatInputFontScale: Float,
-    context: Context,
     contextUsage: ContextUsage?,
     contextUsageHint: ContextUsageHint?,
     coroutineScope: CoroutineScope,
-    deferSendUntilVoiceFinished: () -> Boolean,
-    ensureMicPermissionFlow: suspend () -> Boolean,
-    filePickerLauncher: ActivityResultLauncher<Array<String>>,
-    inputFieldValueState: MutableState<TextFieldValue>,
-    inputFocusRequester: FocusRequester,
-    inputFocusedState: MutableState<Boolean>,
     inputText: String,
     isStreaming: Boolean,
-    keyboardController: SoftwareKeyboardController?,
-    lastSendTimeMsState: MutableState<Long>,
-    launchCamera: () -> Unit,
-    listState: LazyListState,
-    mediaPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>,
     messages: List<ChatMessage>,
-    noteSendForInputModePref: () -> Unit,
     onEditProviderClick: (String) -> Unit,
     onPreviewAttachment: (FileItem) -> Unit,
     pastedTexts: List<PastedText>,
-    performSendOrEnqueue: (String) -> Unit,
-    previewImageGalleryState: MutableState<Pair<List<ImageGalleryItem>, Int>?>,
     providerRepository: ProviderRepository,
-    releaseComposerAfterSend: () -> Unit,
-    sendSwipeLocationState: MutableState<Offset>,
-    sendSwipeProgressState: MutableState<Float>,
-    showAttachMenuState: MutableState<Boolean>,
-    showMoveSheetState: MutableState<Boolean>,
-    swipeArmFraction: Float,
-    swipeArrowHalfPx: Float,
-    swipeHapticOffsetPx: Float,
-    swipeHaptics: HapticFeedback,
-    swipeThresholdPx: Float,
-    tracedScrollToItem: suspend (String, Int, Int) -> Unit,
-    userScrolledAwayState: MutableState<Boolean>,
     viewModel: ChatViewModel,
     voiceScreenItems: VoiceScreenItemsHolder,
-    voiceUsedSinceClearState: MutableState<Boolean>,
-    webAppSheetTargetState: MutableState<InputAttachment?>,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val deferSendUntilVoiceFinished = sendActions.deferSendUntilVoiceFinished
+    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val listState = viewModel.listState
+    val noteSendForInputModePref = sendActions.noteSendForInputModePref
+    val performSendOrEnqueue = sendActions.performSendOrEnqueue
+    val releaseComposerAfterSend = sendActions.releaseComposerAfterSend
+    val tracedScrollToItem = scroll.tracedScrollToItem
+    val userScrolledAwayState = scroll.userScrolledAwayState
+    val cameraPermissionLauncher = mediaLaunchers.cameraPermissionLauncher
+    val ensureMicPermissionFlow = mediaLaunchers.ensureMicPermissionFlow
+    val filePickerLauncher = mediaLaunchers.filePickerLauncher
+    val launchCamera = mediaLaunchers.launchCamera
+    val mediaPickerLauncher = mediaLaunchers.mediaPickerLauncher
+    val inputFieldValueState = composerState.inputFieldValueState
+    val inputFocusRequester = composerState.inputFocusRequester
+    val inputFocusedState = composerState.inputFocusedState
+    val lastSendTimeMsState = composerState.lastSendTimeMsState
+    val sendSwipeLocationState = composerState.sendSwipeLocationState
+    val sendSwipeProgressState = composerState.sendSwipeProgressState
+    val swipeArmFraction = composerState.swipeArmFraction
+    val swipeArrowHalfPx = composerState.swipeArrowHalfPx
+    val swipeHapticOffsetPx = composerState.swipeHapticOffsetPx
+    val swipeHaptics = composerState.swipeHaptics
+    val swipeThresholdPx = composerState.swipeThresholdPx
+    val voiceUsedSinceClearState = composerState.voiceUsedSinceClearState
+    val previewImageGalleryState = overlays.previewImageGalleryState
+    val showAttachMenuState = overlays.showAttachMenuState
+    val showMoveSheetState = overlays.showMoveSheetState
+    val webAppSheetTargetState = overlays.webAppSheetTargetState
     var inputFieldValue by inputFieldValueState
     var inputFocused by inputFocusedState
     var lastSendTimeMs by lastSendTimeMsState
@@ -236,51 +241,35 @@ internal fun ChatScreenComposer(
                 )
 
                 ChatComposerInputArea(
+                    mediaLaunchers = mediaLaunchers,
+                    sendActions = sendActions,
+                    scroll = scroll,
+                    composerState = composerState,
                     attachments = attachments,
                     chatInputFontScale = chatInputFontScale,
-                    context = context,
                     contextUsageHint = contextUsageHint,
                     coroutineScope = coroutineScope,
-                    deferSendUntilVoiceFinished = deferSendUntilVoiceFinished,
-                    ensureMicPermissionFlow = ensureMicPermissionFlow,
                     filteredSlashCommands = filteredSlashCommands,
-                    inputFieldValue = inputFieldValue,
-                    onInputFieldValueChange = { inputFieldValue = it },
-                    inputFocusRequester = inputFocusRequester,
-                    inputFocused = inputFocused,
-                    onInputFocusedChange = { inputFocused = it },
                     inputText = inputText,
-                    lastSendTimeMs = lastSendTimeMs,
-                    onLastSendTimeMsChange = { lastSendTimeMs = it },
-                    listState = listState,
                     messages = messages,
-                    noteSendForInputModePref = noteSendForInputModePref,
                     onEditProviderClick = onEditProviderClick,
                     providerRepository = providerRepository,
-                    releaseComposerAfterSend = releaseComposerAfterSend,
                     showMentionMenu = showMentionMenu,
                     showSlashMenu = showSlashMenu,
-                    tracedScrollToItem = tracedScrollToItem,
-                    onUserScrolledAwayChange = { userScrolledAway = it },
                     viewModel = viewModel,
                     voiceScreenItems = voiceScreenItems,
                 )
 
                 ChatComposerActionBar(
+                    sendActions = sendActions,
+                    composerState = composerState,
+                    overlays = overlays,
+                    mediaLaunchers = mediaLaunchers,
                     attachments = attachments,
-                    cameraPermissionLauncher = cameraPermissionLauncher,
-                    context = context,
-                    filePickerLauncher = filePickerLauncher,
                     inputText = inputText,
                     isStreaming = isStreaming,
-                    launchCamera = launchCamera,
-                    mediaPickerLauncher = mediaPickerLauncher,
                     messages = messages,
-                    performSendOrEnqueue = performSendOrEnqueue,
-                    showAttachMenu = showAttachMenu,
-                    onShowAttachMenuChange = { showAttachMenu = it },
                     viewModel = viewModel,
-                    onVoiceUsedSinceClearChange = { voiceUsedSinceClear = it },
                 )
             }
         }

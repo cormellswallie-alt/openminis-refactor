@@ -86,9 +86,9 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatScreenTopBar(
+    overlays: ChatScreenOverlayState,
     availableGroups: List<ModelGroup>,
     coroutineScope: CoroutineScope,
-    editingSessionState: MutableState<ChatSessionEntity?>,
     isStreaming: Boolean,
     isTwoPane: Boolean,
     mcpRepository: MCPRepository?,
@@ -104,19 +104,20 @@ internal fun ChatScreenTopBar(
     providerRepository: ProviderRepository,
     selectedGroupId: String?,
     selectedGroupName: String,
-    showChatMenuState: MutableState<Boolean>,
-    showClearChatDialogState: MutableState<Boolean>,
-    showEnhancedCacheDialogState: MutableState<Boolean>,
-    showMcpsSheetState: MutableState<Boolean>,
-    showModelPickerState: MutableState<Boolean>,
-    showNewChatStopDialogState: MutableState<Boolean>,
-    showSkillsSheetState: MutableState<Boolean>,
-    showThinkingLevelSheetState: MutableState<Boolean>,
-    showTokenUsageSheetState: MutableState<Boolean>,
     sidebarCollapsed: Boolean,
     skillRepository: SkillRepository?,
     viewModel: ChatViewModel,
 ) {
+    val editingSessionState = overlays.editingSessionState
+    val showChatMenuState = overlays.showChatMenuState
+    val showClearChatDialogState = overlays.showClearChatDialogState
+    val showEnhancedCacheDialogState = overlays.showEnhancedCacheDialogState
+    val showMcpsSheetState = overlays.showMcpsSheetState
+    val showModelPickerState = overlays.showModelPickerState
+    val showNewChatStopDialogState = overlays.showNewChatStopDialogState
+    val showSkillsSheetState = overlays.showSkillsSheetState
+    val showThinkingLevelSheetState = overlays.showThinkingLevelSheetState
+    val showTokenUsageSheetState = overlays.showTokenUsageSheetState
     var showChatMenu by showChatMenuState
     var showModelPicker by showModelPickerState
     var showNewChatStopDialog by showNewChatStopDialogState

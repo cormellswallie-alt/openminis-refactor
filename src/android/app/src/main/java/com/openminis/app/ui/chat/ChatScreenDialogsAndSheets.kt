@@ -90,21 +90,22 @@ internal fun ChatToolDetailSheetsHost(
  */
 @Composable
 internal fun ChatScreenDialogs(
+    overlays: ChatScreenOverlayState,
     sessionId: String,
     inputText: String,
     messages: List<ChatMessage>,
     chatRepository: ChatRepository,
     viewModel: ChatViewModel,
-    editingSessionState: MutableState<ChatSessionEntity?>,
-    showMoveSheetState: MutableState<Boolean>,
-    showClearChatDialogState: MutableState<Boolean>,
-    deleteFromHereTargetIdState: MutableState<String?>,
-    compactAboveTargetIdState: MutableState<String?>,
-    showNewChatStopDialogState: MutableState<Boolean>,
-    showEnhancedCacheDialogState: MutableState<Boolean>,
     onMoveToSession: (String) -> Unit,
     onNewChat: () -> Unit,
 ) {
+    val editingSessionState = overlays.editingSessionState
+    val showMoveSheetState = overlays.showMoveSheetState
+    val showClearChatDialogState = overlays.showClearChatDialogState
+    val deleteFromHereTargetIdState = overlays.deleteFromHereTargetIdState
+    val compactAboveTargetIdState = overlays.compactAboveTargetIdState
+    val showNewChatStopDialogState = overlays.showNewChatStopDialogState
+    val showEnhancedCacheDialogState = overlays.showEnhancedCacheDialogState
     editingSessionState.value?.let { session ->
         SessionEditSheet(
             session = session,
@@ -234,6 +235,7 @@ internal fun ChatScreenDialogs(
  */
 @Composable
 internal fun ChatScreenSheetsAndOverlays(
+    overlays: ChatScreenOverlayState,
     sessionId: String,
     viewModel: ChatViewModel,
     providerRepository: ProviderRepository,
@@ -245,22 +247,22 @@ internal fun ChatScreenSheetsAndOverlays(
     showBrowserSheet: Boolean,
     showMemorySheet: Boolean,
     memoryToolRecords: List<MemoryToolRecord>,
-    showTokenUsageSheetState: MutableState<Boolean>,
-    showSkillsSheetState: MutableState<Boolean>,
-    showMcpsSheetState: MutableState<Boolean>,
-    showThinkingLevelSheetState: MutableState<Boolean>,
-    showModelPickerState: MutableState<Boolean>,
     reopenModelPickerOnResume: () -> Unit,
     onModelGroupsClick: () -> Unit,
     onEditProviderClick: (String) -> Unit,
-    previewUrlState: MutableState<String?>,
-    htmlPreviewHolderState: MutableState<WebViewHolder?>,
-    htmlPreviewFallbackTitleState: MutableState<String>,
-    htmlPreviewFullscreenState: MutableState<Boolean>,
-    previewImageGalleryState: MutableState<Pair<List<ImageGalleryItem>, Int>?>,
-    previewVideoFileState: MutableState<File?>,
-    webAppSheetTargetState: MutableState<InputAttachment?>,
 ) {
+    val showTokenUsageSheetState = overlays.showTokenUsageSheetState
+    val showSkillsSheetState = overlays.showSkillsSheetState
+    val showMcpsSheetState = overlays.showMcpsSheetState
+    val showThinkingLevelSheetState = overlays.showThinkingLevelSheetState
+    val showModelPickerState = overlays.showModelPickerState
+    val previewUrlState = overlays.previewUrlState
+    val htmlPreviewHolderState = overlays.htmlPreviewHolderState
+    val htmlPreviewFallbackTitleState = overlays.htmlPreviewFallbackTitleState
+    val htmlPreviewFullscreenState = overlays.htmlPreviewFullscreenState
+    val previewImageGalleryState = overlays.previewImageGalleryState
+    val previewVideoFileState = overlays.previewVideoFileState
+    val webAppSheetTargetState = overlays.webAppSheetTargetState
     if (showBrowserSheet) {
         BrowserSheet(
             tabPool = viewModel.browserTabPool,

@@ -35,7 +35,10 @@ android {
     defaultConfig {
         // [package-rename] Own package so it installs alongside the official build.
         // `namespace` (R / BuildConfig / class names) intentionally stays com.openminis.app.
-        applicationId = "com.openminis.next"
+        // [m3e-coexist] The Material 3 Expressive line ships under its own package
+        // so it installs side-by-side with the classic com.openminis.next build
+        // (separate data dir, providers use ${applicationId}, no forced uninstall).
+        applicationId = "com.openminis.next.m3e"
         minSdk = 26
         targetSdk = 35
         versionCode = 32

@@ -71,35 +71,39 @@ import kotlin.random.Random
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatComposerInputArea(
+    mediaLaunchers: ChatMediaLaunchers,
+    sendActions: ChatSendActions,
+    scroll: ChatScrollController,
+    composerState: ChatComposerState,
     attachments: List<InputAttachment>,
     chatInputFontScale: Float,
-    context: Context,
     contextUsageHint: ContextUsageHint?,
     coroutineScope: CoroutineScope,
-    deferSendUntilVoiceFinished: () -> Boolean,
-    ensureMicPermissionFlow: suspend () -> Boolean,
     filteredSlashCommands: List<SlashCommand>,
-    inputFieldValue: TextFieldValue,
-    onInputFieldValueChange: (TextFieldValue) -> Unit,
-    inputFocusRequester: FocusRequester,
-    inputFocused: Boolean,
-    onInputFocusedChange: (Boolean) -> Unit,
     inputText: String,
-    lastSendTimeMs: Long,
-    onLastSendTimeMsChange: (Long) -> Unit,
-    listState: LazyListState,
     messages: List<ChatMessage>,
-    noteSendForInputModePref: () -> Unit,
     onEditProviderClick: (String) -> Unit,
     providerRepository: ProviderRepository,
-    releaseComposerAfterSend: () -> Unit,
     showMentionMenu: Boolean,
     showSlashMenu: Boolean,
-    tracedScrollToItem: suspend (String, Int, Int) -> Unit,
-    onUserScrolledAwayChange: (Boolean) -> Unit,
     viewModel: ChatViewModel,
     voiceScreenItems: VoiceScreenItemsHolder,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val ensureMicPermissionFlow = mediaLaunchers.ensureMicPermissionFlow
+    val listState = viewModel.listState
+    val deferSendUntilVoiceFinished = sendActions.deferSendUntilVoiceFinished
+    val noteSendForInputModePref = sendActions.noteSendForInputModePref
+    val releaseComposerAfterSend = sendActions.releaseComposerAfterSend
+    val tracedScrollToItem = scroll.tracedScrollToItem
+    val onUserScrolledAwayChange = { v: Boolean -> scroll.userScrolledAwayState.value = v }
+    val inputFieldValue = composerState.inputFieldValueState.value
+    val onInputFieldValueChange = { v: androidx.compose.ui.text.input.TextFieldValue -> composerState.inputFieldValueState.value = v }
+    val inputFocusRequester = composerState.inputFocusRequester
+    val inputFocused = composerState.inputFocusedState.value
+    val onInputFocusedChange = { v: Boolean -> composerState.inputFocusedState.value = v }
+    val lastSendTimeMs = composerState.lastSendTimeMsState.value
+    val onLastSendTimeMsChange = { v: Long -> composerState.lastSendTimeMsState.value = v }
     val recSttState by SpeechRecognitionManager.state.collectAsStateWithLifecycle()
     val recIsRecording = recSttState == RecognitionState.RECORDING ||
         recSttState == RecognitionState.STARTING ||

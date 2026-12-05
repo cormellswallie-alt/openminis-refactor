@@ -18,7 +18,7 @@ on:
         type: boolean
         default: true
       application_id:
-        description: "Override applicationId (empty = keep com.openminis.next)"
+        description: "Override applicationId (empty = keep the build.gradle.kts value)"
         type: string
         default: ""
 
@@ -172,7 +172,7 @@ jobs:
       - name: Override applicationId
         if: github.event_name == 'workflow_dispatch' && inputs.application_id != ''
         run: |
-          sed -i 's/applicationId = "com.openminis.next"/applicationId = "${{ inputs.application_id }}"/' src/android/app/build.gradle.kts
+          sed -i -E 's/applicationId = "[^"]+"/applicationId = "${{ inputs.application_id }}"/' src/android/app/build.gradle.kts
           grep -n 'applicationId =' src/android/app/build.gradle.kts
 
       # ---------- Unit Tests & Gradle Assemble ----------

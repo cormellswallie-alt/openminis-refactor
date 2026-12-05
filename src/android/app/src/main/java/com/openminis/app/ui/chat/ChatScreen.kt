@@ -134,21 +134,44 @@ fun ChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = viewModel.listState
     val voiceScreenItems = remember(sessionId) { VoiceScreenItemsHolder() }
-    val inputFieldValueState = remember { mutableStateOf(TextFieldValue("")) }
-    val lastSendTimeMsState = remember { mutableStateOf(0L) }
-    val voiceUsedSinceClearState = remember { mutableStateOf(false) }
-    val inputFocusRequester = remember { FocusRequester() }
-    val inputFocusedState = remember { mutableStateOf(false) }
-    val sendSwipeProgressState = remember { mutableStateOf(0f) }
-    val sendSwipeLocationState = remember { mutableStateOf(Offset.Zero) }
-    val density = LocalDensity.current
-    val swipeThresholdPx = with(density) { 120.dp.toPx() }
-    val swipeArmFraction = 0.8f
-    val swipeHapticOffsetPx = with(density) { 60.dp.toPx() }
-    val swipeArrowHalfPx = with(density) { 17.dp.toPx() }
-    val swipeHaptics = LocalHapticFeedback.current
+    // [m3e-structure] Overlay flags and composer interaction state live in two
+    // stable holders (ChatScreenState.kt) that are handed to the hosts as a whole.
+    val overlays = rememberChatScreenOverlayState()
+    val composerState = rememberChatComposerState()
+    val inputFieldValueState = composerState.inputFieldValueState
+    val lastSendTimeMsState = composerState.lastSendTimeMsState
+    val voiceUsedSinceClearState = composerState.voiceUsedSinceClearState
+    val inputFocusRequester = composerState.inputFocusRequester
+    val inputFocusedState = composerState.inputFocusedState
+    val sendSwipeProgressState = composerState.sendSwipeProgressState
+    val sendSwipeLocationState = composerState.sendSwipeLocationState
+    val swipeThresholdPx = composerState.swipeThresholdPx
+    val swipeArmFraction = composerState.swipeArmFraction
+    val swipeHapticOffsetPx = composerState.swipeHapticOffsetPx
+    val swipeArrowHalfPx = composerState.swipeArrowHalfPx
+    val swipeHaptics = composerState.swipeHaptics
 
-    val showModelPickerState = remember { mutableStateOf(false) }
+    val showModelPickerState = overlays.showModelPickerState
+    val showThinkingLevelSheetState = overlays.showThinkingLevelSheetState
+    val showAttachMenuState = overlays.showAttachMenuState
+    val showChatMenuState = overlays.showChatMenuState
+    val showSkillsSheetState = overlays.showSkillsSheetState
+    val showMcpsSheetState = overlays.showMcpsSheetState
+    val showTokenUsageSheetState = overlays.showTokenUsageSheetState
+    val showMoveSheetState = overlays.showMoveSheetState
+    val showClearChatDialogState = overlays.showClearChatDialogState
+    val deleteFromHereTargetIdState = overlays.deleteFromHereTargetIdState
+    val compactAboveTargetIdState = overlays.compactAboveTargetIdState
+    val showNewChatStopDialogState = overlays.showNewChatStopDialogState
+    val showEnhancedCacheDialogState = overlays.showEnhancedCacheDialogState
+    val editingSessionState = overlays.editingSessionState
+    val previewUrlState = overlays.previewUrlState
+    val htmlPreviewHolderState = overlays.htmlPreviewHolderState
+    val htmlPreviewFallbackTitleState = overlays.htmlPreviewFallbackTitleState
+    val htmlPreviewFullscreenState = overlays.htmlPreviewFullscreenState
+    val previewImageGalleryState = overlays.previewImageGalleryState
+    val previewVideoFileState = overlays.previewVideoFileState
+    val webAppSheetTargetState = overlays.webAppSheetTargetState
     val reopenModelPickerOnResume = rememberReopenOnResume { showModelPickerState.value = true }
     // [T-android-modelpicker-stuck-ripple] Replace interaction source when picker closes.
     var modelPickerInteractionGen by remember { mutableIntStateOf(0) }
@@ -157,27 +180,7 @@ fun ChatScreen(
         if (!showModelPickerState.value) modelPickerInteractionGen++
     }
 
-    val showThinkingLevelSheetState = remember { mutableStateOf(false) }
-    val showAttachMenuState = remember { mutableStateOf(false) }
-    val showChatMenuState = remember { mutableStateOf(false) }
-    val showSkillsSheetState = remember { mutableStateOf(false) }
-    val showMcpsSheetState = remember { mutableStateOf(false) }
-    val showTokenUsageSheetState = remember { mutableStateOf(false) }
-    val showMoveSheetState = remember { mutableStateOf(false) }
-    val showClearChatDialogState = remember { mutableStateOf(false) }
-    val deleteFromHereTargetIdState = remember { mutableStateOf<String?>(null) }
-    val compactAboveTargetIdState = remember { mutableStateOf<String?>(null) }
-    val showNewChatStopDialogState = remember { mutableStateOf(false) }
-    val showEnhancedCacheDialogState = remember { mutableStateOf(false) }
-    val editingSessionState = remember { mutableStateOf<ChatSessionEntity?>(null) }
 
-    val previewUrlState = remember { mutableStateOf<String?>(null) }
-    val htmlPreviewHolderState = remember { mutableStateOf<WebViewHolder?>(null) }
-    val htmlPreviewFallbackTitleState = remember { mutableStateOf("") }
-    val htmlPreviewFullscreenState = remember { mutableStateOf(false) }
-    val previewImageGalleryState = remember { mutableStateOf<Pair<List<ImageGalleryItem>, Int>?>(null) }
-    val previewVideoFileState = remember { mutableStateOf<File?>(null) }
-    val webAppSheetTargetState = remember { mutableStateOf<InputAttachment?>(null) }
 
     // ─── Controllers, launchers, and side effects ───────────────────────
     val appearance = rememberChatAppearanceSettings(context)
@@ -297,6 +300,13 @@ fun ChatScreen(
         performSendOrEnqueueNow(rawText)
     }
 
+    val sendActions = ChatSendActions(
+        performSendOrEnqueue = performSendOrEnqueue,
+        deferSendUntilVoiceFinished = deferSendUntilVoiceFinished,
+        noteSendForInputModePref = noteSendForInputModePref,
+        releaseComposerAfterSend = releaseComposerAfterSend,
+    )
+
     // ─── Composition locals & Scaffold ──────────────────────────────────
     CompositionLocalProvider(
         LocalBrowserTabPool provides viewModel.browserTabPool,
@@ -314,9 +324,9 @@ fun ChatScreen(
             contentWindowInsets = WindowInsets(0),
             topBar = {
                 ChatScreenTopBar(
+                    overlays = overlays,
                     availableGroups = availableGroups,
                     coroutineScope = coroutineScope,
-                    editingSessionState = editingSessionState,
                     isStreaming = isStreaming,
                     isTwoPane = isTwoPane,
                     mcpRepository = mcpRepository,
@@ -332,15 +342,6 @@ fun ChatScreen(
                     providerRepository = providerRepository,
                     selectedGroupId = selectedGroupId,
                     selectedGroupName = selectedGroupName,
-                    showChatMenuState = showChatMenuState,
-                    showClearChatDialogState = showClearChatDialogState,
-                    showEnhancedCacheDialogState = showEnhancedCacheDialogState,
-                    showMcpsSheetState = showMcpsSheetState,
-                    showModelPickerState = showModelPickerState,
-                    showNewChatStopDialogState = showNewChatStopDialogState,
-                    showSkillsSheetState = showSkillsSheetState,
-                    showThinkingLevelSheetState = showThinkingLevelSheetState,
-                    showTokenUsageSheetState = showTokenUsageSheetState,
                     sidebarCollapsed = sidebarCollapsed,
                     skillRepository = skillRepository,
                     viewModel = viewModel,
@@ -410,65 +411,34 @@ fun ChatScreen(
                     )
 
                     ChatScreenComposer(
+                        sendActions = sendActions,
+                        scroll = scroll,
+                        mediaLaunchers = mediaLaunchers,
+                        composerState = composerState,
+                        overlays = overlays,
                         attachments = attachments,
-                        cameraPermissionLauncher = mediaLaunchers.cameraPermissionLauncher,
                         chatInputFontScale = appearance.chatInputFontScale,
-                        context = context,
                         contextUsage = contextUsage,
                         contextUsageHint = contextUsageHint,
                         coroutineScope = coroutineScope,
-                        deferSendUntilVoiceFinished = deferSendUntilVoiceFinished,
-                        ensureMicPermissionFlow = mediaLaunchers.ensureMicPermissionFlow,
-                        filePickerLauncher = mediaLaunchers.filePickerLauncher,
-                        inputFieldValueState = inputFieldValueState,
-                        inputFocusRequester = inputFocusRequester,
-                        inputFocusedState = inputFocusedState,
                         inputText = inputText,
                         isStreaming = isStreaming,
-                        keyboardController = keyboardController,
-                        lastSendTimeMsState = lastSendTimeMsState,
-                        launchCamera = mediaLaunchers.launchCamera,
-                        listState = listState,
-                        mediaPickerLauncher = mediaLaunchers.mediaPickerLauncher,
                         messages = messages,
-                        noteSendForInputModePref = noteSendForInputModePref,
                         onEditProviderClick = onEditProviderClick,
                         onPreviewAttachment = onPreviewAttachment,
                         pastedTexts = pastedTexts,
-                        performSendOrEnqueue = performSendOrEnqueue,
-                        previewImageGalleryState = previewImageGalleryState,
                         providerRepository = providerRepository,
-                        releaseComposerAfterSend = releaseComposerAfterSend,
-                        sendSwipeLocationState = sendSwipeLocationState,
-                        sendSwipeProgressState = sendSwipeProgressState,
-                        showAttachMenuState = showAttachMenuState,
-                        showMoveSheetState = showMoveSheetState,
-                        swipeArmFraction = swipeArmFraction,
-                        swipeArrowHalfPx = swipeArrowHalfPx,
-                        swipeHapticOffsetPx = swipeHapticOffsetPx,
-                        swipeHaptics = swipeHaptics,
-                        swipeThresholdPx = swipeThresholdPx,
-                        tracedScrollToItem = scroll.tracedScrollToItem,
-                        userScrolledAwayState = scroll.userScrolledAwayState,
                         viewModel = viewModel,
                         voiceScreenItems = voiceScreenItems,
-                        voiceUsedSinceClearState = voiceUsedSinceClearState,
-                        webAppSheetTargetState = webAppSheetTargetState,
                     )
 
                     ChatScreenDialogs(
+                        overlays = overlays,
                         sessionId = sessionId,
                         inputText = inputText,
                         messages = messages,
                         chatRepository = chatRepository,
                         viewModel = viewModel,
-                        editingSessionState = editingSessionState,
-                        showMoveSheetState = showMoveSheetState,
-                        showClearChatDialogState = showClearChatDialogState,
-                        deleteFromHereTargetIdState = deleteFromHereTargetIdState,
-                        compactAboveTargetIdState = compactAboveTargetIdState,
-                        showNewChatStopDialogState = showNewChatStopDialogState,
-                        showEnhancedCacheDialogState = showEnhancedCacheDialogState,
                         onMoveToSession = onMoveToSession,
                         onNewChat = onNewChat,
                     )
@@ -477,6 +447,7 @@ fun ChatScreen(
         }
 
         ChatScreenSheetsAndOverlays(
+            overlays = overlays,
             sessionId = sessionId,
             viewModel = viewModel,
             providerRepository = providerRepository,
@@ -488,21 +459,9 @@ fun ChatScreen(
             showBrowserSheet = showBrowserSheet,
             showMemorySheet = showMemorySheet,
             memoryToolRecords = memoryToolRecords,
-            showTokenUsageSheetState = showTokenUsageSheetState,
-            showSkillsSheetState = showSkillsSheetState,
-            showMcpsSheetState = showMcpsSheetState,
-            showThinkingLevelSheetState = showThinkingLevelSheetState,
-            showModelPickerState = showModelPickerState,
             reopenModelPickerOnResume = reopenModelPickerOnResume,
             onModelGroupsClick = onModelGroupsClick,
             onEditProviderClick = onEditProviderClick,
-            previewUrlState = previewUrlState,
-            htmlPreviewHolderState = htmlPreviewHolderState,
-            htmlPreviewFallbackTitleState = htmlPreviewFallbackTitleState,
-            htmlPreviewFullscreenState = htmlPreviewFullscreenState,
-            previewImageGalleryState = previewImageGalleryState,
-            previewVideoFileState = previewVideoFileState,
-            webAppSheetTargetState = webAppSheetTargetState,
         )
     }
 }
