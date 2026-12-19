@@ -326,6 +326,7 @@ data class AssistantBlock(
      * Null for non-Gemini providers and thinking-off Gemini calls.
      */
     val thoughtSignature: String? = null,
+    val timing: com.openminis.app.tools.ToolTiming? = null,
 ) {
     val isText: Boolean get() = kind == "text"
 }

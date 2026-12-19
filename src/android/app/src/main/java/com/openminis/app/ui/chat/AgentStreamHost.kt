@@ -168,6 +168,8 @@ internal interface AgentStreamHost {
         currentText: String,
     ): ToolExecutionResult
 
+    suspend fun readHostFileEarly(args: JSONObject): ToolExecutionResult? = null
+    fun publishEarlyToolBlock(assistantId: String, block: AssistantBlock) {}
     fun onThinkingPhaseChanged(thinking: Boolean)
     fun onToolStarted()
     fun onToolStatus(status: String, toolName: String, isRunning: Boolean, toolTitle: String?)
@@ -321,6 +323,12 @@ internal class ChatViewModelStreamHost(private val vm: ChatViewModel) : AgentStr
         } else {
             vm.updateAssistantMessage(assistantId, content, isStreaming, toolBlocks)
         }
+    }
+
+    override suspend fun readHostFileEarly(args: JSONObject) = vm.toolDispatcher.speculativeRead(args)
+
+    override fun publishEarlyToolBlock(assistantId: String, block: AssistantBlock) {
+        vm.streamProjectionStore.updateEarlyResult(assistantId, block)
     }
 
     override fun sealAndSwapInLoopCompactBubble(

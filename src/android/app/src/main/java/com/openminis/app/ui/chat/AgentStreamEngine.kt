@@ -23,6 +23,7 @@ import com.openminis.app.ui.chat.ChatViewModel.Companion.TAG_STREAM
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import com.openminis.app.tools.ToolClock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -755,6 +756,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         acc.lastFileToolInputMs = 0L
         acc.lastOtherToolInputMs = 0L
 
+        acc.clocks[toolUseId] = ToolClock(host::elapsedRealtimeMs)
         val addedSnapshot = synchronized(state.allToolBlocks) {
             if (state.allToolBlocks.none { it.id == toolUseId }) {
                 state.allToolBlocks.add(
@@ -819,6 +821,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         chunk: LLMStreamChunk.ToolCallComplete,
     ) {
         val toolCompleteId = acc.deduplicator.dedupeComplete(chunk.id)
+        acc.clocks.getOrPut(toolCompleteId) { ToolClock(host::elapsedRealtimeMs) }.received()
         acc.toolCalls.add(Triple(toolCompleteId, chunk.name, chunk.args))
         chunk.thoughtSignature?.let { acc.toolCallSignatures[toolCompleteId] = it }
 
@@ -843,8 +846,8 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
     /**
      * Begin executing pure read-only tools (`file_read`, `read_image`, `memory_get`)
      * as soon as their arguments finish streaming, hiding I/O behind the remaining
-     * LLM stream. Speculative jobs never mutate `ToolLoopDetector` or `allToolBlocks`;
-     * they are awaited (or discarded cleanly on stream retry) at batch commit time.
+     * LLM stream. Only the current attempt may publish an early result. History and
+     * loop detection are still committed in stream order after a successful finish.
      */
     private fun maybeStartEarlyReadOnlyTool(
         state: RunState,
@@ -854,7 +857,9 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         args: JSONObject,
         argsText: String,
     ) {
-        if (!EarlyToolDispatchPolicy.isEligible(name, acc.isScriptedTurn, state.helperWrapUpInjected)) return
+        val fileCommand = name == "shell_execute" && !acc.isScriptedTurn && !state.helperWrapUpInjected &&
+            args.optInt("delay", 0) == 0 && com.openminis.app.sandbox.HostReadCommand.parse(args.optString("command")) != null
+        if (!fileCommand && !EarlyToolDispatchPolicy.isEligible(name, acc.isScriptedTurn, state.helperWrapUpInjected)) return
         val earlyScope = acc.earlyToolScope ?: return
         val earlySem = acc.earlyToolSemaphore ?: return
         val prepared = ToolCallPrecheck.prepare(
@@ -869,10 +874,14 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
             return
         }
         val liveTextSnapshot = acc.withPrefix(state.accumulatedText)
-        acc.earlyToolJobs[toolId] = earlyScope.async {
-            earlySem.withPermit {
+        val clock = acc.clocks.getValue(toolId)
+        clock.eligible()
+        acc.earlyToolJobs[toolId] = earlyScope.async(clock) {
+            val result = earlySem.withPermit {
+                clock.begin()
                 try {
-                    Result.success(
+                    if (fileCommand) Result.success(host.readHostFileEarly(args))
+                    else Result.success(
                         host.executeTool(
                             name = name,
                             argsJson = argsText,
@@ -886,8 +895,28 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                     throw ce
                 } catch (t: Throwable) {
                     Result.failure(t)
+                } finally { clock.end() }
+            }
+            val ready = result.getOrNull()
+            if (ready != null && (fileCommand || name == "file_search" || name == "file_read" || name == "repo_map")) {
+                withContext(host.uiDispatcher) {
+                    if (acc.clocks[toolId] === clock) {
+                        var preview: AssistantBlock? = null
+                        updateToolBlock(state, toolId) { block ->
+                            if (block.toolStatus != ToolBlockStatus.PENDING) return@updateToolBlock null
+                            val t = clock.snapshot()
+                            block.copy(content = ready.output, durationMs = t.runMs, timing = t,
+                                toolStatus = when {
+                                    ready.timedOut -> ToolBlockStatus.TIMEOUT
+                                    ready.success -> ToolBlockStatus.SUCCESS
+                                    else -> ToolBlockStatus.FAILED
+                                }).also { preview = it }
+                        }
+                        preview?.let { host.publishEarlyToolBlock(state.assistantId, it) }
+                    }
                 }
             }
+            result
         }
     }
 
@@ -1229,6 +1258,8 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
             }
             acc.toolCalls.mapIndexed { slotIndex, (id, name, args) ->
                 val earlyDeferred = acc.earlyToolJobs.remove(id)
+                val clock = acc.clocks.getOrPut(id) { ToolClock(host::elapsedRealtimeMs) }
+                if (earlyDeferred == null) clock.eligible()
                 async {
                     slotResults[slotIndex] = executeSingleToolCall(
                         state = state,
@@ -1237,6 +1268,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                         name = name,
                         args = args,
                         slots = slots,
+                        clock = clock,
                         earlyResult = earlyDeferred,
                     )
                 }
@@ -1309,7 +1341,8 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         name: String,
         args: JSONObject,
         slots: Semaphore,
-        earlyResult: Deferred<Result<ToolExecutionResult>>? = null,
+        clock: ToolClock,
+        earlyResult: Deferred<Result<ToolExecutionResult?>>? = null,
     ): List<AgentContentPart> {
         val resultParts = mutableListOf<AgentContentPart>()
         host.onToolStarted()
@@ -1373,11 +1406,14 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                 return resultParts
             }
 
-            val result = if (earlyResult != null) {
-                earlyResult.await().getOrThrow()
-            } else {
-                slots.withPermit {
-                    host.executeTool(name, argsStr, id, state.allToolBlocks, state.assistantId, state.accumulatedText)
+            val early = earlyResult?.await()?.getOrThrow()
+            if (earlyResult != null && early == null) clock.eligible()
+            val result = early ?: slots.withPermit {
+                withContext(clock) {
+                    clock.begin()
+                    try {
+                        host.executeTool(name, argsStr, id, state.allToolBlocks, state.assistantId, state.accumulatedText)
+                    } finally { clock.end() }
                 }
             }
             val postRecord = host.toolLoopDetector.record(
@@ -1406,13 +1442,14 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                 else -> ToolBlockStatus.FAILED
             }
             val updatedBlock = updateToolBlock(state, id) { prev ->
-                val elapsed = host.nowMs() - prev.startTimeMs
+                val timing = clock.snapshot()
                 val finalContent = if (prev.content.length > resultContent.length) prev.content else resultContent
                 prev.copy(
                     toolStatus = finalStatus,
                     content = finalContent,
                     toolTitle = result.toolTitle.ifEmpty { prev.toolTitle },
-                    durationMs = elapsed,
+                    durationMs = timing.runMs,
+                    timing = timing,
                     browserURL = result.pageURL ?: prev.browserURL,
                     imageFilePath = result.imageFilePath ?: prev.imageFilePath,
                 )

@@ -102,7 +102,7 @@ internal class ChatToolDispatcher(
                 }
                 result
             }
-            FileSearchTool.NAME -> FileSearchTool.execute(argsJson, fsSessionId(), context)
+            FileSearchTool.NAME -> com.openminis.app.tools.SearchScheduler.execute(argsJson, fsSessionId(), context)
             RepoMapTool.NAME -> RepoMapTool.execute(argsJson, fsSessionId(), context)
             FileWriteTool.NAME ->
                 if (blocksFileWriteTools()) {
@@ -382,6 +382,19 @@ internal class ChatToolDispatcher(
         }.getOrNull()
     }
 
+    /** Closed set of local reads. A miss must stay pending until stream commit. */
+    internal suspend fun speculativeRead(args: JSONObject): ToolExecutionResult? {
+        if (args.optInt("delay", 0) != 0) return null
+        val command = args.optString("command", "")
+        if (enforcesReadOnlyShell() && !ReadOnlyCommandGuard.check(command).allowed) return null
+        val result = ExecutionCoordinator.readOnHost(command, fsSessionId()) ?: return null
+        val output = result.output.ifBlank { "(no output)" }
+        return ToolExecutionResult(
+            com.openminis.app.data.EnvVarRedactor.redactIfEnabled(output).first,
+            true, toolTitle = args.optString("tool_title", "shell_execute"),
+        )
+    }
+
     private suspend fun executeShellCommand(
         argsJson: String,
         toolId: String,
@@ -418,6 +431,8 @@ internal class ChatToolDispatcher(
                 }
             }
 
+            if (delaySec == 0) speculativeRead(args)?.let { return it }
+
             // [T-android-overlay-finalize item 1] Removed the
             // shell-specific status hack ("shell: $toolTitle"). Since the
             // dispatch loop (~5003) now surfaces `tool_title` in the overlay
@@ -430,6 +445,7 @@ internal class ChatToolDispatcher(
             // Delay execution: block the agent flow without occupying the shell,
             // allowing other concurrent tasks to use it during the wait period.
             if (delaySec > 0) {
+                val delayStart = System.nanoTime()
                 for (remaining in delaySec downTo 1) {
                     val mm = remaining / 60
                     val ss = remaining % 60
@@ -450,6 +466,7 @@ internal class ChatToolDispatcher(
                     }
                     kotlinx.coroutines.delay(1000)
                 }
+                com.openminis.app.tools.currentToolClock()?.delayed((System.nanoTime() - delayStart) / 1_000_000)
                 synchronized(toolBlocks) {
                     val idx = toolBlocks.indexOfFirst { it.id == toolId }
                     if (idx >= 0) {

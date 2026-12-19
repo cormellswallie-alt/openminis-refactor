@@ -1,0 +1,3 @@
+<resources>
+    <string name="tool_timing_detail">参数 %1$d · 等待模型结束 %2$d · 排队 %3$d · 执行 %4$d · 收尾 %5$d · 总计 %6$d 毫秒\n%7$s · 执行中准备耗时 %8$d 毫秒 · 指定延迟 %9$d 毫秒</string>
+</resources>

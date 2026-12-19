@@ -169,7 +169,7 @@ internal fun toolTitleLabel(toolName: String): String = when (toolName) {
 internal fun formatToolDuration(ms: Long): String {
     val seconds = ms / 1000.0
     return when {
-        seconds < 1 -> String.format("%.1fs", seconds)
+        seconds < 1 -> "${ms.coerceAtLeast(0)} ms"
         seconds < 60 -> String.format("%.0fs", seconds)
         else -> {
             val m = (seconds / 60).toInt()

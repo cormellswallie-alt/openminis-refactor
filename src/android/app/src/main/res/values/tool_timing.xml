@@ -1,0 +1,3 @@
+<resources>
+    <string name="tool_timing_detail">Arguments %1$d · Stream wait %2$d · Queue %3$d · Run %4$d · Finalize %5$d · Total %6$d ms\n%7$s · Setup within run %8$d ms · Scheduled delay %9$d ms</string>
+</resources>

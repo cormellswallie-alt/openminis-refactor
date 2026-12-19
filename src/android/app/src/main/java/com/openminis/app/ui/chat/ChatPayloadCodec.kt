@@ -147,6 +147,7 @@ object ChatPayloadCodec {
                     appendQuoted(pageURL)
                     append(""","imageFilePath":""")
                     appendQuoted(imgPath)
+                    meta?.timing?.let { append(",\"timingV1\":").append(it.encode()) }
                     append(""","thoughtSignature":""")
                     part.thoughtSignature?.let { appendQuoted(it) } ?: append("null")
                     append("}}")

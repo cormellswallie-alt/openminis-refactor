@@ -140,6 +140,8 @@ object FileSearchTool {
                 maxResults = maxResults,
                 toolTitle = toolTitle,
             )
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             ToolExecutionResult("Error searching files: ${e.message}", false)
         }
@@ -180,213 +182,121 @@ object FileSearchTool {
             null
         }
 
-        val globMatcher: PathMatcher? = glob?.let { buildGlobMatcher(it) }
+        val globMatcher = glob?.let(::buildGlobMatcher)
         val normalizedDisplayRoot = displayRoot.trimEnd('/').ifEmpty { "/" }
+        val displayPrefix = normalizedDisplayRoot.trimEnd('/') + "/"
         val safeMaxResults = maxResults.coerceIn(1, MAX_RESULTS_HARD_CAP)
+        val filter = pattern?.let { SearchFilter.create(it, literal, ignoreCase) }
+        val matcher = compiledPattern?.matcher("")
+        val body = StringBuilder()
+        var emitted = 0
+        var matchedFiles = 0
+        var skipped = 0
+        var scanned = 0
+        var truncated = false
+        var scanLimit = false
 
-        val candidateFiles = mutableListOf<Pair<File, String>>()
-        var scannedCount = 0
-        var hitScanLimit = false
-
-        if (root.isFile) {
-            val name = root.name
-            if (globMatcher == null || matchesGlob(globMatcher, name, name)) {
-                candidateFiles.add(root to normalizedDisplayRoot)
+        fun emitEntry(entry: String): Boolean {
+            if (emitted >= safeMaxResults || body.length + entry.length + 1 > maxOutputChars) {
+                truncated = true
+                return false
             }
-            scannedCount = 1
-        } else {
+            if (emitted++ != 0) body.append('\n')
+            body.append(entry)
+            return true
+        }
+
+        fun visit(file: File, rel: String, info: WorkspaceIndex.Stamp): Boolean {
+            if (++scanned > MAX_FILES_SCANNED) {
+                scanLimit = true
+                return false
+            }
+            if (globMatcher != null && !matchesGlob(globMatcher, file.name, rel.ifEmpty { file.name })) return true
+            fun path() = if (rel.isEmpty()) normalizedDisplayRoot else displayPrefix + rel
+            if (matcher == null) return emitEntry("${path()} (${formatSize(info.size)})")
+            if (info.size > MAX_CONTENT_FILE_BYTES) { skipped++; return true }
+            val bytes = try { WorkspaceIndex.read(file, info) } catch (_: java.io.IOException) { null }
+                ?: return true
+            for (i in 0 until minOf(bytes.size, 8192)) {
+                if (bytes[i] == 0.toByte()) { skipped++; return true }
+            }
+            if (bytes.isEmpty() || filter?.maybe(bytes) == false) return true
+            val text = bytes.toString(Charsets.UTF_8)
+            if (filter != null && !NativeSearch.available && !filter.maybe(text)) return true
+            matcher.reset(text)
+            var lineNo = 0
+            var from = 0
+            var counted = false
+            while (from < text.length) {
+                if (lineNo and 1023 == 0) checkSearchCancelled()
+                var end = from
+                while (end < text.length && text[end] != '\n' && text[end] != '\r') end++
+                lineNo++
+                // Slice for complex patterns. In particular \A, \z and lookbehind
+                // must see exactly the same input as BufferedReader.readLine().
+                val hit = if (filter?.plain == true) {
+                    matcher.region(from, end).find()
+                } else matcher.reset(text.substring(from, end)).find()
+                if (hit) {
+                    val clipped = if (end - from > 300) text.substring(from, from + 300) + "…"
+                        else text.substring(from, end)
+                    if (!emitEntry("${path()}:$lineNo: $clipped")) return false
+                    if (!counted) { matchedFiles++; counted = true }
+                    if (emitted == safeMaxResults) { truncated = true; return false }
+                }
+                from = end + 1
+                if (from < text.length && text[end] == '\r' && text[from] == '\n') from++
+            }
+            return true
+        }
+
+        val initial = WorkspaceIndex.stat(root)
+        if (initial?.directory == true) {
             val stack = ArrayDeque<Pair<File, String>>()
             stack.addLast(root to "")
-            while (stack.isNotEmpty()) {
-                val (dir, relDir) = stack.removeLast()
-                val children = dir.list() ?: continue
-                children.sort()
-                // Push directories in reverse so LIFO traversal yields sorted order.
-                val subDirs = mutableListOf<Pair<File, String>>()
-                for (name in children) {
-                    if (!includeHidden && name.startsWith(".")) continue
-                    val child = File(dir, name)
-                    val relPath = if (relDir.isEmpty()) name else "$relDir/$name"
-                    if (child.isDirectory) {
-                        if (!includeHidden && name in DEFAULT_SKIP_DIRS) continue
-                        // Avoid symlink loops across mounted directories.
-                        if (isSymlink(child)) continue
-                        subDirs.add(child to relPath)
-                    } else if (child.isFile) {
-                        scannedCount++
-                        if (scannedCount > MAX_FILES_SCANNED) {
-                            hitScanLimit = true
-                            break
-                        }
-                        if (globMatcher == null || matchesGlob(globMatcher, name, relPath)) {
-                            val display = if (normalizedDisplayRoot == "/") {
-                                "/$relPath"
-                            } else {
-                                "$normalizedDisplayRoot/$relPath"
-                            }
-                            candidateFiles.add(child to display)
-                            // In file-listing mode, stop early once we have enough + 1 to detect truncation.
-                            if (compiledPattern == null && candidateFiles.size > safeMaxResults) {
-                                break
-                            }
-                        }
-                    }
+            walk@ while (stack.isNotEmpty()) {
+                checkSearchCancelled()
+                val (dir, rel) = stack.removeLast()
+                val info = if (dir == root) initial else WorkspaceIndex.stat(dir) ?: continue
+                if (!info.directory) continue
+                val names = WorkspaceIndex.children(dir, info) ?: continue
+                val children = ArrayList<Pair<File, String>>()
+                for (name in names) {
+                    if (!includeHidden && name.startsWith('.')) continue
+                    checkSearchCancelled()
+                    val file = File(dir, name)
+                    val child = WorkspaceIndex.stat(file) ?: continue
+                    val path = if (rel.isEmpty()) name else "$rel/$name"
+                    if (child.directory) {
+                        if (includeHidden || name !in DEFAULT_SKIP_DIRS) children.add(file to path)
+                    } else if (!visit(file, path, child)) break@walk
                 }
-                if (hitScanLimit || (compiledPattern == null && candidateFiles.size > safeMaxResults)) {
-                    break
-                }
-                for (i in subDirs.lastIndex downTo 0) {
-                    stack.addLast(subDirs[i])
-                }
+                for (i in children.lastIndex downTo 0) stack.addLast(children[i])
             }
-        }
-
-        // Mode 1: File discovery (no content pattern)
-        if (compiledPattern == null) {
-            val truncatedByCount = candidateFiles.size > safeMaxResults
-            val visible = if (truncatedByCount) candidateFiles.take(safeMaxResults) else candidateFiles
-            val body = StringBuilder()
-            var truncatedByChars = false
-            var emitted = 0
-            for ((file, displayPath) in visible) {
-                val line = "$displayPath (${formatSize(file.length())})"
-                if (body.length + line.length + 1 > maxOutputChars) {
-                    truncatedByChars = true
-                    break
-                }
-                if (emitted > 0) body.append('\n')
-                body.append(line)
-                emitted++
-            }
-            val header = buildString {
-                append("[file_search | ").append(normalizedDisplayRoot)
-                if (glob != null) append(" | glob=").append(glob)
-                append(" | ").append(emitted).append(" file")
-                if (emitted != 1) append('s')
-                if (truncatedByCount || truncatedByChars || hitScanLimit) {
-                    append(" | truncated, refine path or glob")
-                }
-                append(']')
-            }
-            val output = if (body.isEmpty()) header else "$header\n$body"
-            return ToolExecutionResult(output, true, toolTitle = toolTitle)
-        }
-
-        // Mode 2: Content search (regex or literal)
-        val body = StringBuilder()
-        var matchCount = 0
-        var matchedFileCount = 0
-        var skippedLargeOrBinary = 0
-        var truncated = false
-
-        val matcher = compiledPattern.matcher("")
-        val required = requiredSubstring(pattern.orEmpty(), literal, ignoreCase)
-        val probe = ByteArray(8192)
-        // Reuse a small read buffer. Large files still take the streaming path.
-        val small = ByteArray(64 * 1024)
-        for ((file, displayPath) in candidateFiles) {
-            if (truncated) break
-            val size = file.length()
-            if (size > MAX_CONTENT_FILE_BYTES) {
-                skippedLargeOrBinary++
-                continue
-            }
-            var fileHadMatch = false
-            var probed = size <= 0
-            fun hit(number: Int, text: String, start: Int, end: Int) {
-                if (matchCount >= safeMaxResults) { truncated = true; return }
-                val clipped = if (end - start > 300) text.substring(start, start + 300) + "…"
-                    else text.substring(start, end)
-                val entry = "$displayPath:$number: $clipped"
-                if (body.length + entry.length + 1 > maxOutputChars) { truncated = true; return }
-                if (matchCount > 0) body.append('\n')
-                body.append(entry)
-                matchCount++
-                if (!fileHadMatch) { matchedFileCount++; fileHadMatch = true }
-            }
-            try {
-                file.inputStream().use { input ->
-                    if (size in 1L until small.size.toLong()) {
-                        // An extra read distinguishes a short regular file from a growing stream.
-                        var count = 0
-                        while (count < small.size) {
-                            val n = input.read(small, count, small.size - count)
-                            if (n <= 0) break
-                            count += n
-                        }
-                        if (count < small.size) {
-                            for (i in 0 until minOf(count, 8192)) if (small[i] == 0.toByte()) {
-                                skippedLargeOrBinary++
-                                return@use
-                            }
-                            probed = true
-                            val text = String(small, 0, count, Charsets.UTF_8)
-                            if (required != null && !text.contains(required)) return@use
-                            matcher.reset(text)
-                            var start = 0
-                            var number = 0
-                            var nextCr = text.indexOf('\r')
-                            var nextLf = text.indexOf('\n')
-                            while (start < text.length && !truncated) {
-                                val end = minOf(if (nextCr < 0) text.length else nextCr,
-                                    if (nextLf < 0) text.length else nextLf)
-                                number++
-                                if (matcher.region(start, end).find()) hit(number, text, start, end)
-                                start = end + 1
-                                if (end == nextCr) {
-                                    if (nextLf == start) start++
-                                    nextCr = text.indexOf('\r', start)
-                                }
-                                if (nextLf >= 0 && nextLf < start) nextLf = text.indexOf('\n', start)
-                            }
-                            return@use
-                        }
-                        input.channel.position(0)
-                    }
-                    val stream = input.buffered()
-                    if (size > 0) {
-                        stream.mark(probe.size)
-                        val count = stream.read(probe, 0, minOf(size, probe.size.toLong()).toInt())
-                        for (i in 0 until count) if (probe[i] == 0.toByte()) {
-                            skippedLargeOrBinary++
-                            return@use
-                        }
-                        stream.reset()
-                        probed = true
-                    }
-                    val reader = stream.bufferedReader(Charsets.UTF_8)
-                    var lineNum = 0
-                    while (!truncated) {
-                        val line = reader.readLine() ?: break
-                        lineNum++
-                        if (matcher.reset(line).find()) hit(lineNum, line, 0, line.length)
-                    }
-                }
-            } catch (_: Exception) {
-                if (!probed) skippedLargeOrBinary++
-                // Skip unreadable files without aborting the rest of the search.
-            }
-            if (truncated) break
-        }
+        } else if (initial != null) visit(root, "", initial)
 
         val header = buildString {
             append("[file_search | ").append(normalizedDisplayRoot)
             if (glob != null) append(" | glob=").append(glob)
-            append(" | pattern=").append(pattern)
-            append(" | ").append(matchCount).append(" match")
-            if (matchCount != 1) append("es")
-            append(" across ").append(matchedFileCount).append(" file")
-            if (matchedFileCount != 1) append('s')
-            if (skippedLargeOrBinary > 0) {
-                append(" | skipped ").append(skippedLargeOrBinary).append(" binary/large")
-            }
-            if (truncated || hitScanLimit) {
-                append(" | truncated, narrow path/glob/pattern")
+            if (pattern != null) {
+                append(" | pattern=").append(pattern).append(" | ").append(emitted).append(" match")
+                if (emitted != 1) append("es")
+                append(" across ").append(matchedFiles).append(" file")
+                if (matchedFiles != 1) append('s')
+                if (skipped > 0) append(" | skipped ").append(skipped).append(" binary/large")
+                if (truncated || scanLimit) append(" | truncated, narrow path/glob/pattern")
+            } else {
+                append(" | ").append(emitted).append(" file")
+                if (emitted != 1) append('s')
+                if (truncated || scanLimit) append(" | truncated, refine path or glob")
             }
             append(']')
         }
-        val output = if (body.isEmpty()) header else "$header\n$body"
-        return ToolExecutionResult(output, true, toolTitle = toolTitle)
+        return ToolExecutionResult(if (body.isEmpty()) header else "$header\n$body", true, toolTitle = toolTitle)
+    }
+
+    private fun checkSearchCancelled() {
+        if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException("Search cancelled")
     }
 
     private fun buildGlobMatcher(glob: String): PathMatcher? = runCatching {
@@ -416,10 +326,6 @@ object FileSearchTool {
             matcher.matches(Paths.get(fileName)) || matcher.matches(Paths.get(relPath))
         }.getOrDefault(false)
     }
-
-    private fun isSymlink(file: File): Boolean = runCatching {
-        java.nio.file.Files.isSymbolicLink(file.toPath())
-    }.getOrDefault(false)
 
     private fun formatSize(bytes: Long): String = when {
         bytes < 1024L -> "${bytes}B"

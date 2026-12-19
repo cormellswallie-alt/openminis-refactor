@@ -1024,12 +1024,12 @@ internal fun ToolDetailSheet(
                         runCatching { org.json.JSONObject(block.content).optLong("elapsed_s", -1L) }.getOrDefault(-1L)
                             .takeIf { it >= 0 }?.let { it * 1000L } ?: block.durationMs
                     } else block.durationMs
-                    if ((shownDurationMs > 0 && !isLive) || block.startTimeMs > 0L) {
+                    if (((shownDurationMs > 0 || block.timing != null) && !isLive) || block.startTimeMs > 0L) {
                         Column(
                             horizontalAlignment = Alignment.End,
                             verticalArrangement = Arrangement.spacedBy(1.dp),
                         ) {
-                            if (shownDurationMs > 0 && !isLive) {
+                            if ((shownDurationMs > 0 || block.timing != null) && !isLive) {
                                 Text(
                                     text = formatToolDuration(shownDurationMs),
                                     fontSize = 11.sp,
@@ -1050,6 +1050,18 @@ internal fun ToolDetailSheet(
                     }
                 }
 
+                if (!isLive) block.timing?.let { timing ->
+                    Text(
+                        text = androidx.compose.ui.res.stringResource(
+                            com.openminis.app.R.string.tool_timing_detail,
+                            timing.argumentsMs, timing.streamWaitMs, timing.queueMs, timing.runMs,
+                            timing.finishMs, timing.totalMs, timing.route, timing.setupMs, timing.delayMs,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 10.dp),
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

@@ -146,6 +146,18 @@ internal class StreamProjectionStore(
         }
     }
 
+    /** Called on the UI dispatcher. A tool completing must not rewind a streaming text delta. */
+    fun updateEarlyResult(id: String, block: AssistantBlock) {
+        fun patch(blocks: List<AssistantBlock>): List<AssistantBlock> = blocks.map {
+            if (it.id == block.id && it.startTimeMs == block.startTimeMs && it.toolStatus == ToolBlockStatus.PENDING) block else it
+        }
+        flushStates[id]?.let { it.pendingBlocks = patch(it.pendingBlocks) }
+        _streamingById.update { current ->
+            val prev = current[id] ?: return@update current
+            current + (id to prev.copy(toolBlocks = patch(prev.toolBlocks)))
+        }
+    }
+
     fun updateAssistantMessage(
         id: String,
         content: String,

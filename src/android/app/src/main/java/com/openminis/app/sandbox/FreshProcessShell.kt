@@ -85,8 +85,11 @@ internal class FreshProcessShell(
         if (stopped) {
             // Stop arrived between the check and the spawn. Honour it rather
             // than running a command the user already cancelled.
-            runCatching { process.destroyForcibly() }
+            killCommand(process, readEof = null)
             live = null
+            runCatching { statusFile.delete() }
+            runCatching { File(exitDir, "$token.pid").delete() }
+            statusHandle = null
             return@withContext Pair("[Cancelled]", CANCELLED_EXIT)
         }
 

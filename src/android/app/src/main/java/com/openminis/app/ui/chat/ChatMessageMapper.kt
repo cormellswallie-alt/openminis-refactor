@@ -115,6 +115,7 @@ object ChatMessageMapper {
                             if (toolId.startsWith("thinking_")) continue
                             val toolInput = value.optString("input", "")
                             val result = toolResultMap[toolId]
+                            val timing = com.openminis.app.tools.ToolTiming.decode(value.optJSONArray("timingV1"))
                             val extractedSteer = result?.output?.let { ToolResultSteering.extractForDisplay(it) }
                             val displayOutput = extractedSteer?.cleanToolOutput ?: result?.output.orEmpty()
                             val pageURL = value.optString("pageURL", "").ifEmpty { null }
@@ -136,6 +137,8 @@ object ChatMessageMapper {
                                         result.success -> ToolBlockStatus.SUCCESS
                                         else -> ToolBlockStatus.FAILED
                                     },
+                                    timing = timing,
+                                    durationMs = timing?.runMs ?: 0L,
                                     browserURL = pageURL,
                                     imageFilePath = imgPath,
                                     thoughtSignature = value.optString("thoughtSignature", "").ifEmpty { null },

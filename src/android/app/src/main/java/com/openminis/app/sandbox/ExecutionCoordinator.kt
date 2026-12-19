@@ -42,10 +42,8 @@ object ExecutionCoordinator {
     /**
      * [T-android-shell-fresh-process] Which mechanism runs commands.
      *
-     * Defaults to the warm shell so step 1-3 change nothing for users; step 4
-     * flips it once the comparison harness shows the two paths agree. Kept
-     * mutable so a debug build can switch at runtime without a reinstall,
-     * which is how the step-3 comparison is driven.
+     * A separate process remains the production default. A debug build can
+     * compare worker and persistent modes without a reinstall.
      */
     @Volatile
     internal var executionStrategy: ShellExecutionStrategy = ShellExecutionStrategy.DEFAULT
@@ -244,15 +242,24 @@ object ExecutionCoordinator {
         appContext = context.applicationContext
     }
 
-    /**
-     * Execute a command in the session's persistent shell.
-     *
-     * Flow:
-     * 1. Get or create per-session Mutex (thread-safe via ConcurrentHashMap)
-     * 2. Acquire per-session Mutex (serializes commands within same session)
-     * 3. Get or create PersistentShell (protected by globalLock on creation)
-     * 4. Execute command
-     */
+    /** Never launches an interpreter, boots a rootfs, or falls back to a shell. */
+    internal suspend fun readOnHost(command: String, fsSessionId: String): CommandResult? {
+        val request = HostReadCommand.parse(command) ?: return null
+        if (!::appContext.isInitialized || !PRootKernel.isBooted ||
+            executionStrategy != ShellExecutionStrategy.FRESH_PROCESS ||
+            com.openminis.app.sandbox.root.RootSandboxManager.isRootActive ||
+            PRootKernel.customEnvironment["PATH"] != "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/bin" ||
+            envVarRepository?.allAsDict()?.keys.orEmpty().any { it in setOf("PATH", "ENV", "LD_PRELOAD", "LD_LIBRARY_PATH") }) return null
+        val root = SessionMounts.sessionDir(appContext.filesDir, fsSessionId, "workspace")
+        val started = System.currentTimeMillis()
+        val data = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { request.run(root) } ?: return null
+        // Escaped terminal sequences can include open-URL markers. Only the full command
+        // handler may process those, after the stream has committed.
+        if ('\u001b' in data) return null
+        com.openminis.app.tools.currentToolClock()?.route = "host"
+        return finalizeCommandResult(data, 0, started)
+    }
+
     suspend fun execute(
         sessionId: String,
         command: String,
@@ -263,6 +270,8 @@ object ExecutionCoordinator {
          *  [sessionId], so stop / cleanup never reach the parent's shell. */
         fsSessionId: String? = null,
     ): CommandResult {
+        val prepareStart = System.nanoTime()
+        if (lineCallback == null) readOnHost(command, fsSessionId ?: sessionId)?.let { return it }
         // [T-android-concurrent-shell] Pick a FREE shell from this session's
         // pool instead of queueing behind its one shell.
         //
@@ -335,6 +344,11 @@ object ExecutionCoordinator {
         // [T-android-shell-process-budget] The queue does not eat the
         // command's timeout: once admitted it runs with its full budget. A
         // fresh spawn that failed ran nothing, so it re-queues and retries.
+        val timer = com.openminis.app.tools.currentToolClock()
+        timer?.apply {
+            setup((System.nanoTime() - prepareStart) / 1_000_000)
+            route = executionStrategy.name
+        }
         val outcome = GlobalShellThrottle.run(
             tag = sessionId,
             isStartFailure = ::isStartFailure,
@@ -348,6 +362,10 @@ object ExecutionCoordinator {
                     executeWarm(sessionId, command, timeout, lineCallback, fsSessionId)
             }
         }
+        timer?.queued(when (outcome) {
+            is GlobalShellThrottle.Outcome.Ran -> outcome.queuedMs
+            is GlobalShellThrottle.Outcome.QueueTimedOut -> outcome.waitedMs
+        })
         return when (outcome) {
             is GlobalShellThrottle.Outcome.Ran -> {
                 if (!outcome.queued) outcome.value

@@ -5,6 +5,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -95,9 +97,11 @@ object GlobalShellThrottle {
         return fresh
     }
 
+    private val systemCounter: () -> Int = ::defaultProcessCounter
+
     /** Counts this app's live child processes. Swapped out in tests. */
     @Volatile
-    internal var processCounter: () -> Int = ::defaultProcessCounter
+    internal var processCounter: () -> Int = systemCounter
 
     /** Clock in ms. Swapped out in tests (virtual time). */
     @Volatile
@@ -105,6 +109,9 @@ object GlobalShellThrottle {
 
     /** FIFO: kotlinx [Mutex] hands the lock to waiters in arrival order. */
     private val admission = Mutex()
+    // Only the head of the FIFO waits here. A generation counter avoids missing
+    // a release between the process count and suspension, without stale wakeups.
+    private val releases = kotlinx.coroutines.flow.MutableStateFlow(0L)
     private val running = AtomicInteger(0)
     private val waiting = AtomicInteger(0)
     private class Reservation(val atMs: Long, val liveAtAdmission: Int)
@@ -152,22 +159,25 @@ object GlobalShellThrottle {
         while (true) {
             val remaining = maxQueueWaitMs - queuedMs
             val admitStart = clock()
-            val liveAtAdmission = if (remaining <= 0) null else withTimeoutOrNull(remaining) {
-                admit(tag) { live -> queued = true; lastLive = live }
+            val token = Any()
+            var admitted = false
+            try {
+                admitted = remaining > 0 && withTimeoutOrNull(remaining) {
+                    admit(tag, token) { live -> queued = true; lastLive = live }
+                } != null
+            } finally {
+                // Timeout can race a completed reservation before the result is dispatched.
+                if (!admitted) release(token)
             }
             queuedMs += clock() - admitStart
-            if (liveAtAdmission == null) {
+            if (!admitted) {
                 Log.w(TAG, "[$tag] gave up after ${queuedMs}ms in the queue (live=$lastLive budget=$PROCESS_BUDGET)")
                 return Outcome.QueueTimedOut(queuedMs, lastLive)
             }
-            val token = Any()
-            reservations[token] = Reservation(clock(), liveAtAdmission)
-            running.incrementAndGet()
             val value = try {
                 block()
             } finally {
-                reservations.remove(token)
-                running.decrementAndGet()
+                release(token)
             }
             if (!isStartFailure(value)) {
                 if (queued) Log.i(TAG, "[$tag] finished after queueing ${queuedMs}ms (start retries=$retries)")
@@ -194,7 +204,16 @@ object GlobalShellThrottle {
      * live count at admission. [onQueued] fires once, with the live count,
      * if the command has to wait.
      */
-    private suspend fun admit(tag: String, onQueued: (live: Int) -> Unit): Int {
+    private fun release(token: Any) {
+        if (reservations.remove(token) == null) return
+        running.decrementAndGet()
+        if (waiting.get() > 0) {
+            cachedProcCountAtMs = Long.MIN_VALUE
+            releases.update { it + 1 }
+        }
+    }
+
+    private suspend fun admit(tag: String, token: Any, onQueued: (live: Int) -> Unit): Int {
         var announced = false
         fun announce(live: Int, why: String) {
             if (announced) return
@@ -211,6 +230,9 @@ object GlobalShellThrottle {
                 // once, not a wait, and stays unannounced.
                 if (clock() - lockStart >= POLL_MS) announce(safeCount(), "behind earlier queued commands")
                 val live = awaitRoom(::announce)
+                // Reserve before unlocking: a simultaneous caller must see the admission.
+                reservations[token] = Reservation(clock(), live)
+                running.incrementAndGet()
                 if (announced) Log.i(TAG, "[$tag] dequeued after ${clock() - lockStart}ms (live=$live)")
                 live
             }
@@ -222,12 +244,15 @@ object GlobalShellThrottle {
     /** Poll until the budget has room; returns the live count then. */
     private suspend fun awaitRoom(announce: (live: Int, why: String) -> Unit): Int {
         while (true) {
-            val live = safeCount()
+            val generation = releases.value
+            // With no active commands the first admission is unconditional. Charge
+            // its full reservation if another command arrives before /proc catches up.
+            val live = if (running.get() == 0 && processCounter === systemCounter) 0 else safeCount()
             val reserved = reservedProcesses(live)
             // An idle gate always admits: see the class comment.
             if (running.get() == 0 || live + reserved + PROCESSES_PER_COMMAND <= PROCESS_BUDGET) return live
             announce(live, "process budget full")
-            delay(POLL_MS)
+            withTimeoutOrNull(POLL_MS) { releases.first { it != generation } }
         }
     }
 

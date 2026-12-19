@@ -372,13 +372,15 @@ internal class TurnStreamAccumulator(
     var earlyToolJob: CompletableJob? = null
     var earlyToolScope: CoroutineScope? = null
     var earlyToolSemaphore: Semaphore? = null
-    val earlyToolJobs: MutableMap<String, Deferred<Result<ToolExecutionResult>>> = ConcurrentHashMap()
+    val clocks = ConcurrentHashMap<String, com.openminis.app.tools.ToolClock>()
+    val earlyToolJobs: MutableMap<String, Deferred<Result<ToolExecutionResult?>>> = ConcurrentHashMap()
 
     fun cancelEarlyToolJobs() {
         for (job in earlyToolJobs.values) {
             job.cancel()
         }
         earlyToolJobs.clear()
+        clocks.clear()
         earlyToolJob?.cancel()
         earlyToolJob = null
         earlyToolScope = null

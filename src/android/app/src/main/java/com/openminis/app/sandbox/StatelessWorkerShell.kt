@@ -29,14 +29,10 @@ import kotlinx.coroutines.withContext
  *
  *  - One resident PRoot process runs a minimal POSIX `/bin/sh` loop reading job
  *    directory paths on stdin and double-forking `setsid /bin/sh "$job_dir/runner.sh" &`.
- *  - Each command gets its own directory under `<rootfs>/.minis-worker/<session>/<token>/`
- *    holding `cmd.sh`, `runner.sh` (with isolated env exports and `cd /root`), `out`,
- *    `pid`, and an atomically renamed `exit` status file (`exit.tmp` -> `exit`).
- *  - Because `out` is a regular file (never a shared pipe) and `exit` is written
- *    atomically out-of-band, commands run genuinely concurrently, cannot forge or
- *    corrupt completion, cannot hang when leaving behind detached daemons, and can
- *    be killed individually by process group (`kill -9 -<pgid>`) while the worker
- *    stays alive.
+ *  - User stdout and stderr always go to an isolated output file. The control
+ *    pipe carries only the runner's job UUID and exit status. The payload cannot
+ *    inherit its descriptor. Wake up immediately on completion without polling
+ *    status files. PID publication remains atomic. Never replay an accepted command.
  */
 internal class StatelessWorkerShell private constructor(
     val sessionId: String,
@@ -52,6 +48,7 @@ internal class StatelessWorkerShell private constructor(
     private class ActiveJob(
         val pidFile: File,
         val cancelled: AtomicBoolean = AtomicBoolean(false),
+        val done: kotlinx.coroutines.CompletableDeferred<Int> = kotlinx.coroutines.CompletableDeferred(),
     )
 
     private val lifecycleLock = Any()
@@ -72,7 +69,7 @@ internal class StatelessWorkerShell private constructor(
     private var stderrDrain: StderrDrain? = null
 
     @Volatile
-    private var stdoutDrain: StderrDrain? = null
+    private var notifications: Thread? = null
 
     @Volatile
     private var useNoSeccomp: Boolean = useNoSeccompInitial
@@ -140,9 +137,17 @@ internal class StatelessWorkerShell private constructor(
         workerProcess = process
         workerStartedAtMs = System.currentTimeMillis()
         workerStdin = BufferedWriter(OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8))
-        stdoutDrain = StderrDrain(process.inputStream) { line ->
-            Log.d(TAG, "[$sessionId][stdout] $line")
-        }.start()
+        notifications = kotlin.concurrent.thread(isDaemon = true, name = "MinisWorker-notify") {
+            try {
+                process.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        if (line.length !in 38..40 || line[36] != ' ') return@forEach
+                        val rc = line.substring(37).toIntOrNull() ?: return@forEach
+                        if (rc in 0..255) activeJobs[line.substring(0,36)]?.done?.complete(rc)
+                    }
+                }
+            } catch (_: java.io.IOException) { /* shutdown closes the pipe */ }
+        }
         stderrDrain = StderrDrain(process.errorStream) { line ->
             Log.d("PRootWorkerStderr", "[$sessionId] $line")
         }.start()
@@ -156,9 +161,9 @@ internal class StatelessWorkerShell private constructor(
             if (p.isAlive) runCatching { p.destroyForcibly() }
         }
         workerProcess = null
-        stdoutDrain?.finish(100)
+        runCatching { notifications?.join(100L) }
         stderrDrain?.finish(100)
-        stdoutDrain = null
+        notifications = null
         stderrDrain = null
     }
 
@@ -184,7 +189,6 @@ internal class StatelessWorkerShell private constructor(
         val jobGuestDir = "$guestJobsPrefix/$token"
         val outFile = File(jobHostDir, "out")
         val pidFile = File(jobHostDir, "pid")
-        val exitFile = File(jobHostDir, "exit")
 
         val staged = runCatching {
             if (!hostJobsRoot.isDirectory) hostJobsRoot.mkdirs()
@@ -203,6 +207,7 @@ internal class StatelessWorkerShell private constructor(
                     guestJobDir = jobGuestDir,
                     envVars = mergedEnv,
                     cwd = guestCwd,
+                    token = token,
                 ),
                 StandardCharsets.UTF_8,
             )
@@ -250,7 +255,7 @@ internal class StatelessWorkerShell private constructor(
         var fileOffset = 0L
         var timedOut = false
         var cancelled = false
-        var workerDiedBeforeStart = false
+        var lostWorker = false
         val startMs = System.currentTimeMillis()
         val deadlineMs = startMs + timeout
         var pollMs = INITIAL_POLL_MS
@@ -316,7 +321,7 @@ internal class StatelessWorkerShell private constructor(
 
         var exitCode = 0
         try {
-            while (!exitFile.exists()) {
+            while (!job.done.isCompleted) {
                 if (job.cancelled.get()) {
                     cancelled = true
                     killJob(pidFile)
@@ -330,9 +335,9 @@ internal class StatelessWorkerShell private constructor(
                     break
                 }
                 val gotOutput = drainOutputFile(endOfInput = false)
-                if (!isAlive && !pidFile.exists() && !exitFile.exists()) {
+                if (!isAlive || notifications?.isAlive != true) {
                     delay(20L)
-                    if (!pidFile.exists() && !exitFile.exists()) {
+                    if (!job.done.isCompleted) {
                         // Inspect whether the worker died from an early GH#186 seccomp crash
                         // (after pb.start() returned alive) and latch sticky NO_SECCOMP.
                         val deadProc = workerProcess
@@ -349,7 +354,8 @@ internal class StatelessWorkerShell private constructor(
                             useNoSeccomp = true
                             ExecutionCoordinator.freshUseNoSeccomp = true
                         }
-                        workerDiedBeforeStart = true
+                        lostWorker = true
+                        killJob(pidFile)
                         break
                     }
                 }
@@ -359,12 +365,11 @@ internal class StatelessWorkerShell private constructor(
                     (pollMs * 2).coerceAtMost(MAX_POLL_MS)
                 }
                 val waitMs = minOf(pollMs, (deadlineMs - now).coerceAtLeast(1L))
-                delay(waitMs)
+                kotlinx.coroutines.withTimeoutOrNull(waitMs) { job.done.await() }
             }
             drainOutputFile(endOfInput = true)
-            if (!workerDiedBeforeStart && !cancelled && !timedOut) {
-                exitCode = readExitCode(exitFile)
-            }
+            if (!lostWorker && !cancelled && !timedOut) exitCode = job.done.await()
+            if (job.cancelled.get()) cancelled = true
         } catch (ce: CancellationException) {
             job.cancelled.set(true)
             killJob(pidFile)
@@ -376,8 +381,8 @@ internal class StatelessWorkerShell private constructor(
             runCatching { jobHostDir.deleteRecursively() }
         }
 
-        if (workerDiedBeforeStart) {
-            return@withContext Pair("", WORKER_UNAVAILABLE_EXIT)
+        if (lostWorker) {
+            return@withContext Pair("${output}\n[Worker exited before acknowledging completion]", -1)
         }
         if (cancelled) {
             val partial = output.toString()
@@ -404,6 +409,7 @@ internal class StatelessWorkerShell private constructor(
         for (job in activeJobs.values) {
             job.cancelled.set(true)
             killJob(job.pidFile)
+            job.done.complete(FreshProcessShell.CANCELLED_EXIT)
         }
     }
 
@@ -422,9 +428,9 @@ internal class StatelessWorkerShell private constructor(
                 }
             }
             workerProcess = null
-            stdoutDrain?.finish(100)
+            runCatching { notifications?.join(100L) }
             stderrDrain?.finish(100)
-            stdoutDrain = null
+            notifications = null
             stderrDrain = null
         }
     }
@@ -432,11 +438,11 @@ internal class StatelessWorkerShell private constructor(
     private fun killJob(pidFile: File) {
         var pgid = readPgid(pidFile)
         if (pgid == null) {
-            // Stop/timeout may race runner.sh writing its atomic pid file; retry briefly.
-            repeat(3) {
-                runCatching { Thread.sleep(25L) }
+            // Stop/timeout may race the runner writing its pid file; retry briefly.
+            for (i in 1..3) {
+                runCatching { Thread.sleep(10L) }
                 pgid = readPgid(pidFile)
-                if (pgid != null) return@repeat
+                if (pgid != null) break
             }
         }
         val target = pgid ?: return
@@ -448,16 +454,6 @@ internal class StatelessWorkerShell private constructor(
         return if (v > 1) v else null
     }
 
-    private fun readExitCode(exitFile: File): Int {
-        repeat(3) {
-            val v = runCatching { exitFile.readText().trim().toIntOrNull() }.getOrNull()
-            if (v != null) return v
-            if (!exitFile.exists()) return 0
-            runCatching { Thread.sleep(5) }
-        }
-        return 0
-    }
-
     companion object {
         private const val TAG = "StatelessWorkerShell"
         const val WORKER_DIR_NAME = ".minis-worker"
@@ -465,7 +461,7 @@ internal class StatelessWorkerShell private constructor(
 
         private const val INITIAL_POLL_MS = 2L
         private const val ACTIVE_STREAM_POLL_MS = 4L
-        private const val MAX_POLL_MS = 25L
+        private const val MAX_POLL_MS = 80L
         private const val STALE_JOB_DIR_MS = 60 * 60_000L
         private const val JOB_PRUNE_INTERVAL_MS = 5 * 60_000L
 
@@ -485,7 +481,7 @@ internal class StatelessWorkerShell private constructor(
         const val WORKER_LOOP_SCRIPT =
             "while IFS= read -r job_dir; do " +
                 "[ -n \"\$job_dir\" ] || continue; " +
-                "( ${ForegroundCommandGroup.SETSID} /bin/sh \"\$job_dir/runner.sh\" </dev/null >/dev/null 2>&1 & ); " +
+                "( ${ForegroundCommandGroup.SETSID} /bin/sh \"\$job_dir/runner.sh\" 3>&1 </dev/null >/dev/null 2>&1 & ); " +
                 "done"
 
         /** POSIX single-quote escaping safe for any UTF-8 value. */
@@ -497,6 +493,7 @@ internal class StatelessWorkerShell private constructor(
             guestJobDir: String,
             envVars: Map<String, String>,
             cwd: String?,
+            token: String = "",
         ): String = buildString {
             val qDir = posixSingleQuote(guestJobDir)
             append("printf '%s' \"\$\$\" > ").append(qDir).append("/pid.tmp && mv ")
@@ -508,11 +505,10 @@ internal class StatelessWorkerShell private constructor(
                 if (!ENV_KEY_REGEX.matches(k)) continue
                 append("export ").append(k).append('=').append(posixSingleQuote(v)).append('\n')
             }
-            append("/bin/sh ").append(qDir).append("/cmd.sh </dev/null >")
+            append("/bin/sh ").append(qDir).append("/cmd.sh 3>&- </dev/null >")
                 .append(qDir).append("/out 2>&1\n")
             append("rc=\$?\n")
-            append("printf '%s' \"\$rc\" > ").append(qDir).append("/exit.tmp\n")
-            append("mv ").append(qDir).append("/exit.tmp ").append(qDir).append("/exit\n")
+            append("printf '%s %s\\n' ").append(posixSingleQuote(token)).append(" \"\$rc\" >&3\n")
             append("exit \"\$rc\"\n")
         }
 

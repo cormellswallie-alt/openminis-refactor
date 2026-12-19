@@ -189,7 +189,9 @@ object RepoMapTool {
         val parsed = sourceFiles.mapNotNull { file ->
             val rel = runCatching { file.relativeTo(rootDir).path.replace('\\', '/') }
                 .getOrElse { file.name }
-            val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return@mapNotNull null
+            val version = WorkspaceIndex.stat(file) ?: return@mapNotNull null
+            val text = runCatching { WorkspaceIndex.read(file, version)?.toString(Charsets.UTF_8) }
+                .getOrNull() ?: return@mapNotNull null
             if (text.indexOf('\u0000') >= 0) return@mapNotNull null
             ParsedFile(rel, text, extractSymbols(text))
         }
@@ -285,17 +287,18 @@ object RepoMapTool {
         stack.addLast(root)
         while (stack.isNotEmpty() && collected.size < MAX_SCANNED_FILES) {
             val dir = stack.removeLast()
-            val names = dir.list() ?: continue
-            names.sort()
+            val info = WorkspaceIndex.stat(dir) ?: continue
+            if (!info.directory) continue
+            val names = WorkspaceIndex.children(dir, info) ?: continue
             for (name in names) {
                 if (collected.size >= MAX_SCANNED_FILES) break
                 val child = File(dir, name)
-                if (child.isDirectory) {
+                val childInfo = WorkspaceIndex.stat(child) ?: continue
+                if (childInfo.directory) {
                     if (name !in SKIP_DIRS && !name.startsWith(".")) {
                         stack.addLast(child)
                     }
-                } else if (child.isFile &&
-                    child.length() in 1L..MAX_FILE_BYTES &&
+                } else if (childInfo.size in 1L..MAX_FILE_BYTES &&
                     child.extension.lowercase() in SUPPORTED_EXTENSIONS
                 ) {
                     collected.add(child)

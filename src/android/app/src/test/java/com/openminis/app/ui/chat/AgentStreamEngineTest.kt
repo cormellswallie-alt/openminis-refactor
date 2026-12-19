@@ -424,6 +424,53 @@ class AgentStreamEngineTest {
 
     // ── Test Doubles ────────────────────────────────────────────────────
 
+    @Test
+    fun `early host reads commit once and shell misses wait for stream end`() = runTest {
+        for (available in listOf(false, true)) {
+            val host = FakeAgentStreamHost(this)
+            val streamEnded = AtomicBoolean(false)
+            val earlyRead = CompletableDeferred<Unit>()
+            val preview = CompletableDeferred<Unit>()
+            val commands = mutableListOf<String>()
+            host.readHostHandler = { args ->
+                assertFalse(streamEnded.get())
+                assertEquals("cat /var/minis/workspace/a.txt",args.getString("command"))
+                earlyRead.complete(Unit)
+                if (available) ToolExecutionResult("abc", true) else null
+            }
+            host.earlyBlock = { block ->
+                assertEquals("abc",block.content)
+                assertEquals(ToolBlockStatus.SUCCESS,block.toolStatus)
+                preview.complete(Unit)
+            }
+            host.toolHandler = { _, args ->
+                assertTrue(streamEnded.get())
+                synchronized(commands) { commands.add(JSONObject(args).getString("command")) }
+                ToolExecutionResult("ok",true)
+            }
+            val attempts = AtomicInteger(0)
+            val provider = FakeProvider("test") {
+                flow {
+                    if(attempts.getAndIncrement()==0) {
+                        for ((i,cmd) in listOf("cat /var/minis/workspace/a.txt","echo x > /tmp/other").withIndex()) {
+                            emit(LLMStreamChunk.ToolUseStart("r$i","shell_execute"))
+                            emit(LLMStreamChunk.ToolCallComplete("r$i","shell_execute",JSONObject().put("command",cmd)))
+                        }
+                        earlyRead.await()
+                        if(available) preview.await()
+                        streamEnded.set(true)
+                        emit(LLMStreamChunk.Finished("tool_use"))
+                    } else { emit(LLMStreamChunk.Text("done")); emit(LLMStreamChunk.Finished("stop")) }
+                }
+            }
+            host.currentProvider=provider
+            AgentStreamEngine(host).run(provider,"system",emptyList(),FallbackStrategy.entries.first(),emptyList())
+            assertEquals(if(available)1 else 2,commands.size)
+            assertEquals(1,commands.count { it.startsWith("echo") })
+            assertEquals(available,preview.isCompleted)
+        }
+    }
+
     private class FakeProvider(
         modelId: String,
         private val streamFactory: () -> Flow<LLMStreamChunk>,
@@ -598,6 +645,10 @@ class AgentStreamEngineTest {
         override suspend fun persistToolResultMessage(resultParts: List<AgentContentPart>): String? = "db_tool"
         override fun persistHiddenUserNudgeAsync(nudge: String) = Unit
         override suspend fun updateLiveSessionPreview(parts: List<AgentContentPart>, blockMeta: Map<String, AssistantBlock>) = Unit
+        var readHostHandler: (JSONObject) -> ToolExecutionResult? = { null }
+        var earlyBlock: (AssistantBlock) -> Unit = {}
+        override suspend fun readHostFileEarly(args: JSONObject) = readHostHandler(args)
+        override fun publishEarlyToolBlock(assistantId: String, block: AssistantBlock) = earlyBlock(block)
         override suspend fun executeTool(
             name: String,
             argsJson: String,

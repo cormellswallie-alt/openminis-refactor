@@ -26,3 +26,7 @@ target_link_libraries(pty_bridge ${log-lib})
 target_link_libraries(minis_crash_handler ${log-lib})
 target_link_libraries(jieba_jni ${log-lib})
 target_link_libraries(minis_capture_jni ${log-lib})
+
+# Filesystem version stamps and byte-level filters for host file tools.
+add_library(minis_search SHARED search_jni.c)
+target_link_options(minis_search PRIVATE "-Wl,-z,max-page-size=16384")

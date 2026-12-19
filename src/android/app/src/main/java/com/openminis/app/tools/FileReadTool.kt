@@ -124,7 +124,10 @@ object FileReadTool {
         var pendingCr = false
         var inLine = false
         val buf = ByteArray(64 * 1024)
-        file.inputStream().use { input ->
+        val snapshot = if (size in 1..(64L * 1024)) {
+            WorkspaceIndex.stat(file)?.let { WorkspaceIndex.read(file, it) }
+        } else null
+        (snapshot?.inputStream() ?: file.inputStream()).use { input ->
             var first = true
             while (true) {
                 val n = input.read(buf)

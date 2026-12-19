@@ -297,17 +297,8 @@ object RootFileBridge {
         val normalizedDisplay = displayRoot.trimEnd('/').ifEmpty { "/" }
         val quotedHost = RootChrootEngine.shellQuote(normalizedHost)
 
-        val existsRes = RootSandboxManager.execRoot(
-            "[ -e $quotedHost ] && echo OK || echo MISSING",
-            timeoutMs = 5_000L,
-        )
-        if (!existsRes.stdout.contains("OK")) {
-            return ToolExecutionResult(
-                "Error: Path not found: $displayRoot",
-                false,
-                toolTitle = toolTitle,
-            )
-        }
+        val check = "[ -e $quotedHost ] || exit 44"
+        fun error(message: String) = ToolExecutionResult(message, false, toolTitle = toolTitle)
 
         val findExpr = buildFindCommand(
             quotedHost = quotedHost,
@@ -319,6 +310,7 @@ object RootFileBridge {
         if (pattern.isNullOrEmpty()) {
             val limitPlusOne = safeMax + 1
             val script = """
+                $check
                 $findExpr 2>/dev/null | head -n $limitPlusOne | while IFS= read -r f; do
                     sz=${'$'}(stat -c %s "${'$'}f" 2>/dev/null || echo 0)
                     printf '%s\t%s\n' "${'$'}sz" "${'$'}f"
@@ -326,6 +318,8 @@ object RootFileBridge {
             """.trimIndent()
 
             val res = RootSandboxManager.execRoot(script, timeoutMs = 25_000L)
+            if (res.exitCode == 44) return error("Error: Path not found: $displayRoot")
+            if (!res.ok) return error("Root file listing failed (${res.exitCode})")
             val rows = res.stdout.lineSequence()
                 .filter { it.isNotBlank() }
                 .mapNotNull { line ->
@@ -378,13 +372,10 @@ object RootFileBridge {
         val limitPlusOne = safeMax + 1
 
         // Limit candidate files scanned so searching `/` or `/data` stays bounded and responsive.
-        val script = """
-            $findExpr 2>/dev/null | head -n 5000 | while IFS= read -r f; do
-                grep $grepFlags -- $quotedPattern "${'$'}f" 2>/dev/null || true
-            done | head -n $limitPlusOne
-        """.trimIndent()
-
+        val script = "$check\n" + batchSearch(findExpr, grepFlags, quotedPattern, limitPlusOne)
         val res = RootSandboxManager.execRoot(script, timeoutMs = 30_000L)
+        if (res.exitCode == 44) return error("Error: Path not found: $displayRoot")
+        if (!res.ok) return error("Root search failed (${res.exitCode})")
         val rawLines = res.stdout.lineSequence().filter { it.isNotEmpty() }.toList()
         val truncatedByCount = rawLines.size > safeMax
         val visible = if (truncatedByCount) rawLines.take(safeMax) else rawLines
@@ -643,6 +634,30 @@ object RootFileBridge {
         header += "]"
         return ToolExecutionResult("$header\n$content", true, toolTitle = toolTitle)
     }
+
+    // Android mksh and BusyBox support read -d. Keep a POSIX fallback for other shells.
+    // Never interpolate a file name as shell code. Bound candidates before invoking grep.
+    internal fun batchSearch(find: String, flags: String, quoted: String, count: Int): String = """
+        if (printf 'x\0' | (IFS= read -r -d '' f)) 2>/dev/null; then
+            ${find}0 2>/dev/null | (
+                n=0
+                while [ "${'$'}n" -lt 5000 ] && IFS= read -r -d '' f; do
+                    printf '%s\0' "${'$'}f"
+                    n=${'$'}((n + 1))
+                done
+            )
+        else
+            # On shells without read -d, pass names as arguments, never shell code.
+            ${find}0 2>/dev/null | xargs -0 -n 64 sh -c '
+                nl=${'$'}(printf "\nx")
+                nl=${'$'}{nl%x}
+                for f do
+                    case "${'$'}f" in *"${'$'}nl"*) continue;; esac
+                    printf "%s\n" "${'$'}f"
+                done
+            ' sh | head -n 5000 | while IFS= read -r f; do printf '%s\0' "${'$'}f"; done
+        fi | xargs -0 -n 64 grep $flags -- $quoted 2>/dev/null | head -n $count
+    """.trimIndent()
 
     private fun buildFindCommand(
         quotedHost: String,
