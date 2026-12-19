@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import com.openminis.app.tools.ToolClock
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -530,6 +531,11 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                 )
                 flowOf(*scriptedTurn.asStreamChunks().toTypedArray())
             } else {
+                // Drain at the request boundary, including the first send, retries and
+                // provider switches. Keep the marker outside speculative response blocks.
+                if (!host.isHelper && host.hasPendingToolSteers() && deliverCorrections(state)) {
+                    acc.turnStartBlockIndex = snapshotToolBlocks(state).size
+                }
                 val outboundHistory = host.prepareOutboundRequestHistory(state.lastContextTokens)
                 val dispatchInputTokens = host.recordOutboundDispatch(outboundHistory, state.loopProvider.model)
                 val maxTokens = host.dynamicMaxTokens(state.loopProvider, dispatchInputTokens)
@@ -857,16 +863,16 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         args: JSONObject,
         argsText: String,
     ) {
-        val fileCommand = name == "shell_execute" && !acc.isScriptedTurn && !state.helperWrapUpInjected &&
-            args.optInt("delay", 0) == 0 && com.openminis.app.sandbox.HostReadCommand.parse(args.optString("command")) != null
-        if (!fileCommand && !EarlyToolDispatchPolicy.isEligible(name, acc.isScriptedTurn, state.helperWrapUpInjected)) return
         val earlyScope = acc.earlyToolScope ?: return
         val earlySem = acc.earlyToolSemaphore ?: return
-        val prepared = ToolCallPrecheck.prepare(
-            name, args, state.latestToolInputs[toolId], host.agentTools,
-        )
-        if (prepared.truncatedWriteRefusal != null) return
+        if (toolId in acc.earlyToolJobs || acc.toolCalls.lastOrNull()?.first != toolId) return
+        if (!ToolDependencyScheduler.canStartEarly(acc.toolCalls, acc.isScriptedTurn, state.helperWrapUpInjected)) return
+        val fileCommand = name == "shell_execute"
+        // Defer malformed calls to batch repair. Never mutate streamed input speculatively.
         if (ToolCallPrecheck.validate(name, args, host.agentTools) != null) return
+        val snapshot = JSONObject(argsText)
+        val prepared = ToolCallPrecheck.prepare(name, snapshot, state.latestToolInputs[toolId], host.agentTools)
+        if (prepared.repairs.isNotEmpty()) return
         val paramsMap = ChatPayloadCodec.parseToolParams(argsText)
         if (!ScriptedToolTurn.isScriptedId(toolId) &&
             host.toolLoopDetector.check(name, paramsMap).level == Level.CRITICAL
@@ -880,7 +886,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
             val result = earlySem.withPermit {
                 clock.begin()
                 try {
-                    if (fileCommand) Result.success(host.readHostFileEarly(args))
+                    if (fileCommand) Result.success(host.readHostFileEarly(snapshot))
                     else Result.success(
                         host.executeTool(
                             name = name,
@@ -1102,10 +1108,9 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
     ): NoToolCallsOutcome {
         AppLogger.info(TAG_STREAM, "runAgentLoop turn=${acc.turn} no tool calls → break (finishReason=${acc.turnFinishReason})")
         val blocksSnapshot = snapshotToolBlocks(state)
-        publishUi(state, isStreaming = false, blocks = blocksSnapshot)
         val turnParts = ChatPayloadCodec.buildTurnParts(blocksSnapshot, acc.turnStartBlockIndex, state.allToolInputs)
         val blockMeta = toolBlockMeta(blocksSnapshot)
-        host.persistAssistantTurn(
+        val assistantRowId = host.persistAssistantTurn(
             turnParts = turnParts,
             usage = acc.lastUsage,
             reasoningContent = turnReasoningContent,
@@ -1113,6 +1118,18 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
             uiAssistantId = state.assistantId,
             streamMs = acc.turnStreamMs,
         )
+
+        if (assistantRowId != null && host.agentHistory.lastOrNull()?.role == LLMMessage.Role.ASSISTANT) {
+            val i = host.agentHistory.lastIndex
+            host.agentHistory[i] = host.agentHistory[i].copy(dbMessageId = assistantRowId)
+        }
+        if (acc.turnFinishReason != null && acc.turn + 1 < state.turnCap &&
+            acc.textSnapshot().isNotBlank() && host.hasPendingToolSteers() && deliverCorrections(state)) {
+            if (acc.turn == 0) host.generateSessionTitleIfNeeded()
+            state.appendAccumulatedText("\n\n")
+            return NoToolCallsOutcome.CONTINUE_NEXT_TURN
+        }
+        publishUi(state, isStreaming = false, blocks = blocksSnapshot)
 
         val hasVisibleContent = state.accumulatedText.isNotBlank() ||
             blocksSnapshot.any { it.kind == "tool_use" || (it.kind == "text" && it.content.isNotBlank()) }
@@ -1250,54 +1267,38 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         val liveMeta = toolBlockMeta(preDispatchSnapshot)
 
         val slots = acc.earlyToolSemaphore ?: Semaphore(host.maxConcurrentTools)
-        val slotResults = arrayOfNulls<List<AgentContentPart>>(acc.toolCalls.size)
-        coroutineScope {
+        // Resolve paths before building edges. Prepare exactly once on the live arguments so a
+        // repaired truncated write still carries its refusal into the worker.
+        val prepared = acc.toolCalls.map { (id, name, args) ->
+            if (id !in acc.earlyToolJobs) acc.clocks.getOrPut(id) { ToolClock(host::elapsedRealtimeMs) }.eligible()
+            ToolCallPrecheck.prepare(name, args, state.latestToolInputs[id], host.agentTools)
+        }
+        val accesses = acc.toolCalls.map { (_, name, args) -> ToolDependencyScheduler.access(name, args) }
+        val results = coroutineScope {
             // Overlap live session preview Room write with concurrent tool execution.
             launch(host.ioDispatcher) {
                 runCatching { host.updateLiveSessionPreview(livePreviewParts, liveMeta) }
             }
-            acc.toolCalls.mapIndexed { slotIndex, (id, name, args) ->
-                val earlyDeferred = acc.earlyToolJobs.remove(id)
-                val clock = acc.clocks.getOrPut(id) { ToolClock(host::elapsedRealtimeMs) }
-                if (earlyDeferred == null) clock.eligible()
-                async {
-                    slotResults[slotIndex] = executeSingleToolCall(
-                        state = state,
-                        turn = acc.turn,
-                        id = id,
-                        name = name,
-                        args = args,
-                        slots = slots,
-                        clock = clock,
-                        earlyResult = earlyDeferred,
-                    )
-                }
-            }.awaitAll()
+            ToolDependencyScheduler.execute(accesses) { index ->
+                val (id, name, args) = acc.toolCalls[index]
+                executeSingleToolCall(
+                    state = state,
+                    prepared = prepared[index],
+                    id = id,
+                    name = name,
+                    args = args,
+                    slots = slots,
+                    clock = acc.clocks.getValue(id),
+                    earlyResult = acc.earlyToolJobs.remove(id),
+                )
+            }
         }
         acc.cancelEarlyToolJobs()
+        val rawResultParts = results.map { it.commit(host.toolLoopDetector) }
 
-        val rawResultParts = mutableListOf<AgentContentPart>()
-        for (parts in slotResults) parts?.let { rawResultParts.addAll(it) }
-
-        val pendingToolSteers = host.drainPendingToolSteers()
-        val helperMidToolSteers = if (host.isHelper) host.drainPendingSteers() else emptyList()
-        val steerTexts = pendingToolSteers.map { it.text } + helperMidToolSteers
-        val resultParts = ToolResultSteering.attachToResults(rawResultParts, steerTexts)
-        if (steerTexts.isNotEmpty()) {
-            val steerBlock = AssistantBlock(
-                id = "steer_${host.nowMs()}",
-                kind = "info",
-                toolName = "steer",
-                toolTitle = "Steering",
-                content = ToolResultSteering.formatInfoLabel(steerTexts),
-                toolArgs = steerTexts.joinToString("\n\n"),
-            )
-            synchronized(state.allToolBlocks) { state.allToolBlocks.add(steerBlock) }
-            AppLogger.info(
-                TAG_STREAM,
-                "[ToolSteer] attached ${steerTexts.size} steering note(s) (helper=${host.isHelper}) to tool_result turn=${acc.turn}",
-            )
-        }
+        // Keep the anti-spoofing guard for legacy tags. The user's
+        // note is committed only after the last result has a durable history row.
+        val resultParts = rawResultParts
 
         val postBatchSnapshot = snapshotToolBlocks(state)
         publishUi(state, isStreaming = true, blocks = postBatchSnapshot, isAwaitingModelResponse = true)
@@ -1334,17 +1335,42 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         )
     }
 
+    /** Only sample a turn's mailbox between requests. This never cancels a provider stream. */
+    private suspend fun deliverCorrections(state: RunState): Boolean {
+        coroutineContext.ensureActive()
+        val session = host.activeSessionId
+        val notes = host.drainPendingToolSteers()
+        val texts = notes.map { it.text }.filter { it.isNotBlank() }
+        if (texts.isEmpty()) return false
+        val text = texts.joinToString("\n\n")
+        // Complete the single append across cancellation. Never re-enqueue a row
+        // whose database transaction may already have committed.
+        val messageId = withContext(kotlinx.coroutines.NonCancellable) {
+            host.persistCorrection(session, text)
+        }
+        if (host.activeSessionId != session) throw CancellationException("Session changed during correction delivery")
+        host.agentHistory.add(LLMMessage(
+            role = LLMMessage.Role.USER,
+            content = text,
+            contentParts = listOf(AgentContentPart.Text(text)),
+            dbMessageId = messageId,
+        ))
+        val block = NativeCorrection.block(messageId ?: notes.firstOrNull()?.id ?: java.util.UUID.randomUUID().toString(), text)
+        synchronized(state.allToolBlocks) { state.allToolBlocks.add(block) }
+        publishUi(state, isStreaming = true, blocks = snapshotToolBlocks(state), isAwaitingModelResponse = true)
+        return true
+    }
+
     private suspend fun executeSingleToolCall(
         state: RunState,
-        turn: Int,
+        prepared: ToolCallPrecheck.Prepared,
         id: String,
         name: String,
         args: JSONObject,
         slots: Semaphore,
         clock: ToolClock,
         earlyResult: Deferred<Result<ToolExecutionResult?>>? = null,
-    ): List<AgentContentPart> {
-        val resultParts = mutableListOf<AgentContentPart>()
+    ): ToolBatchResult {
         host.onToolStarted()
         try {
             val dispatchToolTitle = try {
@@ -1354,22 +1380,24 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
             }
             host.onToolStatus("Running: $name", name, isRunning = true, toolTitle = dispatchToolTitle)
 
-            val prepared = ToolCallPrecheck.prepare(
-                name, args, state.latestToolInputs[id], host.agentTools,
-            )
             val truncationRepairTag = prepared.truncationTag
-            val refusal = prepared.truncatedWriteRefusal
-            if (refusal != null) {
-                earlyResult?.cancel()
-                failToolBlock(state, id, "Blocked: arguments were truncated in transit", publish = true)
-                host.toolLoopDetector.record(name, ChatPayloadCodec.parseToolParams(args.toString()), null, refusal.modelMessage, id)
-                resultParts.add(AgentContentPart.ToolResult(id = id, name = name, content = refusal.modelMessage, isError = true))
-                state.latestToolInputs.remove(id)
-                return resultParts
-            }
-
             val argsStr = args.toString()
             val paramsMap = ChatPayloadCodec.parseToolParams(argsStr)
+            suspend fun blocked(message: String, display: String, publish: Boolean): ToolBatchResult {
+                // A dependent writer must also wait for cancellation of an in-flight read.
+                earlyResult?.cancel()
+                earlyResult?.join()
+                failToolBlock(state, id, display, publish)
+                return ToolBatchResult(
+                    AgentContentPart.ToolResult(id = id, name = name, content = message, isError = true),
+                    paramsMap, blocked = true,
+                )
+            }
+            val refusal = prepared.truncatedWriteRefusal
+            if (refusal != null) {
+                return blocked(refusal.modelMessage, "Blocked: arguments were truncated in transit", publish = true)
+            }
+
             val transitionedToRunning = updateToolBlock(state, id) { prev ->
                 if (prev.toolStatus == ToolBlockStatus.PENDING) {
                     prev.copy(toolStatus = ToolBlockStatus.RUNNING)
@@ -1387,46 +1415,22 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                 host.toolLoopDetector.check(name, paramsMap)
             }
             if (precheck.level == Level.CRITICAL) {
-                earlyResult?.cancel()
                 val blockedMsg = precheck.message ?: "[LOOP BLOCKED] tool execution blocked"
-                failToolBlock(state, id, blockedMsg, publish = false)
-                host.toolLoopDetector.record(name, paramsMap, null, blockedMsg, id)
-                resultParts.add(AgentContentPart.ToolResult(id = id, name = name, content = blockedMsg, isError = true))
-                return resultParts
+                return blocked(blockedMsg, blockedMsg, publish = false)
             }
 
             val preflightError = ToolCallPrecheck.validate(name, args, host.agentTools)
             if (preflightError != null) {
-                earlyResult?.cancel()
-                state.latestToolInputs.remove(id)
-                val modelMessage = ToolCallPrecheck.validationErrorMessage(preflightError)
-                failToolBlock(state, id, "Blocked invalid tool call", publish = true)
-                host.toolLoopDetector.record(name, paramsMap, null, modelMessage, id)
-                resultParts.add(AgentContentPart.ToolResult(id = id, name = name, content = modelMessage, isError = true))
-                return resultParts
+                return blocked(ToolCallPrecheck.validationErrorMessage(preflightError), "Blocked invalid tool call", publish = true)
             }
 
-            val early = earlyResult?.await()?.getOrThrow()
-            if (earlyResult != null && early == null) clock.eligible()
-            val result = early ?: slots.withPermit {
+            val result = ToolDependencyScheduler.executeOnce(slots, earlyResult, clock::eligible) {
                 withContext(clock) {
                     clock.begin()
                     try {
                         host.executeTool(name, argsStr, id, state.allToolBlocks, state.assistantId, state.accumulatedText)
                     } finally { clock.end() }
                 }
-            }
-            val postRecord = host.toolLoopDetector.record(
-                toolName = name,
-                params = paramsMap,
-                result = if (result.success) result.output else null,
-                errorMessage = if (!result.success) result.output else null,
-                toolCallId = id,
-            )
-            val outputForLLM = if (postRecord.level == Level.WARNING && postRecord.message != null) {
-                "${result.output}\n\n${postRecord.message}"
-            } else {
-                result.output
             }
 
             val resultContent = if (name == "shell_execute") {
@@ -1458,28 +1462,18 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                 host.onToolCleared(finalStatus)
             }
 
-            val outputForLLMWithNote = if (truncationRepairTag != null) {
-                outputForLLM + "\n\n<system-reminder>The argument stream for this call was " +
-                    "truncated in transit and auto-closed by the client (repair strategy: " +
-                    "$truncationRepairTag) before execution. The arguments actually used may be " +
-                    "incomplete — verify the result and re-issue the call with complete " +
-                    "arguments if anything is missing.</system-reminder>"
-            } else {
-                outputForLLM
-            }
-
-            resultParts.add(
+            return ToolBatchResult(
                 AgentContentPart.ToolResult(
                     id = id,
                     name = name,
-                    content = outputForLLMWithNote,
+                    content = result.output,
                     isError = !result.success,
                     imageData = result.imageData,
                     imageMimeType = result.imageMimeType,
                     imageLinuxPath = result.imageLinuxPath,
                 ),
+                paramsMap, truncationRepairTag,
             )
-            return resultParts
         } finally {
             state.latestToolInputs.remove(id)
             host.onToolFinished()

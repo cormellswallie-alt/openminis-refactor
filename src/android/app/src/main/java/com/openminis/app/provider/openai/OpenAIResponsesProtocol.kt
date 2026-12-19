@@ -59,6 +59,7 @@ internal object OpenAIResponsesProtocol {
         tools: List<AgentToolDefinition> = emptyList(),
         thinkingLevel: ThinkingLevel = ThinkingLevel.OFF,
         media: GptMedia = GptMedia.EMPTY,
+        toolCache: ResponsesToolCache? = null,
     ): JSONObject {
         val supportsImages = model.hasImageInput
         val body = JSONObject()
@@ -118,9 +119,8 @@ internal object OpenAIResponsesProtocol {
         }
 
         if (tools.isNotEmpty()) {
-            val toolsArray = JSONArray()
-            for (tool in tools) {
-                toolsArray.put(tool.toResponsesAPIJson())
+            val toolsArray = toolCache?.build(tools, ::toolJson) ?: JSONArray().apply {
+                for (tool in tools) put(toolJson(tool))
             }
             body.put("tools", toolsArray)
             body.put("tool_choice", "auto")
@@ -358,7 +358,7 @@ internal object OpenAIResponsesProtocol {
     fun capResponsesId(id: String): String =
         if (id.length <= 64) id else id.substring(0, 64)
 
-    private fun AgentToolDefinition.toResponsesAPIJson(): JSONObject {
+    internal fun toolJson(tool: AgentToolDefinition): JSONObject = with(tool) {
         val props = JSONObject()
         for ((key, param) in parameters) {
             props.put(key, param.toJson())
@@ -368,7 +368,7 @@ internal object OpenAIResponsesProtocol {
             put("properties", props)
             if (required.isNotEmpty()) put("required", JSONArray(required))
         }
-        return JSONObject().apply {
+        JSONObject().apply {
             put("type", "function")
             put("name", name)
             put("description", description)

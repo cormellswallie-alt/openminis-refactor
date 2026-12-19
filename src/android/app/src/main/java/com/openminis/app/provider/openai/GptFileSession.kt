@@ -26,6 +26,7 @@ internal class GptFileSession(
     private val extract: (File, File, CoroutineScope) -> AstraClip = AstraClip.Companion::readAndroidClip,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<GptFileSession>
+    val responses = ResponsesRun()
     private data class Upload(val client: OkHttpClient, val delete: Request, val id: String, val created: Long)
     private data class Source(val owner: OpenAIProvider, val file: File, val bytes: Long, val modified: Long)
     private val uploaded = mutableMapOf<Source, Upload>()
@@ -114,6 +115,7 @@ internal class GptFileSession(
     }
 
     suspend fun close() {
+        responses.clear()
         if (cleanup.isEmpty() && clipDir == null) return
         withContext(NonCancellable + Dispatchers.IO) {
             clipDir?.deleteRecursively()

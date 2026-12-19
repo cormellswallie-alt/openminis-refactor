@@ -2159,13 +2159,13 @@
 
     <!-- Mid-loop ToolResult Steering -->
     <string name="chat_steer_toggle_label">纠偏</string>
-    <string name="chat_steer_banner_active_streaming">过程纠偏已开启 · 发送文本将随下次工具结果无中断注入</string>
-    <string name="chat_steer_banner_active_idle">过程纠偏已开启 · 运行期间发送文本将随工具结果注入</string>
-    <string name="chat_steer_banner_staged">已暂存 %1$d 条纠偏 · 将随下次工具结果自动注入</string>
+    <string name="chat_steer_banner_active_streaming">当前回复会继续，模型下一次生成时接收纠偏</string>
+    <string name="chat_steer_banner_active_idle">运行中发送文字即可纠偏</string>
+    <string name="chat_steer_banner_staged">%1$d 条纠偏待发送，可撤回</string>
     <string name="chat_steer_disable_cd">关闭过程纠偏</string>
     <string name="chat_steer_remove_note_cd">移除此条纠偏</string>
-    <string name="slash_steer_on">过程工具结果纠偏：已开启</string>
-    <string name="slash_steer_off">过程工具结果纠偏：已关闭</string>
+    <string name="slash_steer_on">过程纠偏已开启</string>
+    <string name="slash_steer_off">过程纠偏已关闭</string>
 
     <!-- Live Task Checklist (update_steps) -->
     <string name="agent_tools_update_steps">实时任务清单 (update_steps)</string>

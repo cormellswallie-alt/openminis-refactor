@@ -89,6 +89,7 @@ internal interface AgentStreamHost {
     fun drainPendingSteers(): List<String>
     fun drainPendingToolSteers(): List<PendingSteeringNote> = emptyList()
     fun hasPendingToolSteers(): Boolean = false
+    suspend fun persistCorrection(session: String, text: String): String? = persistSteerUserMessage(text)
     suspend fun persistSteerUserMessage(note: String): String?
     fun insertMessageBeforeAssistant(assistantId: String, message: ChatMessage)
     fun appendAssistantPlaceholder(assistantId: String, thinkingLevel: ThinkingLevel)
@@ -275,6 +276,17 @@ internal class ChatViewModelStreamHost(private val vm: ChatViewModel) : AgentStr
     override fun drainPendingSteers(): List<String> = vm.runState.drainPendingSteers()
     override fun drainPendingToolSteers(): List<PendingSteeringNote> = vm.runState.drainToolSteers()
     override fun hasPendingToolSteers(): Boolean = vm.runState.pendingToolSteers.value.isNotEmpty()
+
+    override suspend fun persistCorrection(session: String, text: String): String? {
+        return try {
+            vm.chatRepository.appendMessage(session, "user", NativeCorrection.json(text)).id
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            AppLogger.warning(ChatViewModel.TAG, "Could not save live correction, keeping it in the active conversation")
+            return null
+        }
+    }
 
     override suspend fun persistSteerUserMessage(note: String): String? = runCatching {
         vm.chatRepository.appendMessage(

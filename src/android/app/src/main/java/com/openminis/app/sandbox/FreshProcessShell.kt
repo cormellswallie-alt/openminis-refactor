@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 
 /**
  * [T-android-shell-fresh-process] Runs one command in its own PRoot process
@@ -58,6 +59,7 @@ internal class FreshProcessShell(
         envVars: Map<String, String> = emptyMap(),
         lineCallback: ((String) -> Unit)? = null,
     ): Pair<String, Int> = withContext(Dispatchers.IO) {
+        tryHostBatch(command, timeout, envVars, lineCallback)?.let { return@withContext it }
         // [T-android-fresh-exit-status-file] Where the runner reports the
         // command's exit (see ForegroundCommandGroup.wrapForFreshProcess).
         // The rootfs is the guest's "/", so the same file is visible on both
@@ -252,6 +254,61 @@ internal class FreshProcessShell(
         }
 
         Pair(output.toString(), exitCode)
+    }
+
+    // The coordinator has already registered this shell for Stop and resolved fsSessionId.
+    // A miss leaves all callbacks untouched and continues through the usual spawn path.
+    private suspend fun tryHostBatch(
+        command: String,
+        timeout: Long,
+        envVars: Map<String, String>,
+        lineCallback: ((String) -> Unit)?,
+    ): Pair<String, Int>? {
+        val batch = HostReadBatch.parse(command) ?: return null
+        if (timeout <= 0 || !PRootKernel.isBooted ||
+            ExecutionCoordinator.executionStrategy != ShellExecutionStrategy.FRESH_PROCESS ||
+            com.openminis.app.sandbox.root.RootSandboxManager.isRootActive ||
+            !HostReadPolicy.allowsEnvironment(PRootKernel.customEnvironment, envVars) ||
+            batch.op in NativeOffloadServer.registeredHandlers) return null
+        val workspace = sessionBindMounts["/var/minis/workspace"] ?: return null
+        if (sessionBindMounts.keys.any { it.startsWith("/var/minis/workspace/") }) return null
+        if (!HostReadPolicy.busyBox(RootfsManager.getInstance(context).rootfsDir, batch.op)) return null
+        val coroutine = kotlinx.coroutines.currentCoroutineContext()
+        val start = System.nanoTime()
+        fun interrupted(): Pair<String, Int>? {
+            coroutine.ensureActive()
+            if (stopped) return "[Cancelled]" to CANCELLED_EXIT
+            if ((System.nanoTime() - start) / 1_000_000 >= timeout) {
+                return "[Command timed out after ${timeout / 1000}s]" to 124
+            }
+            return null
+        }
+        interrupted()?.let { return it }
+        val data = batch.run(context.filesDir, File(workspace)) { interrupted() != null }
+        interrupted()?.let { return it }
+        if (data == null) return null
+        com.openminis.app.tools.currentToolClock()?.route = "host-batch"
+        if (lineCallback != null) {
+            var from = 0
+            while (true) {
+                val end = data.indexOf('\n', from)
+                if (end < 0) break
+                try {
+                    lineCallback(data.substring(from, end))
+                } catch (e: Exception) {
+                    // Same as a callback failure in the pipe reader. Never replay via spawn.
+                    coroutine.ensureActive()
+                    Log.w(TAG, "[$sessionId] read failed: ${e.message}")
+                    break
+                }
+                from = end + 1
+                interrupted()?.let { (notice, code) ->
+                    val partial = data.substring(0, from)
+                    return (if (partial.isBlank()) notice else "$partial\n$notice") to code
+                }
+            }
+        }
+        return data to 0
     }
 
     /** Build the argv and environment via [RootChrootEngine] (when rooted) or [PRootLaunchSpec]. */

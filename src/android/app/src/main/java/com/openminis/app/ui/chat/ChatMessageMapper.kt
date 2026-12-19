@@ -39,10 +39,23 @@ object ChatMessageMapper {
         // Pass 1: index all toolResult entries by toolUseId
         val toolResultMap = mutableMapOf<String, ToolResultData>()
         val resultOnly = BooleanArray(entities.size)
+        val notes = mutableMapOf<String, MutableList<AssistantBlock>>()
+        var previousAssistant: String? = null
         for ((row, entity) in entities.withIndex()) {
-            if (entity.role != "user") continue
+            if (entity.role != "user") {
+                previousAssistant = entity.id.takeIf { entity.role == "assistant" }
+                continue
+            }
             try {
                 val array = JSONArray(entity.partsJson)
+                val parent = previousAssistant
+                val note = array.optJSONObject(0)
+                if (parent != null && array.length() == 1 && note?.optString("type") == "text" &&
+                    note.optBoolean("liveCorrection", false)) {
+                    notes.getOrPut(parent) { mutableListOf() }.add(NativeCorrection.block(entity.id, note.optString("value")))
+                    resultOnly[row] = true
+                    continue
+                }
                 var onlyResults = true
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
@@ -58,6 +71,7 @@ object ChatMessageMapper {
                     } else onlyResults = false
                 }
                 resultOnly[row] = onlyResults
+                if (!onlyResults) previousAssistant = null
             } catch (_: Exception) {
                 // Skip malformed row
             }
@@ -190,6 +204,7 @@ object ChatMessageMapper {
                 return@mapIndexedNotNull null
             }
 
+            notes[entity.id]?.let { blocks.addAll(it) }
             ChatMessage(
                 id = entity.id,
                 role = entity.role,
@@ -198,7 +213,7 @@ object ChatMessageMapper {
                 attachmentNames = restoredImageNames + restoredFileNames,
                 attachmentUris = restoredAttachmentUris,
                 toolBlocks = blocks,
-                sourceDbIds = listOf(entity.id),
+                sourceDbIds = listOf(entity.id) + notes[entity.id].orEmpty().map { it.id.removePrefix("steer_") },
                 tokenUsage = if (entity.role == "assistant") ChatTokenUsage.parse(entity.tokenUsage) else null,
                 completedAt = if (entity.role == "assistant") entity.createdAt else null,
                 error = entity.errorInfo?.takeIf { it.isNotBlank() },

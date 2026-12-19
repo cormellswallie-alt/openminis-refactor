@@ -1,5 +1,6 @@
 package com.openminis.app.provider.openai
 
+import com.openminis.app.data.model.AgentContentPart
 import com.openminis.app.data.model.AgentToolDefinition
 import com.openminis.app.data.model.LLMError
 import com.openminis.app.data.model.LLMMediaAttachment
@@ -515,6 +516,24 @@ class OpenAIProvider private constructor(
         messages, systemPrompt, maxTokens, temperature, imageParts, tools, thinkingLevel,
     ).flowOn(kotlinx.coroutines.Dispatchers.IO).failOnSilentEmptyCompletion(name)
 
+    // Flat, provider-built input only. Overrides keep their existing passthrough semantics.
+    private fun canReuseResponses(messages: List<LLMMessage>): Boolean =
+        "input" !in chatExtraBody && modelOverrides?.extraBodyParams?.containsKey("input") != true &&
+            messages.none { msg ->
+                msg.imageParts.isNotEmpty() || msg.audioParts.isNotEmpty() || msg.inputFiles.isNotEmpty() ||
+                    msg.contentParts.any { part ->
+                        part is AgentContentPart.ImageData ||
+                            (part is AgentContentPart.ToolResult && part.imageData != null)
+                    }
+            }
+
+    internal fun supportsStoredContinuation(): Boolean =
+        !usesChatCompletionsAPI && !isOAuth && !isAzure && GptInputs.official(basePath) &&
+            absoluteEndpointOverride == null && perRequestHeaders == null && extraHeaders.isEmpty() &&
+            chatExtraHeaders.isEmpty() && modelOverrides?.customHeaders.isNullOrEmpty() &&
+            chatExtraBody.keys.all { it == "store" } &&
+            modelOverrides?.extraBodyParams?.keys.orEmpty().all { it == "store" }
+
     private fun rawStreamMessage(
         messages: List<LLMMessage>,
         systemPrompt: String?,
@@ -525,7 +544,15 @@ class OpenAIProvider private constructor(
         thinkingLevel: ThinkingLevel,
     ): Flow<LLMStreamChunk> = callbackFlow {
         val media = coroutineContext[GptFileSession]?.prepare(this@OpenAIProvider, messages, this) ?: GptMedia.EMPTY
-        val body = if (isCodexImageModel) {
+        val search = nativeSearch?.takeIf { coroutineContext[com.openminis.app.provider.ChatSearchScope.Key] != null }
+        val responses = coroutineContext[GptFileSession]?.responses?.let {
+            if (usesChatCompletionsAPI || isCodexImageModel || search != null ||
+                imageParts.isNotEmpty() || media !== GptMedia.EMPTY || !canReuseResponses(messages)) {
+                it.clear()
+                null
+            } else it
+        }
+        val fullBody = if (isCodexImageModel) {
             // [T-gpt-image2-codex-backend-route-android] gpt-image-2 on an
             // OpenAI OAuth (Codex) instance is driven through the Codex backend
             // image_generation tool (chatgpt.com/backend-api/codex/responses),
@@ -552,99 +579,127 @@ class OpenAIProvider private constructor(
         } else if (usesChatCompletionsAPI) {
             buildRequestBody(messages, systemPrompt, maxTokens, stream = true, temperature = temperature, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel, media = media)
         } else {
-            buildResponsesAPIBody(messages, systemPrompt, maxTokens, stream = true, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel, media = media)
+            OpenAIResponsesProtocol.buildRequestBody(
+                dialect, model, supportsPriorityProcessing, modelOverrides, chatExtraBody,
+                messages, systemPrompt, maxTokens, true, imageParts, tools, thinkingLevel, media,
+                toolCache = responses?.toolsFor(this@OpenAIProvider),
+            )
         }
-        val search = nativeSearch?.takeIf { coroutineContext[com.openminis.app.provider.ChatSearchScope.Key] != null }
-        search?.applyTo(body)
+        search?.applyTo(fullBody)
         val citations = search?.let { com.openminis.app.provider.WebCitations() }
-        // T302: serialize the request body exactly once. Pre-T302 we called
-        // body.toString() three times per request (debug log + OAuth byte
-        // build + non-OAuth RequestBody), each materialising a fresh 30+ MB
-        // string for long agent loops with heavy tool outputs. Stacked, that
-        // pushed memory-tight devices (HONOR PTP-AN00) past the OOM line.
-        // [T-android-mem-probe-trust] Bracket the serialisation itself. The
-        // 2026-08-15 field log recorded `bodyLen=2342987` on the request before
-        // a process death but nothing about its memory cost, so "did building
-        // this body kill us?" could not be answered from the log. We measure
-        // around the call and report the realised length, so an OOM thrown here
-        // now arrives with an attributed stack instead of anonymously.
-        val memBefore = com.openminis.app.diagnostics.MemorySnapshot.capture()
-        val serStartNs = System.nanoTime()
-        val bodyStr = try {
-            body.toString()
-        } catch (t: Throwable) {
-            com.openminis.app.diagnostics.LargeAllocProbe.report(
-                "openai.body.toString", -1, "model=${model.id} messages=${messages.size}",
-                memBefore, serStartNs, failure = t,
-            )
-            throw t
-        }
-        if (bodyStr.length >= com.openminis.app.diagnostics.LargeAllocProbe.NOTABLE_BYTES) {
-            com.openminis.app.diagnostics.LargeAllocProbe.report(
-                "openai.body.toString", bodyStr.length.toLong(),
-                "model=${model.id} messages=${messages.size}",
-                memBefore, serStartNs, failure = null,
-            )
-        }
-        val request = media.streamPayloads(buildRequest(bodyStr), bodyStr)
-        val headerMap = mutableMapOf<String, String>()
-        for (name in request.headers.names()) {
-            headerMap[name] = request.headers[name] ?: ""
-        }
-        val startTime = System.currentTimeMillis()
+        val attempt = responses?.prepare(this@OpenAIProvider, fullBody,
+            fullBody.opt("store") == true && supportsStoredContinuation())
+        var body = attempt?.wire ?: fullBody
+        var started = false
+        requestLoop@ while (true) {
+            coroutineContext.ensureActive()
+            // T302: serialize the request body exactly once. Pre-T302 we called
+            // body.toString() three times per request (debug log + OAuth byte
+            // build + non-OAuth RequestBody), each materialising a fresh 30+ MB
+            // string for long agent loops with heavy tool outputs. Stacked, that
+            // pushed memory-tight devices (HONOR PTP-AN00) past the OOM line.
+            // [T-android-mem-probe-trust] Bracket the serialisation itself. The
+            // 2026-08-15 field log recorded `bodyLen=2342987` on the request before
+            // a process death but nothing about its memory cost, so "did building
+            // this body kill us?" could not be answered from the log. We measure
+            // around the call and report the realised length, so an OOM thrown here
+            // now arrives with an attributed stack instead of anonymously.
+            val memBefore = com.openminis.app.diagnostics.MemorySnapshot.capture()
+            val serStartNs = System.nanoTime()
+            val bodyStr = try {
+                attempt?.serialize(body) ?: body.toString()
+            } catch (t: Throwable) {
+                com.openminis.app.diagnostics.LargeAllocProbe.report(
+                    "openai.body.toString", -1, "model=${model.id} messages=${messages.size}",
+                    memBefore, serStartNs, failure = t,
+                )
+                throw t
+            }
+            if (bodyStr.length >= com.openminis.app.diagnostics.LargeAllocProbe.NOTABLE_BYTES) {
+                com.openminis.app.diagnostics.LargeAllocProbe.report(
+                    "openai.body.toString", bodyStr.length.toLong(),
+                    "model=${model.id} messages=${messages.size}",
+                    memBefore, serStartNs, failure = null,
+                )
+            }
+            val request = media.streamPayloads(buildRequest(bodyStr), bodyStr)
+            val headerMap = mutableMapOf<String, String>()
+            for (name in request.headers.names()) {
+                headerMap[name] = request.headers[name] ?: ""
+            }
+            val startTime = System.currentTimeMillis()
 
-        // T321: request-side diagnostic log. Header *keys* + Authorization
-        // presence (no token values), and a body summary (counts only — never
-        // the message text/images/tool-result bytes).
-        run {
-            val authPresent = request.headers["Authorization"] != null
-            val msgsLen = body.optJSONArray("messages")?.length()
-                ?: body.optJSONArray("input")?.length() ?: 0
-            val toolsLen = body.optJSONArray("tools")?.length() ?: 0
-            val temp = if (body.has("temperature")) body.optDouble("temperature") else null
-            val maxTok = body.optInt("max_completion_tokens", body.optInt("max_tokens", -1))
-            val hasSystem = body.has("instructions") ||
-                (body.optJSONArray("messages")?.let { arr ->
-                    var found = false
-                    for (i in 0 until arr.length()) {
-                        if (arr.optJSONObject(i)?.optString("role") == "system") { found = true; break }
-                    }
-                    found
-                } ?: false)
-            com.openminis.app.logging.AppLogger.info(
-                "OpenAIProvider",
-                "[T321] → REQ url=${request.url} model=${model.id} stream=${body.optBoolean("stream", false)} " +
-                    "headerKeys=${request.headers.names()} authPresent=$authPresent " +
-                    "messages=$msgsLen tools=$toolsLen temp=$temp maxTokens=$maxTok hasSystem=$hasSystem " +
-                    "useResponsesAPI=${!usesChatCompletionsAPI} bodyLen=${bodyStr.length}"
-            )
-        }
+            // T321: request-side diagnostic log. Header *keys* + Authorization
+            // presence (no token values), and a body summary (counts only — never
+            // the message text/images/tool-result bytes).
+            run {
+                val authPresent = request.headers["Authorization"] != null
+                val msgsLen = body.optJSONArray("messages")?.length()
+                    ?: body.optJSONArray("input")?.length() ?: 0
+                val toolsLen = body.optJSONArray("tools")?.length() ?: 0
+                val temp = if (body.has("temperature")) body.optDouble("temperature") else null
+                val maxTok = body.optInt("max_completion_tokens", body.optInt("max_tokens", -1))
+                val hasSystem = body.has("instructions") ||
+                    (body.optJSONArray("messages")?.let { arr ->
+                        var found = false
+                        for (i in 0 until arr.length()) {
+                            if (arr.optJSONObject(i)?.optString("role") == "system") { found = true; break }
+                        }
+                        found
+                    } ?: false)
+                com.openminis.app.logging.AppLogger.info(
+                    "OpenAIProvider",
+                    "[T321] → REQ url=${request.url} model=${model.id} stream=${body.optBoolean("stream", false)} " +
+                        "headerKeys=${request.headers.names()} authPresent=$authPresent " +
+                        "messages=$msgsLen tools=$toolsLen temp=$temp maxTokens=$maxTok hasSystem=$hasSystem " +
+                        "useResponsesAPI=${!usesChatCompletionsAPI} bodyLen=${bodyStr.length}"
+                )
+            }
 
-        val (call, response) = OpenAINetworkTransport.executeStreamingCall(client, request, this)
-        // T321: response-side diagnostic log (status + select header values).
-        run {
-            val rh = response.headers
-            val ct = rh["content-type"] ?: ""
-            val rid = rh["x-request-id"] ?: rh["openai-request-id"] ?: ""
-            val openAiHdrs = rh.names().filter { it.lowercase().startsWith("openai-") }
-            com.openminis.app.logging.AppLogger.info(
-                "OpenAIProvider",
-                "[T321] ← RSP status=${response.code} content-type=$ct x-request-id=$rid " +
-                    "headerKeys=${rh.names()} openAiHeaders=${openAiHdrs.associateWith { rh[it] ?: "" }}"
-            )
-        }
-        if (!response.isSuccessful) {
-            val errorBody = response.body?.string() ?: ""
-            // T321: full error body — debug-only, but kept unconditional here
-            // since non-2xx is rare and the body is critical for diagnosis.
-            com.openminis.app.logging.AppLogger.error(
-                "OpenAIProvider",
-                "[T321] ← HTTP ${response.code} error body: $errorBody"
-            )
-            response.close()
-            // T302: skip the LLMRequestLog write entirely on release builds —
-            // not just to avoid the (already-truncated) retention cost, but to
-            // dodge constructing the Entry / headerMap copies that go with it.
+            val (call, response) = OpenAINetworkTransport.executeStreamingCall(client, request, this)
+            // T321: response-side diagnostic log (status + select header values).
+            run {
+                val rh = response.headers
+                val ct = rh["content-type"] ?: ""
+                val rid = rh["x-request-id"] ?: rh["openai-request-id"] ?: ""
+                val openAiHdrs = rh.names().filter { it.lowercase().startsWith("openai-") }
+                com.openminis.app.logging.AppLogger.info(
+                    "OpenAIProvider",
+                    "[T321] ← RSP status=${response.code} content-type=$ct x-request-id=$rid " +
+                        "headerKeys=${rh.names()} openAiHeaders=${openAiHdrs.associateWith { rh[it] ?: "" }}"
+                )
+            }
+            if (!response.isSuccessful) {
+                val errorBody = response.use { it.body?.string().orEmpty() }
+                if (attempt != null && body !== fullBody && attempt.reject(response.code,
+                        runCatching { JSONObject(errorBody).optJSONObject("error") }.getOrNull())) {
+                    body = fullBody
+                    continue
+                }
+                // T321: full error body — debug-only, but kept unconditional here
+                // since non-2xx is rare and the body is critical for diagnosis.
+                com.openminis.app.logging.AppLogger.error(
+                    "OpenAIProvider",
+                    "[T321] ← HTTP ${response.code} error body: $errorBody"
+                )
+                // T302: skip the LLMRequestLog write entirely on release builds —
+                // not just to avoid the (already-truncated) retention cost, but to
+                // dodge constructing the Entry / headerMap copies that go with it.
+                if (com.openminis.app.BuildConfig.DEBUG) {
+                    com.openminis.app.debug.LLMRequestLog.add(
+                        com.openminis.app.debug.LLMRequestLog.Entry(
+                            provider = "openai",
+                            requestURL = request.url.toString(),
+                            requestHeaders = headerMap,
+                            requestBody = bodyStr,
+                            durationMs = System.currentTimeMillis() - startTime,
+                            responseStatusCode = response.code,
+                            responseBody = errorBody.take(2000),
+                        )
+                    )
+                }
+                throw mapHttpError(response.code, errorBody)
+            }
             if (com.openminis.app.BuildConfig.DEBUG) {
                 com.openminis.app.debug.LLMRequestLog.add(
                     com.openminis.app.debug.LLMRequestLog.Entry(
@@ -654,103 +709,100 @@ class OpenAIProvider private constructor(
                         requestBody = bodyStr,
                         durationMs = System.currentTimeMillis() - startTime,
                         responseStatusCode = response.code,
-                        responseBody = errorBody.take(2000),
                     )
                 )
             }
-            throw mapHttpError(response.code, errorBody)
-        }
-        if (com.openminis.app.BuildConfig.DEBUG) {
-            com.openminis.app.debug.LLMRequestLog.add(
-                com.openminis.app.debug.LLMRequestLog.Entry(
-                    provider = "openai",
-                    requestURL = request.url.toString(),
-                    requestHeaders = headerMap,
-                    requestBody = bodyStr,
-                    durationMs = System.currentTimeMillis() - startTime,
-                    responseStatusCode = response.code,
-                )
-            )
-        }
 
-        val reader = BufferedReader(InputStreamReader(response.body!!.byteStream(), Charsets.UTF_8))
+            val reader = BufferedReader(InputStreamReader(response.body!!.byteStream(), Charsets.UTF_8))
 
-        // [T-codex-gpt-image2-oauth-android] gpt-image-2: the Codex backend
-        // streams the image as a base64 blob (PNG / JPEG / WebP) inside the SSE
-        // `image_generation_call` output item; there's no incremental text/tool
-        // stream to parse. handleCodexImageStream parses the SSE line-by-line,
-        // pulls the image (or a structured failure), emits a MediaAttachment
-        // chunk, and finishes — bypassing the chat/tool SSE state machine below.
-        if (isCodexImageModel) {
+            // [T-codex-gpt-image2-oauth-android] gpt-image-2: the Codex backend
+            // streams the image as a base64 blob (PNG / JPEG / WebP) inside the SSE
+            // `image_generation_call` output item; there's no incremental text/tool
+            // stream to parse. handleCodexImageStream parses the SSE line-by-line,
+            // pulls the image (or a structured failure), emits a MediaAttachment
+            // chunk, and finishes — bypassing the chat/tool SSE state machine below.
+            if (isCodexImageModel) {
+                try {
+                    handleCodexImageStream(reader) { chunk -> trySend(chunk) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    cancel("Image stream error", mapError(e))
+                } finally {
+                    reader.close()
+                    response.close()
+                }
+                channel.close()
+                awaitClose {
+                    try { call.cancel() } catch (_: Exception) {}
+                    try { response.close() } catch (_: Exception) {}
+                }
+                return@callbackFlow
+            }
+
+            val parser: OpenAISseStreamSession = if (usesChatCompletionsAPI) {
+                ChatCompletionsStreamSession(model.id, dialect)
+            } else {
+                ResponsesStreamSession(model.id)
+            }
             try {
-                handleCodexImageStream(reader) { chunk -> trySend(chunk) }
-            } catch (e: CancellationException) {
-                throw e
+                if (!started) {
+                    send(LLMStreamChunk.Started)
+                    started = true
+                }
+                val events = StreamEvents(reader)
+                while (true) {
+                    val payload = events.next() ?: break
+                    if (payload.isBlank()) continue
+                    if (payload == "[DONE]") {
+                        parser.onDoneSentinel { send(it) }
+                        break
+                    }
+                    val event = try {
+                        JSONObject(payload)
+                    } catch (_: org.json.JSONException) {
+                        attempt?.malformed()
+                        if (events.event == "error") throw LLMError.ProviderError("Invalid stream error frame")
+                        continue
+                    }
+                    citations?.read(event)
+                    if (!event.has("type") && events.event != null) event.put("type", events.event)
+                    if (attempt?.observe(event) == true) {
+                        body = fullBody
+                        continue@requestLoop
+                    }
+                    if (parser.processEvent(event) { send(it) }) break
+                }
+                citations?.markdown()?.takeIf { it.isNotEmpty() }?.let { send(LLMStreamChunk.Text(it)) }
+                parser.onStreamEnd { send(it) }
+                coroutineContext.ensureActive()
+                attempt?.commit()
             } catch (e: Exception) {
-                cancel("Image stream error", mapError(e))
+                // T321: never silently swallow — log message + top-3 stack frames.
+                val frames = e.stackTrace.take(3).joinToString(" | ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
+                com.openminis.app.logging.AppLogger.error(
+                    "OpenAIProvider",
+                    "[T321] stream parse exception: ${e.javaClass.simpleName}: ${e.message} @ $frames " +
+                        "(events=${parser.sseEventCount} contentLen=${parser.contentLen} reasoningLen=${parser.reasoningLen})"
+                )
+                coroutineContext.ensureActive()
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                throw mapError(e)
             } finally {
                 reader.close()
                 response.close()
             }
             channel.close()
+            // T171: when the coroutine is cancelled (user tapped stop), the
+            // reader loop above is suspended inside the OkHttp source — only
+            // call.cancel() will tear the socket down promptly. response.close()
+            // is also explicit so connection-pool leaks are impossible if cancel
+            // races with the finally block.
             awaitClose {
                 try { call.cancel() } catch (_: Exception) {}
                 try { response.close() } catch (_: Exception) {}
             }
-            return@callbackFlow
-        }
-
-        val parser: OpenAISseStreamSession = if (usesChatCompletionsAPI) {
-            ChatCompletionsStreamSession(model.id, dialect)
-        } else {
-            ResponsesStreamSession(model.id)
-        }
-        try {
-            send(LLMStreamChunk.Started)
-            val events = StreamEvents(reader)
-            while (true) {
-                val payload = events.next() ?: break
-                if (payload.isBlank()) continue
-                if (payload == "[DONE]") {
-                    parser.onDoneSentinel { send(it) }
-                    break
-                }
-                val event = try {
-                    JSONObject(payload)
-                } catch (_: org.json.JSONException) {
-                    if (events.event == "error") throw LLMError.ProviderError("Invalid stream error frame")
-                    continue
-                }
-                citations?.read(event)
-                if (!event.has("type") && events.event != null) event.put("type", events.event)
-                if (parser.processEvent(event) { send(it) }) break
-            }
-            citations?.markdown()?.takeIf { it.isNotEmpty() }?.let { send(LLMStreamChunk.Text(it)) }
-            parser.onStreamEnd { send(it) }
-        } catch (e: Exception) {
-            // T321: never silently swallow — log message + top-3 stack frames.
-            val frames = e.stackTrace.take(3).joinToString(" | ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
-            com.openminis.app.logging.AppLogger.error(
-                "OpenAIProvider",
-                "[T321] stream parse exception: ${e.javaClass.simpleName}: ${e.message} @ $frames " +
-                    "(events=${parser.sseEventCount} contentLen=${parser.contentLen} reasoningLen=${parser.reasoningLen})"
-            )
-            coroutineContext.ensureActive()
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            throw mapError(e)
-        } finally {
-            reader.close()
-            response.close()
-        }
-        channel.close()
-        // T171: when the coroutine is cancelled (user tapped stop), the
-        // reader loop above is suspended inside the OkHttp source — only
-        // call.cancel() will tear the socket down promptly. response.close()
-        // is also explicit so connection-pool leaks are impossible if cancel
-        // races with the finally block.
-        awaitClose {
-            try { call.cancel() } catch (_: Exception) {}
-            try { response.close() } catch (_: Exception) {}
+            break
         }
     }
 

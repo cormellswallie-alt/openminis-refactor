@@ -59,7 +59,7 @@ internal fun ChatViewModel.submitPromptImpl(
         com.openminis.app.agent.jobs.AgentJobRegistry.clearDelegationMute(activeSessionId)
         // [T-android-paste-mediaref] `[Pasted#N]` markers are NOT expanded here any more.
         val trimmed = text.trim()
-        // While streaming, route to live ToolResult steering when the user manually
+        // While streaming, route to live user steering when the user manually
         // enabled Steering Mode (pure-text messages), otherwise enqueue as a follow-up turn.
         if (runState.isStreaming.value) {
             if (!headless &&
@@ -419,9 +419,8 @@ internal fun ChatViewModel.launchManagedStreamJob(
                     AppLogger.info(TAG_STREAM, "$label runAgentLoop RETURN normal")
                 }
                 if (drainOnly || drainQueueAfterLoop) {
-                    // Safety net: if the user staged steering notes during the final
-                    // text-only turn (when no tool call returned to carry them),
-                    // promote them into a normal follow-up turn so nothing is dropped.
+                    // Late submissions after the final commit or at the turn limit
+                    // still have a delivery path even after the stream has closed.
                     val leftoverSteers = runState.drainToolSteers()
                     if (leftoverSteers.isNotEmpty()) {
                         val merged = leftoverSteers.joinToString("\n") { it.text }

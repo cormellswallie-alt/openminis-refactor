@@ -232,7 +232,7 @@ class CodingAgentWorkflowFeaturesTest {
     }
 
     @Test
-    fun `agent stream engine injects staged user steering into final tool result without splitting turn`() = runTest {
+    fun `agent stream engine preserves real tool results and follows them with genuine user steering`() = runTest {
         val host = SteeringTestHost(this)
         host.agentHistory.add(LLMMessage(role = LLMMessage.Role.USER, content = "Refactor module"))
 
@@ -270,20 +270,15 @@ class CodingAgentWorkflowFeaturesTest {
         AgentStreamEngine(host).run(provider = provider, systemPrompt = "sys")
 
         assertEquals(2, calls)
-        // Strict native alternation with zero fake assistant bridge turn:
-        // [0] USER -> [1] ASSISTANT(2 tool_use) -> [2] USER(2 tool_result + steering) -> [3] ASSISTANT(final)
-        assertEquals(4, host.agentHistory.size)
-        val toolTurnParts = host.agentHistory[2].contentParts.filterIsInstance<AgentContentPart.ToolResult>()
-        assertEquals(2, toolTurnParts.size)
-        assertEquals("result:file_read", toolTurnParts[0].content)
-        assertTrue(toolTurnParts[1].content.contains("result:file_search"))
-        assertTrue(toolTurnParts[1].content.contains("<user_steering>"))
-        assertTrue(toolTurnParts[1].content.contains("Keep API backwards-compatible"))
-
-        // Second model call saw the steering directly inside the tool result turn.
-        val secondCallLast = observedMessagesPerCall[1].last()
-        val lastToolOut = secondCallLast.contentParts.filterIsInstance<AgentContentPart.ToolResult>().last().content
-        assertTrue(lastToolOut.contains("Keep API backwards-compatible"))
+        // Tool responses retain their IDs and original payload. The correction is user input.
+        val parts = observedMessagesPerCall[1].flatMap { it.contentParts }
+        assertEquals(listOf("result:file_read", "result:file_search"),
+            parts.filterIsInstance<AgentContentPart.ToolResult>().map { it.content })
+        val last = observedMessagesPerCall[1].last()
+        assertEquals(LLMMessage.Role.USER, last.role)
+        assertEquals("Keep API backwards-compatible", (last.contentParts.last() as AgentContentPart.Text).text)
+        assertEquals(1, parts.filterIsInstance<AgentContentPart.Text>().count { it.text == "Keep API backwards-compatible" })
+        assertEquals(LLMMessage.Role.ASSISTANT, host.agentHistory.last().role)
 
         // Inline UI steer info block appeared inside the same assistant bubble.
         val steerBlocks = host.lastPublishedBlocks.filter { it.kind == "info" && it.toolName == "steer" }
@@ -315,6 +310,112 @@ class CodingAgentWorkflowFeaturesTest {
     }
 
     // ── Lightweight test doubles ────────────────────────────────────────
+
+    @Test
+    fun `text stream finishes naturally then same bubble continues with only the pending edits`() = runTest {
+        val host = SteeringTestHost(this)
+        host.agentHistory.add(LLMMessage(role=LLMMessage.Role.USER,content="start"))
+        val requests = mutableListOf<List<LLMMessage>>()
+        var natural = false
+        val provider = InlineFakeProvider { inputs ->
+            requests.add(inputs.toList())
+            flow {
+                when (requests.size) {
+                    1 -> {
+                        emit(LLMStreamChunk.Text("alpha"))
+                        host.stagedToolSteers.add(PendingSteeringNote(id="a", text="withdrawn"))
+                        host.stagedToolSteers.add(PendingSteeringNote(id="b", text="keep this"))
+                        host.stagedToolSteers.removeAt(0)
+                        emit(LLMStreamChunk.Text(" beta"))
+                        host.stagedToolSteers.add(PendingSteeringNote(id="c", text="and this"))
+                        emit(LLMStreamChunk.Finished("stop"))
+                        natural=true
+                    }
+                    2 -> {
+                        assertTrue(natural)
+                        emit(LLMStreamChunk.Text("second"))
+                        host.stagedToolSteers.add(PendingSteeringNote(id="d", text="one more"))
+                        emit(LLMStreamChunk.Finished("end_turn"))
+                    }
+                    3 -> {
+                        emit(LLMStreamChunk.Text("third"))
+                        emit(LLMStreamChunk.Finished("stop"))
+                    }
+                    else -> error("extra dispatch")
+                }
+            }
+        }
+        host.currentProvider=provider
+        AgentStreamEngine(host).run(provider,"sys",emptyList(),com.openminis.app.data.model.FallbackStrategy.entries.first(), emptyList())
+        assertTrue(natural)
+        assertEquals(3,requests.size)
+        assertEquals("alpha beta", requests[1][requests[1].lastIndex-1].content)
+        assertEquals("keep this\n\nand this", requests[1].last().content)
+        assertEquals("one more",requests[2].last().content)
+        assertTrue(requests[2].none { "withdrawn" in it.content })
+        assertEquals(1,requests[2].count { it.content == "keep this\n\nand this" })
+        assertEquals(listOf("keep this\n\nand this","one more"),host.savedCorrections)
+        assertEquals(2,host.lastPublishedBlocks.count { it.toolName == "steer" })
+        assertEquals(listOf("alpha beta","second","third"),host.lastPublishedBlocks.filter { it.kind=="text" }.map { it.content })
+        assertEquals(1,host.endedCount)
+    }
+
+    @Test
+    fun `live correction round trips as a real user message and one continuous visible answer`() {
+        val raw="Use UTF-8 \"中文\"\nnext line"
+        val rows=listOf(
+            MessageEntity(id="a", sessionId="s",role="assistant",partsJson=NativeCorrection.json("before"),createdAt=1,sortOrder=1),
+            MessageEntity(id="note", sessionId="s",role="user",partsJson=NativeCorrection.json(raw),createdAt=2,sortOrder=2),
+            MessageEntity(id="b", sessionId="s",role="assistant",partsJson=NativeCorrection.json("after"),createdAt=3,sortOrder=3),
+        )
+        val visible = ChatMessageMapper.toChatMessages(rows,java.io.File(".")).single()
+        assertEquals(listOf("a","note","b"),visible.sourceDbIds)
+        assertEquals(raw,visible.toolBlocks.single { it.toolName=="steer" }.toolArgs)
+        assertEquals(listOf("before","after"),visible.toolBlocks.filter { it.kind=="text" }.map { it.content })
+        assertEquals(raw,ChatMessageMapper.toChatMessages(rows.drop(1),java.io.File(".")).first().content)
+    }
+
+    @Test
+    fun `a correction already queued before dispatch joins the very first request once`() = runTest {
+        val host = SteeringTestHost(this)
+        host.agentHistory.add(LLMMessage(role = LLMMessage.Role.USER, content = "original"))
+        host.stagedToolSteers.add(PendingSteeringNote("first", "use the second file"))
+        var calls = 0
+        val provider = InlineFakeProvider { inputs ->
+            calls++
+            assertEquals(1, inputs.count { it.content == "use the second file" })
+            flow {
+                emit(LLMStreamChunk.Text("complete"))
+                emit(LLMStreamChunk.Finished("stop"))
+            }
+        }
+        host.currentProvider = provider
+        AgentStreamEngine(host).run(provider, "sys", emptyList(), com.openminis.app.data.model.FallbackStrategy.default, emptyList())
+        assertEquals(1, calls)
+        assertEquals(listOf("use the second file"), host.savedCorrections)
+        assertTrue(host.stagedToolSteers.isEmpty())
+    }
+
+    @Test
+    fun `a cancelled stream does not send a follow up or lose an undelivered edit`() = runTest {
+        val host = SteeringTestHost(this)
+        var calls = 0
+        val provider = InlineFakeProvider {
+            calls++
+            flow {
+                emit(LLMStreamChunk.Text("partial"))
+                host.stagedToolSteers.add(PendingSteeringNote("one", "keep the edit"))
+                throw kotlinx.coroutines.CancellationException("stop")
+            }
+        }
+        host.currentProvider = provider
+        try {
+            AgentStreamEngine(host).run(provider,"sys",emptyList(),com.openminis.app.data.model.FallbackStrategy.default,emptyList())
+        } catch (_: kotlinx.coroutines.CancellationException) { }
+        assertEquals(1, calls)
+        assertTrue(host.savedCorrections.isEmpty())
+        assertEquals("keep the edit",host.stagedToolSteers.single().text)
+    }
 
     private class InlineFakeProvider(
         private val streamFactory: (List<LLMMessage>) -> Flow<LLMStreamChunk>,
@@ -406,7 +507,13 @@ class CodingAgentWorkflowFeaturesTest {
             return out
         }
         override fun hasPendingToolSteers(): Boolean = stagedToolSteers.isNotEmpty()
+        val savedCorrections = mutableListOf<String>()
+        var endedCount=0
         override suspend fun persistSteerUserMessage(note: String): String? = null
+        override suspend fun persistCorrection(session: String, text: String): String {
+            savedCorrections.add(text)
+            return "c${savedCorrections.size}"
+        }
         override fun insertMessageBeforeAssistant(assistantId: String, message: ChatMessage) = Unit
         override fun appendAssistantPlaceholder(assistantId: String, thinkingLevel: ThinkingLevel) = Unit
         override fun updateAssistantMessage(
@@ -416,6 +523,7 @@ class CodingAgentWorkflowFeaturesTest {
             toolBlocks: List<AssistantBlock>,
             isAwaitingModelResponse: Boolean?,
         ) {
+            if (!isStreaming) endedCount++
             lastPublishedBlocks = toolBlocks.toList()
         }
         override fun sealAndSwapInLoopCompactBubble(
