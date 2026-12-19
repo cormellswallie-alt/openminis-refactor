@@ -18,7 +18,29 @@ sealed class LLMStreamChunk {
 
     /** Tool use streaming events */
     data class ToolUseStart(val id: String, val name: String) : LLMStreamChunk()
-    data class ToolInputDelta(val id: String, val accumulated: String) : LLMStreamChunk()
+    /**
+     * Each event exposes the exact prefix at emission, even when the network
+     * producer runs ahead of the consumer. Reading accumulated is intentionally
+     * deferred until a preview or a repair actually needs that string.
+     */
+    class ToolInputDelta private constructor(
+        val id: String,
+        private val fixed: String?,
+        private val buffer: ToolArgumentBuffer?,
+        private val end: Int,
+    ) : LLMStreamChunk() {
+        constructor(id: String, accumulated: String) : this(id, accumulated, null, accumulated.length)
+        internal constructor(id: String, source: ToolArgumentBuffer, end: Int) : this(id, null, source, end)
+
+        val accumulated: String get() = fixed ?: checkNotNull(buffer).prefix(end)
+        operator fun component1() = id
+        operator fun component2() = accumulated
+        fun copy(id: String = this.id, accumulated: String = this.accumulated) = ToolInputDelta(id, accumulated)
+        override fun equals(other: Any?) = this === other ||
+            (other is ToolInputDelta && id == other.id && end == other.end && accumulated == other.accumulated)
+        override fun hashCode() = 31 * id.hashCode() + accumulated.hashCode()
+        override fun toString() = "ToolInputDelta(id=$id, length=$end)"
+    }
     data class ToolCallComplete(
         val id: String,
         val name: String,

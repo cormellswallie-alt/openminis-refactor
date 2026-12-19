@@ -11,7 +11,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -71,10 +71,11 @@ internal class ChatScrollController(
 internal fun rememberChatScrollController(
     sessionId: String,
     listState: LazyListState,
-    messages: List<ChatMessage>,
+    window: ChatRenderWindow,
     isStreaming: Boolean,
     viewModel: ChatViewModel,
 ): ChatScrollController {
+    val messages = window.messages
     val currentMessages by rememberUpdatedState(messages)
     val lastUserAppendMsState = remember { mutableStateOf(0L) }
     val lastStreamEndMsState = remember { mutableStateOf(0L) }
@@ -82,7 +83,7 @@ internal fun rememberChatScrollController(
     val isUserDraggingState = remember { mutableStateOf(false) }
     val userScrolledAwayState = remember { mutableStateOf(false) }
     val lastJumpedUserIdState = remember(sessionId) { mutableStateOf<String?>(null) }
-    val flatRowIndexByKey = remember(sessionId) { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    val flatRowIndexByKey = remember(sessionId) { mutableStateOf<Map<String, Int>>(emptyMap(), referentialEqualityPolicy()) }
 
     val tracedScrollToItem = remember<suspend (String, Int, Int) -> Unit>(listState) {
         { source, idx, off ->
@@ -127,19 +128,17 @@ internal fun rememberChatScrollController(
         }
     }
 
-    val itemSizeByIndex = remember(listState) { mutableStateMapOf<Int, Int>() }
+    val avgItemSize = remember(listState) { mutableStateOf(0) }
     LaunchedEffect(listState) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo }.collect { vis ->
-            for (it in vis) {
-                val cached = itemSizeByIndex[it.index]
-                if (cached == null || cached != it.size) itemSizeByIndex[it.index] = it.size
+        // Same mean over measured indices, updated only for visible changes.
+        val measured = HashMap<Int, Int>()
+        var total = 0L
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo }.collect { visible ->
+            for (item in visible) {
+                val old = measured.put(item.index, item.size) ?: 0
+                total += item.size - old
             }
-        }
-    }
-    val avgItemSize = remember(listState, itemSizeByIndex) {
-        derivedStateOf {
-            val sizes = itemSizeByIndex.values
-            if (sizes.isEmpty()) 0 else sizes.sum() / sizes.size
+            if (measured.isNotEmpty()) avgItemSize.value = (total / measured.size).toInt()
         }
     }
 
@@ -185,7 +184,7 @@ internal fun rememberChatScrollController(
 
     ChatStreamingAutoFollowEffect(
         listState = listState,
-        messages = messages,
+        window = window,
         viewModel = viewModel,
         avgItemSize = avgItemSize,
         userScrolledAway = userScrolledAwayState.value,
@@ -294,12 +293,14 @@ private fun ChatDragAndViewportEffects(
     }
 
     // Explicit user-send snap.
-    LaunchedEffect(messages.size) {
+    // Prepending a page keeps the same tail. A send at a capped window can
+    // replace the tail without changing size. Only a new trailing user pins.
+    LaunchedEffect(listState, messages.lastOrNull()?.id, messages.lastOrNull()?.role) {
         val lastMsg = messages.lastOrNull() ?: return@LaunchedEffect
         if (lastMsg.role != "user") return@LaunchedEffect
         lastUserAppendMsState.value = System.currentTimeMillis()
         userScrolledAwayState.value = false
-        tracedScrollToItem("LE(messages.size)USER-SEND-SNAP", 0, 0)
+        tracedScrollToItem("LE(tail)USER-SEND-SNAP", 0, 0)
     }
 }
 
@@ -307,26 +308,23 @@ private fun ChatDragAndViewportEffects(
 @Composable
 private fun ChatStreamingAutoFollowEffect(
     listState: LazyListState,
-    messages: List<ChatMessage>,
+    window: ChatRenderWindow,
     viewModel: ChatViewModel,
     avgItemSize: State<Int>,
     userScrolledAway: Boolean,
     lastInterruptMsState: MutableState<Long>,
     tracedScrollToItem: suspend (String, Int, Int) -> Unit,
 ) {
-    val currentMessages by rememberUpdatedState(messages)
+    val currentWindow by rememberUpdatedState(window)
     var followLastDistPx by remember { mutableStateOf(0f) }
     var followLastGrowMs by remember { mutableStateOf(0L) }
 
     LaunchedEffect(listState, userScrolledAway) {
         combine(
-            snapshotFlow { currentMessages },
+            snapshotFlow { currentWindow },
             viewModel.streamingById,
-        ) { msgs, stream ->
-            val effective = if (stream.isEmpty()) msgs else streamingOverlaySubset(msgs, stream)
-            val m = effective.lastOrNull { it.role == "assistant" }
-                ?: msgs.lastOrNull { it.role == "assistant" }
-                ?: return@combine null
+        ) { current, stream ->
+            val (lastIndex, m) = current.followTarget(stream) ?: return@combine null
             var growth = m.content.length.toLong()
             var blockSig = 1469598103934665603L
             for (b in m.toolBlocks) {
@@ -337,7 +335,7 @@ private fun ChatStreamingAutoFollowEffect(
                 blockSig = (blockSig xor b.content.length.toLong()) * 1099511628211L
             }
             ScrollFollowKey(
-                lastIndex = effective.lastIndex,
+                lastIndex = lastIndex,
                 growth = growth,
                 toolBlockCount = m.toolBlocks.size,
                 awaiting = m.isAwaitingModelResponse,

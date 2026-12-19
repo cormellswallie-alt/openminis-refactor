@@ -15,19 +15,14 @@ import com.openminis.app.provider.LLMProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.MediaType.Companion.toMediaType
+import com.openminis.app.provider.JsonRequestBody
 import okhttp3.Request
-import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import com.openminis.app.provider.failOnSilentEmptyCompletion
 import com.openminis.app.provider.StreamEvents
 import kotlinx.coroutines.flow.flowOn
@@ -457,7 +452,7 @@ class OpenAIProvider private constructor(
         return apiKey ?: throw LLMError.InvalidApiKey()
     }
 
-    internal val client = OpenAINetworkTransport.createHttpClient()
+    internal val client = OpenAINetworkTransport.client
 
     /**
      * Non-streaming entry point. Some providers (e.g. GPT-5.x via certain
@@ -542,7 +537,7 @@ class OpenAIProvider private constructor(
         imageParts: List<LLMMessage.ImagePart>,
         tools: List<AgentToolDefinition>,
         thinkingLevel: ThinkingLevel,
-    ): Flow<LLMStreamChunk> = callbackFlow {
+    ): Flow<LLMStreamChunk> = channelFlow {
         val media = coroutineContext[GptFileSession]?.prepare(this@OpenAIProvider, messages, this) ?: GptMedia.EMPTY
         val search = nativeSearch?.takeIf { coroutineContext[com.openminis.app.provider.ChatSearchScope.Key] != null }
         val responses = coroutineContext[GptFileSession]?.responses?.let {
@@ -622,11 +617,7 @@ class OpenAIProvider private constructor(
                     memBefore, serStartNs, failure = null,
                 )
             }
-            val request = media.streamPayloads(buildRequest(bodyStr), bodyStr)
-            val headerMap = mutableMapOf<String, String>()
-            for (name in request.headers.names()) {
-                headerMap[name] = request.headers[name] ?: ""
-            }
+            val request = buildRequest(bodyStr, media)
             val startTime = System.currentTimeMillis()
 
             // T321: request-side diagnostic log. Header *keys* + Authorization
@@ -656,7 +647,7 @@ class OpenAIProvider private constructor(
                 )
             }
 
-            val (call, response) = OpenAINetworkTransport.executeStreamingCall(client, request, this)
+            val response = OpenAINetworkTransport.executeStreamingCall(client, request, this)
             // T321: response-side diagnostic log (status + select header values).
             run {
                 val rh = response.headers
@@ -690,7 +681,7 @@ class OpenAIProvider private constructor(
                         com.openminis.app.debug.LLMRequestLog.Entry(
                             provider = "openai",
                             requestURL = request.url.toString(),
-                            requestHeaders = headerMap,
+                            requestHeaders = request.headers.names().associateWith { request.headers[it].orEmpty() },
                             requestBody = bodyStr,
                             durationMs = System.currentTimeMillis() - startTime,
                             responseStatusCode = response.code,
@@ -705,15 +696,13 @@ class OpenAIProvider private constructor(
                     com.openminis.app.debug.LLMRequestLog.Entry(
                         provider = "openai",
                         requestURL = request.url.toString(),
-                        requestHeaders = headerMap,
+                        requestHeaders = request.headers.names().associateWith { request.headers[it].orEmpty() },
                         requestBody = bodyStr,
                         durationMs = System.currentTimeMillis() - startTime,
                         responseStatusCode = response.code,
                     )
                 )
             }
-
-            val reader = BufferedReader(InputStreamReader(response.body!!.byteStream(), Charsets.UTF_8))
 
             // [T-codex-gpt-image2-oauth-android] gpt-image-2: the Codex backend
             // streams the image as a base64 blob (PNG / JPEG / WebP) inside the SSE
@@ -723,21 +712,15 @@ class OpenAIProvider private constructor(
             // chunk, and finishes — bypassing the chat/tool SSE state machine below.
             if (isCodexImageModel) {
                 try {
-                    handleCodexImageStream(reader) { chunk -> trySend(chunk) }
+                    handleCodexImageStream(StreamEvents(response.body!!.source())) { send(it) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     cancel("Image stream error", mapError(e))
                 } finally {
-                    reader.close()
                     response.close()
                 }
-                channel.close()
-                awaitClose {
-                    try { call.cancel() } catch (_: Exception) {}
-                    try { response.close() } catch (_: Exception) {}
-                }
-                return@callbackFlow
+                return@channelFlow
             }
 
             val parser: OpenAISseStreamSession = if (usesChatCompletionsAPI) {
@@ -750,12 +733,13 @@ class OpenAIProvider private constructor(
                     send(LLMStreamChunk.Started)
                     started = true
                 }
-                val events = StreamEvents(reader)
+                val emitChunk: suspend (LLMStreamChunk) -> Unit = { send(it) }
+                val events = StreamEvents(response.body!!.source())
                 while (true) {
                     val payload = events.next() ?: break
                     if (payload.isBlank()) continue
                     if (payload == "[DONE]") {
-                        parser.onDoneSentinel { send(it) }
+                        parser.onDoneSentinel(emitChunk)
                         break
                     }
                     val event = try {
@@ -771,10 +755,10 @@ class OpenAIProvider private constructor(
                         body = fullBody
                         continue@requestLoop
                     }
-                    if (parser.processEvent(event) { send(it) }) break
+                    if (parser.processEvent(event, emitChunk)) break
                 }
                 citations?.markdown()?.takeIf { it.isNotEmpty() }?.let { send(LLMStreamChunk.Text(it)) }
-                parser.onStreamEnd { send(it) }
+                parser.onStreamEnd(emitChunk)
                 coroutineContext.ensureActive()
                 attempt?.commit()
             } catch (e: Exception) {
@@ -789,18 +773,7 @@ class OpenAIProvider private constructor(
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 throw mapError(e)
             } finally {
-                reader.close()
                 response.close()
-            }
-            channel.close()
-            // T171: when the coroutine is cancelled (user tapped stop), the
-            // reader loop above is suspended inside the OkHttp source — only
-            // call.cancel() will tear the socket down promptly. response.close()
-            // is also explicit so connection-pool leaks are impossible if cancel
-            // races with the finally block.
-            awaitClose {
-                try { call.cancel() } catch (_: Exception) {}
-                try { response.close() } catch (_: Exception) {}
             }
             break
         }
@@ -849,14 +822,7 @@ class OpenAIProvider private constructor(
         val verb = method.uppercase()
         val builder = Request.Builder().url(url)
         if (verb != "GET" && bodyObject != null) {
-            val jsonMediaType = "application/json".toMediaType()
-            val bodyBytes = bodyObject.toString().toByteArray(Charsets.UTF_8)
-            val requestBody = object : okhttp3.RequestBody() {
-                override fun contentType() = jsonMediaType
-                override fun contentLength() = bodyBytes.size.toLong()
-                override fun writeTo(sink: okio.BufferedSink) { sink.write(bodyBytes) }
-            }
-            builder.method(verb, requestBody)
+            builder.method(verb, JsonRequestBody(bodyObject.toString()))
         } else {
             builder.method(verb, null)
         }
@@ -965,13 +931,13 @@ class OpenAIProvider private constructor(
 
     /**
      * T302: takes the pre-serialized body string instead of the JSONObject so
-     * the caller can serialize once and reuse the result for the debug log,
-     * the OAuth byte build, and the OkHttp RequestBody. Per-call peak heap
+     * the caller can serialize once and reuse the result for the debug log
+     * and the OkHttp RequestBody. Per-call peak heap
      * dropped by ~2× the body size (often tens of MB on long agent loops).
      */
-    private suspend fun buildRequest(bodyStr: String): Request = dialect.buildChatOrResponsesRequest(
+    private suspend fun buildRequest(bodyStr: String, media: GptMedia): Request = dialect.buildChatOrResponsesRequest(
         bodyStr, getToken(), model.id, codexAccountId, CODEX_CLIENT_VERSION, absoluteEndpointOverride,
-        perRequestHeaders, sessionId, modelOverrides, chatExtraHeaders,
+        perRequestHeaders, sessionId, modelOverrides, chatExtraHeaders, media,
     )
 
     /**

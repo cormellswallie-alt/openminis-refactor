@@ -14,22 +14,16 @@ import com.openminis.app.data.model.LLMStreamChunk
 import com.openminis.app.data.model.LLMUsage
 import com.openminis.app.data.model.ThinkingLevel
 import com.openminis.app.provider.LLMProvider
+import com.openminis.app.provider.ProviderHttp
 import com.openminis.app.provider.safeOptString
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
+import com.openminis.app.provider.JsonRequestBody
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import com.openminis.app.provider.failOnSilentEmptyCompletion
 import com.openminis.app.provider.cancelCallOnStop
@@ -56,14 +50,7 @@ class GeminiProvider(
     internal fun nextToolCallId(): String =
         "gemini_${System.nanoTime()}_${toolCallSeq.incrementAndGet()}"
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.MINUTES)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        // [T-android-stale-conn-retry-hang] Shared pool — see NetworkMonitor.
-        // Network-transition eviction must reach provider connections.
-        .connectionPool(com.openminis.app.network.NetworkMonitor.sharedLLMConnectionPool)
-        .build()
+    private val client = ProviderHttp.client
 
     override suspend fun sendMessageClamped(
         messages: List<LLMMessage>,
@@ -78,7 +65,7 @@ class GeminiProvider(
         val url = buildGenerateUrl(stream = false)
         val request = Request.Builder()
             .url(url)
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .post(JsonRequestBody(body.toString(), includeCharset = true))
             .applyGeminiAuth()
             // [T-android-default-ua] Brand the outbound UA so server logs
             // can trace the request back to the Minis build (or apply custom UA).
@@ -137,7 +124,7 @@ class GeminiProvider(
         imageParts: List<LLMMessage.ImagePart>,
         tools: List<AgentToolDefinition>,
         thinkingLevel: ThinkingLevel,
-    ): Flow<LLMStreamChunk> = callbackFlow {
+    ): Flow<LLMStreamChunk> = channelFlow {
         val body = buildRequestBody(messages, systemPrompt, maxTokens, temperature, imageParts, tools, thinkingLevel)
         val search = nativeSearch?.takeIf { coroutineContext[com.openminis.app.provider.ChatSearchScope.Key] != null }
         search?.applyTo(body)
@@ -145,7 +132,7 @@ class GeminiProvider(
         val url = buildGenerateUrl(stream = true)
         val request = Request.Builder()
             .url(url)
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .post(JsonRequestBody(body.toString(), includeCharset = true))
             .applyGeminiAuth()
             // [T-android-default-ua] same intent as the non-streaming
             // branch above — brand outbound requests with Minis/<version>.
@@ -164,12 +151,11 @@ class GeminiProvider(
             throw mapHttpError(response.code, errorBody)
         }
 
-        val reader = BufferedReader(InputStreamReader(response.body!!.byteStream(), Charsets.UTF_8))
         try {
             var started = false
             var lastFinishReason: String? = null
             var sawDone = false
-            val events = StreamEvents(reader)
+            val events = StreamEvents(response.body!!.source())
             while (true) {
                 val payload = events.next() ?: break
                 if (payload == "[DONE]") { sawDone = true; break }
@@ -226,11 +212,8 @@ class GeminiProvider(
             if (e is kotlinx.coroutines.CancellationException) throw e
             throw mapError(e)
         } finally {
-            reader.close()
             response.close()
         }
-        channel.close()
-        awaitClose()
     }
 
     private fun buildRequestBody(

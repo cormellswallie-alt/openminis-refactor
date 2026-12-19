@@ -303,27 +303,22 @@ internal fun rememberChildLiveToolBlock(childSessionId: String?): AssistantBlock
     val vm = remember(childSessionId) {
         runCatching { ChatViewModelStore.existing(childSessionId) }.getOrNull()
     } ?: return null
-    // Plain collectAsState, not the lifecycle-aware variant: this tile only
-    // exists while the floating bar is composed, and the module does not
-    // already depend on lifecycle-runtime-compose — not worth a new dependency
-    // for a subscription whose own composition is the lifetime bound.
-    val msgs by vm.messages.collectAsStateWithLifecycle()
-    val streaming by vm.streamingById.collectAsStateWithLifecycle()
-    return remember(msgs, streaming) {
-        // [T-android-stream-overlay-subset] The child tile only wants the live
-        // tool on the newest assistant turn; the subset carries exactly that
-        // without copying the child's whole history each token.
-        val merged = if (streaming.isEmpty()) msgs else streamingOverlaySubset(msgs, streaming)
-        (merged.lastOrNull { it.role == "assistant" }
-            ?: msgs.lastOrNull { it.role == "assistant" })
-            ?.toolBlocks
-            ?.lastOrNull {
-                it.kind == "tool_use" && (
-                    it.toolStatus == ToolBlockStatus.RUNNING ||
-                        it.toolStatus == ToolBlockStatus.STREAMING ||
-                        it.toolStatus == ToolBlockStatus.PENDING
-                    )
+    return androidx.compose.runtime.key(vm) {
+        val msgs by vm.messages.collectAsStateWithLifecycle()
+        val streaming = vm.streamingById.collectAsStateWithLifecycle()
+        val window = remember(msgs) { ChatRenderWindow(msgs) }
+        val tool by remember(window, streaming) {
+            androidx.compose.runtime.derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) {
+                window.followTarget(streaming.value)?.second?.toolBlocks?.lastOrNull {
+                    it.kind == "tool_use" && (
+                        it.toolStatus == ToolBlockStatus.RUNNING ||
+                            it.toolStatus == ToolBlockStatus.STREAMING ||
+                            it.toolStatus == ToolBlockStatus.PENDING
+                        )
+                }
             }
+        }
+        tool
     }
 }
 
@@ -844,7 +839,8 @@ internal fun FloatingToolStatusBar(
     // jumps when a new tool starts mid-view).
     onOpenDetail: (String) -> Unit = {},
 ) {
-    var currentIndex by remember { mutableStateOf(toolBlocks.lastIndex.coerceAtLeast(0)) }
+    var page by remember { mutableStateOf(toolBlocks.pageAt(toolBlocks.lastIndex)) }
+    val currentIndex = page?.resolve(toolBlocks) ?: -1
     val lastIndex = toolBlocks.lastIndex
     // [T-android-tool-bar-stuck-on-finished] The follow rule below is keyed on
     // the DISPLAYED block's status, not on lastIndex alone.
@@ -862,7 +858,7 @@ internal fun FloatingToolStatusBar(
     // preserved: parking on a still-running block keeps its status stable, so
     // the effect does not re-fire and does not yank the view away.
     val currentStatus = toolBlocks.getOrNull(currentIndex)?.toolStatus
-    LaunchedEffect(lastIndex, currentStatus) {
+    LaunchedEffect(lastIndex, currentStatus, currentIndex < 0) {
         val isCurrentActive = currentStatus == ToolBlockStatus.RUNNING ||
             currentStatus == ToolBlockStatus.STREAMING ||
             currentStatus == ToolBlockStatus.PENDING
@@ -875,7 +871,7 @@ internal fun FloatingToolStatusBar(
                     it.toolStatus == ToolBlockStatus.STREAMING ||
                     it.toolStatus == ToolBlockStatus.PENDING
             }
-            currentIndex = if (newestActive >= 0) newestActive else lastIndex.coerceAtLeast(0)
+            page = toolBlocks.pageAt(if (newestActive >= 0) newestActive else lastIndex)
         }
     }
     val block = toolBlocks.getOrNull(currentIndex) ?: return
@@ -977,8 +973,8 @@ internal fun FloatingToolStatusBar(
                                 enabled = currentIndex > 0,
                                 indication = null,
                                 interactionSource = remember { MutableInteractionSource() },
-                                onLongClick = { currentIndex = 0 },
-                                onClick = { if (currentIndex > 0) currentIndex-- },
+                                onLongClick = { page = toolBlocks.pageAt(0) },
+                                onClick = { if (currentIndex > 0) page = toolBlocks.pageAt(currentIndex - 1) },
                             ),
                     )
                     val positionLabel = stringResource(
@@ -1018,8 +1014,8 @@ internal fun FloatingToolStatusBar(
                                 enabled = currentIndex < toolBlocks.lastIndex,
                                 indication = null,
                                 interactionSource = remember { MutableInteractionSource() },
-                                onLongClick = { currentIndex = toolBlocks.lastIndex },
-                                onClick = { if (currentIndex < toolBlocks.lastIndex) currentIndex++ },
+                                onLongClick = { page = toolBlocks.pageAt(toolBlocks.lastIndex) },
+                                onClick = { if (currentIndex < toolBlocks.lastIndex) page = toolBlocks.pageAt(currentIndex + 1) },
                             ),
                     )
                 }

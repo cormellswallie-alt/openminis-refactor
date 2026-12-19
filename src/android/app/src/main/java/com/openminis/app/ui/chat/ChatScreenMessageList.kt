@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.State
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -73,7 +73,7 @@ internal data class ChatMessageListState(
     val canResume: Boolean,
     val compactProgress: ChatViewModel.CompactProgress?,
     val error: String?,
-    val flatItems: List<FlatChatItem>,
+    val flatItems: State<ChatRowSnapshot>,
     val grayedMap: Map<String, Boolean>,
     val hasOlderMessages: Boolean,
     val isStreaming: Boolean,
@@ -125,6 +125,9 @@ internal fun ChatScreenMessageList(
     var listRootCoords by interactions.listRootCoordsState
     var userScrolledAway by interactions.userScrolledAwayState
 
+    val lastAssistantHasError = remember(state.messages) {
+        !state.messages.lastOrNull { it.role == "assistant" }?.error.isNullOrBlank()
+    }
     LazyColumn(
         state = controllers.listState,
         reverseLayout = true,
@@ -173,11 +176,6 @@ internal fun ChatScreenMessageList(
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Bottom),
         overscrollEffect = controllers.sharedEffect,
     ) {
-        val lastAssistantHasError = state.messages
-            .lastOrNull { it.role == "assistant" }
-            ?.error
-            ?.isNotBlank() == true
-
         state.compactProgress?.let { progress ->
             item(key = "__compact_progress__", contentType = "compact_progress") {
                 CompactProgressIndicator(
@@ -201,13 +199,16 @@ internal fun ChatScreenMessageList(
             }
         }
 
-        val newestItem = state.flatItems.lastOrNull()
+        // Observe the frame in the lazy content scope. One captured list serves
+        // count, keys, types and rows throughout a layout, even if a tick lands.
+        val rows = state.flatItems.value.rows
         items(
-            items = state.flatItems.asReversed(),
-            key = { it.key },
-            contentType = { it.contentType },
-        ) { item ->
-            val isNewest = item === newestItem || item == newestItem
+            count = rows.size,
+            key = { rows[rows.lastIndex - it].key },
+            contentType = { rows[rows.lastIndex - it].contentType },
+        ) { index ->
+            val item = rows[rows.lastIndex - index]
+            val isNewest = index == 0
             val isCompacted = item.isCompacted(state.grayedMap, interactions.originalMessageId)
             val isUsageRevealed = item is FlatChatItem.AssistantUsage &&
                 interactions.originalMessageId(item.messageId) in state.revealedUsageIds
@@ -229,7 +230,7 @@ internal fun ChatScreenMessageList(
                 isUsageRevealed = isUsageRevealed,
                 pendingQuestionnaire = rowPendingQuestionnaire,
                 coldOpenMessages = if (isNewest) state.messages else emptyList(),
-                coldOpenRowCount = if (isNewest) state.flatItems.size else 0,
+                coldOpenRowCount = if (isNewest) rows.size else 0,
                 controllers = controllers,
                 interactions = interactions,
             )
@@ -264,12 +265,10 @@ private fun ChatFlatListItemContainer(
     PerfLongCtx.maybeReportRowComposed(sessionId, item::class.java.simpleName)
 
     val rowAlpha = if (isCompacted) 0.4f else 1f
-    val largeItemLen = remember(item.key) {
-        when (item) {
-            is FlatChatItem.UserBubble -> item.message.content.length
-            is FlatChatItem.AssistantText -> item.messageMarkdown.length
-            else -> 0
-        }
+    val largeItemLen = when (item) {
+        is FlatChatItem.UserBubble -> item.message.content.length
+        is FlatChatItem.AssistantText -> item.messageMarkdown.length
+        else -> 0
     }
     if (largeItemLen >= 50_000) {
         SideEffect {
@@ -296,14 +295,17 @@ private fun ChatFlatListItemContainer(
                         )
                         if (!coldOpenSummaryEmitted) {
                             coldOpenSummaryEmitted = true
-                            emitColdOpenDiagnostics(
-                                context = controllers.context,
-                                sessionId = sessionId,
-                                messages = coldOpenMessages,
-                                rowCount = coldOpenRowCount,
-                                lastColdPrewarmMs = lastColdPrewarmMs,
-                                screenMountAtMs = controllers.screenMountAtMs,
-                            )
+                            val prewarmMs = lastColdPrewarmMs
+                            controllers.coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                                emitColdOpenDiagnostics(
+                                    context = controllers.context,
+                                    sessionId = sessionId,
+                                    messages = coldOpenMessages,
+                                    rowCount = coldOpenRowCount,
+                                    lastColdPrewarmMs = prewarmMs,
+                                    screenMountAtMs = controllers.screenMountAtMs,
+                                )
+                            }
                         }
                     }
                 } else Modifier,
@@ -398,7 +400,7 @@ private fun ChatFlatListItemContent(
             }
         }
         is FlatChatItem.AssistantThinking -> {
-            val effectiveLevel = item.messageThinkingLevel ?: viewModel.thinkingLevel.value
+            val effectiveLevel = item.messageThinkingLevel ?: viewModel.thinkingLevel.collectAsStateWithLifecycle().value
             if (effectiveLevel.isEnabled) {
                 ThinkingBlock(
                     block = item.block,

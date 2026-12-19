@@ -25,9 +25,7 @@ internal class StreamProjectionStore(
         var lastFlushMs: Long = 0L
         var lastFlushedLen: Int = 0
         var trailingJob: Job? = null
-        var pendingContent: String? = null
-        var pendingBlocks: List<AssistantBlock> = emptyList()
-        var pendingAwaiting: Boolean = false
+        var pending: StreamingDelta? = null
     }
 
     private val _streamingById = MutableStateFlow<Map<String, StreamingDelta>>(emptyMap())
@@ -66,6 +64,7 @@ internal class StreamProjectionStore(
     }
 
     fun effectiveContent(id: String, messages: List<ChatMessage>): String? {
+        flushStates[id]?.pending?.let { return it.content }
         _streamingById.value[id]?.let { return it.content }
         return messages.firstOrNull { it.id == id }?.content
     }
@@ -115,10 +114,23 @@ internal class StreamProjectionStore(
                 if (it.id == toolId) it.copy(content = content, toolStatus = status ?: it.toolStatus) else it
             }
         }
+        // A callback can race a deferred text update. Apply the override to
+        // the queued snapshot too, or its timer resurrects the old status.
+        for (state in flushStates.values) {
+            val previous = state.pending ?: continue
+            val blocks = patch(previous.toolBlocks) ?: continue
+            state.pending = previous.copy(toolBlocks = blocks)
+        }
         messages.update { list ->
-            list.map { m ->
-                if (m.role != "assistant") m else patch(m.toolBlocks)?.let { m.copy(toolBlocks = it) } ?: m
+            var changed: MutableList<ChatMessage>? = null
+            for (i in list.indices) {
+                val message = list[i]
+                if (message.role != "assistant") continue
+                val blocks = patch(message.toolBlocks) ?: continue
+                if (changed == null) changed = list.toMutableList()
+                changed[i] = message.copy(toolBlocks = blocks)
             }
+            changed ?: list
         }
         _streamingById.update { overlay ->
             if (overlay.isEmpty()) return@update overlay
@@ -151,7 +163,9 @@ internal class StreamProjectionStore(
         fun patch(blocks: List<AssistantBlock>): List<AssistantBlock> = blocks.map {
             if (it.id == block.id && it.startTimeMs == block.startTimeMs && it.toolStatus == ToolBlockStatus.PENDING) block else it
         }
-        flushStates[id]?.let { it.pendingBlocks = patch(it.pendingBlocks) }
+        flushStates[id]?.let { state ->
+            state.pending = state.pending?.let { it.copy(toolBlocks = patch(it.toolBlocks)) }
+        }
         _streamingById.update { current ->
             val prev = current[id] ?: return@update current
             current + (id to prev.copy(toolBlocks = patch(prev.toolBlocks)))
@@ -189,33 +203,32 @@ internal class StreamProjectionStore(
                 unflushed >= ChatViewModel.NEWLINE_FLUSH_MIN_CHARS &&
                 content.indexOf('\n', st.lastFlushedLen.coerceIn(0, content.length)) >= 0
 
-            fun publish(text: String, blocks: List<AssistantBlock>, awaiting: Boolean) {
-                _streamingById.update { map ->
-                    map + (id to StreamingDelta(content = text, toolBlocks = blocks, isAwaitingModelResponse = awaiting))
-                }
+            val next = StreamingDelta(content, toolBlocksImmutable, isAwaitingModelResponse)
+            fun publish(delta: StreamingDelta) {
                 st.lastFlushMs = nowMs()
-                st.lastFlushedLen = text.length
+                st.lastFlushedLen = delta.content.length
+                _streamingById.update { map ->
+                    if (map.isEmpty() || (map.size == 1 && id in map)) mapOf(id to delta)
+                    else map + (id to delta)
+                }
             }
 
             if (structuralChange || elapsed >= throttle || newlineFlush) {
                 st.trailingJob?.cancel()
                 st.trailingJob = null
-                st.pendingContent = null
-                publish(content, toolBlocksImmutable, isAwaitingModelResponse)
+                st.pending = null
+                publish(next)
             } else {
-                st.pendingContent = content
-                st.pendingBlocks = toolBlocksImmutable
-                st.pendingAwaiting = isAwaitingModelResponse
+                st.pending = next
                 if (st.trailingJob == null) {
                     val wait = (throttle - elapsed).coerceAtLeast(16L)
                     st.trailingJob = scope.launch {
                         delay(wait)
-                        val pc = st.pendingContent
-                        if (pc != null) {
-                            publish(pc, st.pendingBlocks, st.pendingAwaiting)
-                            st.pendingContent = null
-                        }
+                        if (flushStates[id] !== st) return@launch
+                        val latest = st.pending
                         st.trailingJob = null
+                        st.pending = null
+                        if (latest != null) publish(latest)
                     }
                 }
             }
@@ -249,7 +262,7 @@ internal class StreamProjectionStore(
     }
 
     fun flushDelta(id: String, messages: MutableStateFlow<List<ChatMessage>>) {
-        val delta = _streamingById.value[id] ?: return
+        val delta = flushStates[id]?.pending ?: _streamingById.value[id] ?: return
         val current = messages.value
         val idx = current.indexOfLast { it.id == id }
         if (idx >= 0) {
@@ -267,8 +280,11 @@ internal class StreamProjectionStore(
     }
 
     fun flushAllDeltas(messages: MutableStateFlow<List<ChatMessage>>) {
+        // On stop/error, drain the latest accepted state before cancelling
+        // pending timers. Do not publish a second intermediate frame.
+        val pending = _streamingById.value.toMutableMap()
+        for ((id, state) in flushStates) state.pending?.let { pending[id] = it }
         clearAllFlushStates()
-        val pending = _streamingById.value
         if (pending.isEmpty()) return
         val current = messages.value.toMutableList()
         var changed = false

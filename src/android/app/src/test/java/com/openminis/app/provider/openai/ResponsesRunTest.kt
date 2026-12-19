@@ -314,6 +314,25 @@ class ResponsesRunTest {
         }
     }
 
+    @Test fun `unseparated output or malformed frame prevents stale continuation replay`() = runBlocking {
+        for (frame in listOf("event: response.output_text.delta\r\ndata: {\r\ndata: \"delta\":\"中🌍\"}", "data: {bad}")) {
+            val p = provider().apply { chatExtraBody = mapOf("store" to true) }
+            val session = GptFileSession()
+            val rejection = JSONObject().put("type", "error").put("error", missing)
+            val requests = intercept(p) { index ->
+                if (index == 1) 200 to "data: ${completed()}\n\n"
+                else 200 to "$frame\r\ndata:$rejection\r\n"
+            }
+            try {
+                p.streamMessage(start, "rules", 512).flowOn(session).toList()
+                val result = runCatching { p.streamMessage(next, "rules", 512).flowOn(session).toList() }
+                assertTrue(result.isFailure)
+                assertEquals(2, requests.size)
+                assertEquals("resp_first", requests[1].getString("previous_response_id"))
+            } finally { session.close() }
+        }
+    }
+
     @Test fun `real stream cannot replay after early tool start`() = runBlocking {
         val p = provider().apply { chatExtraBody = mapOf("store" to true) }
         val session = GptFileSession()

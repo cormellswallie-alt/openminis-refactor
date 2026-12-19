@@ -6,6 +6,7 @@ import com.openminis.app.data.model.LLMError
 import com.openminis.app.data.model.LLMMessage
 import com.openminis.app.data.model.LLMModel
 import com.openminis.app.data.model.LLMStreamChunk
+import com.openminis.app.data.model.ToolArgumentBuffer
 import com.openminis.app.data.model.LLMUsage
 import com.openminis.app.data.model.ModelOverrides
 import com.openminis.app.data.model.ThinkingLevel
@@ -399,7 +400,7 @@ internal class ResponsesStreamSession(
     private data class ResponsesToolCallAccumulator(
         var callId: String = "",
         var name: String = "",
-        val args: StringBuilder = StringBuilder(),
+        var args: ToolArgumentBuffer = ToolArgumentBuffer(),
         var started: Boolean = false,
     )
 
@@ -489,7 +490,7 @@ internal class ResponsesStreamSession(
                 if (acc != null && delta.isNotEmpty()) {
                     acc.args.append(delta)
                     val combined = OpenAIResponsesProtocol.combineResponsesAPIIds(acc.callId, itemId)
-                    emit(LLMStreamChunk.ToolInputDelta(combined, acc.args.toString()))
+                    emit(acc.args.snapshot(combined))
                 } else if (acc == null) {
                     com.openminis.app.logging.AppLogger.warning(
                         "OpenAIProvider",
@@ -500,8 +501,7 @@ internal class ResponsesStreamSession(
             type == "response.function_call_arguments.done" -> {
                 val value = event.optString("arguments", "")
                 if (value.isNotBlank()) responsesToolCalls[event.optString("item_id")]?.let {
-                    it.args.setLength(0)
-                    it.args.append(value)
+                    it.args = ToolArgumentBuffer().apply { append(value) }
                 }
             }
             type == "response.output_item.done" -> {

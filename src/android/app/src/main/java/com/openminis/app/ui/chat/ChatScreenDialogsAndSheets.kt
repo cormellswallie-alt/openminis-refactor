@@ -39,37 +39,34 @@ import java.io.File
  */
 @Composable
 internal fun ChatToolDetailSheetsHost(
-    lastToolBlocks: List<AssistantBlock>,
+    toolBlocksState: androidx.compose.runtime.State<List<AssistantBlock>>,
     callbackDetailBlockState: MutableState<AssistantBlock?>,
     viewModel: ChatViewModel,
     onOpenTerminalWithCommand: (String) -> Unit,
     onOpenAgentTranscript: (String) -> Unit,
 ) {
     val selectedToolDetailId by viewModel.selectedToolDetailId.collectAsStateWithLifecycle()
-    LaunchedEffect(selectedToolDetailId, lastToolBlocks) {
-        val id = selectedToolDetailId ?: return@LaunchedEffect
-        if (lastToolBlocks.none { it.id == id }) viewModel.closeToolDetail()
-    }
-
-    val selectedToolBlock = selectedToolDetailId?.let { id ->
-        lastToolBlocks.firstOrNull { it.id == id }
-    }
-    if (selectedToolBlock != null) {
-        val initialIdx = lastToolBlocks.indexOfFirst { it.id == selectedToolBlock.id }.coerceAtLeast(0)
-        ToolDetailSheet(
-            toolBlocks = lastToolBlocks,
-            initialIndex = initialIdx,
-            onDismiss = { viewModel.closeToolDetail() },
-            onOpenTerminalWithCommand = onOpenTerminalWithCommand,
-            onOpenBrowserForUrl = { url ->
-                viewModel.closeToolDetail()
-                viewModel.openBrowserSheetForUrl(url)
-            },
-            onOpenAgentTranscript = { childId ->
-                viewModel.closeToolDetail()
-                onOpenAgentTranscript(childId)
-            },
-        )
+    selectedToolDetailId?.let { id ->
+        val tools by toolBlocksState
+        val initial = tools.indexOfFirst { it.id == id }
+        if (initial == -1) {
+            LaunchedEffect(id) { viewModel.closeToolDetail() }
+        } else {
+            ToolDetailSheet(
+                toolBlocks = tools,
+                initialIndex = initial,
+                onDismiss = { viewModel.closeToolDetail() },
+                onOpenTerminalWithCommand = onOpenTerminalWithCommand,
+                onOpenBrowserForUrl = { url ->
+                    viewModel.closeToolDetail()
+                    viewModel.openBrowserSheetForUrl(url)
+                },
+                onOpenAgentTranscript = { childId ->
+                    viewModel.closeToolDetail()
+                    onOpenAgentTranscript(childId)
+                },
+            )
+        }
     }
 
     callbackDetailBlockState.value?.let { block ->

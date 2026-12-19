@@ -125,4 +125,18 @@ class MarkdownIncrementalParseTest {
         val b = "totally different\n\ncontent here"
         assertEquals(debugParseBlockRaws(b), debugParseIncrementalRaws(listOf(a, b)))
     }
+
+    @Test
+    fun `an equal length correction before the last 512 chars invalidates frozen markdown`() {
+        val tail = "x".repeat(1_024) + "\n\nlast"
+        val corrected = "new" + tail
+        assertEquals(debugParseBlockRaws(corrected), debugParseIncrementalRaws(listOf("old" + tail, corrected)))
+    }
+
+    @Test
+    fun `changing the line that sealed a list invalidates the boundary`() {
+        val before = "- first\n\nbreak\n"
+        val after = "- first\n\n- next\n"
+        assertEquals(debugParseBlockRaws(after), debugParseIncrementalRaws(listOf(before, after)))
+    }
 }

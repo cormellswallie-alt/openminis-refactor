@@ -92,7 +92,9 @@ fun ChatScreen(
     onEditProviderClick: (instanceId: String) -> Unit = {},
     onAddProviderClick: (() -> Unit)? = null,
     onRestoreBackupClick: (() -> Unit)? = null,
-) {
+) = androidx.compose.runtime.key(sessionId) {
+    // The two-pane navigator can reuse this slot for another session. Bind
+    // collectors, selection, effects and lazy item state to the same owner.
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -192,7 +194,8 @@ fun ChatScreen(
     val appearance = rememberChatAppearanceSettings(context)
     val chatBgState = com.openminis.app.ui.settings.rememberChatBackgroundState(context)
     val mediaLaunchers = rememberChatMediaLaunchers(sessionId, context, viewModel)
-    val scroll = rememberChatScrollController(sessionId, listState, messages, isStreaming, viewModel)
+    val window = remember(messages) { ChatRenderWindow(messages) }
+    val scroll = rememberChatScrollController(sessionId, listState, window, isStreaming, viewModel)
     val hasHardwareKeyboard = rememberHasHardwareKeyboard()
 
     val appCtx = context.applicationContext
@@ -397,14 +400,14 @@ fun ChatScreen(
                     //   ├─ transcript (weight 1f; nothing overlays it any more)
                     //   ├─ ChatStatusDeck (tools · checklist · goal · plan · steering)
                     //   └─ composer
-                    val lastToolBlocks = rememberLiveToolBlocks(sessionId, messages, viewModel)
+                    val toolBlocksState = rememberLiveToolBlocks(window, viewModel)
 
                     ChatTranscriptRegion(
                         modifier = Modifier.weight(1f),
-                        lastToolBlocks = lastToolBlocks,
+                        toolBlocksState = toolBlocksState,
                         sessionId = sessionId,
                         chatPaneWidthPx = chatPaneWidthPx,
-                        messages = messages,
+                        window = window,
                         revealedUsageIds = revealedUsageIds,
                         hasOlderMessages = hasOlderMessages,
                         isStreaming = isStreaming,
@@ -435,7 +438,7 @@ fun ChatScreen(
                     ChatStatusDeck(
                         viewModel = viewModel,
                         isStreaming = isStreaming,
-                        lastToolBlocks = lastToolBlocks,
+                        toolBlocksState = toolBlocksState,
                         onOpenTerminalWithCommand = onOpenTerminalWithCommand,
                         modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
                     )
@@ -508,10 +511,10 @@ fun ChatScreen(
 @Composable
 private fun ChatTranscriptRegion(
     modifier: Modifier,
-    lastToolBlocks: List<AssistantBlock>,
+    toolBlocksState: androidx.compose.runtime.State<List<AssistantBlock>>,
     sessionId: String,
     chatPaneWidthPx: Int,
-    messages: List<ChatMessage>,
+    window: ChatRenderWindow,
     revealedUsageIds: Set<String>,
     hasOlderMessages: Boolean,
     isStreaming: Boolean,
@@ -540,13 +543,14 @@ private fun ChatTranscriptRegion(
 ) {
     val context = LocalContext.current
 
+    val messages = window.messages
     Box(modifier = modifier) {
         val callbackDetailBlockState = remember { mutableStateOf<AssistantBlock?>(null) }
         val lastColdPrewarmMsState = remember(sessionId) { mutableStateOf(-1L) }
         val coldOpenSummaryEmittedState = remember(sessionId) { mutableStateOf(false) }
         val screenMountAtMs = remember(sessionId) { System.currentTimeMillis() }
 
-        val bottomReserve = rememberBottomReserveForFloatingTools(messages, viewModel, scroll)
+        val bottomReserve = rememberBottomReserveForFloatingTools(window, viewModel, scroll)
         val flatItems = rememberFlattenedChatItems(
             sessionId = sessionId,
             messages = messages,
@@ -556,7 +560,7 @@ private fun ChatTranscriptRegion(
             voiceScreenItems = voiceScreenItems,
             lastColdPrewarmMsState = lastColdPrewarmMsState,
         )
-        val grayedMap = remember(messages) { messages.associate { it.id to it.isCompactedHistory } }
+        val grayedMap = window.compacted
 
         val messageBounds = remember { MessageBoundsRegistry() }
         val selectionController = remember { SelectionController() }
@@ -622,17 +626,6 @@ private fun ChatTranscriptRegion(
             val perfFirstLayoutFired = remember(sessionId) { AtomicBoolean(false) }
 
             Box(modifier = Modifier.fillMaxSize()) {
-                if (messages.isEmpty() && !isStreaming) {
-                    EmptyChatExpressiveHero(
-                        hasProviders = hasProviders,
-                        configLoaded = configLoaded,
-                        onAddProviderClick = onAddProviderClick,
-                        onRestoreBackupClick = onRestoreBackupClick,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = 32.dp),
-                    )
-                }
                 AlwaysStretchOverscrollBox { sharedEffect ->
                     val listControllers = remember(
                         context,
@@ -710,6 +703,20 @@ private fun ChatTranscriptRegion(
                     )
                 }
 
+                // The full-size overscroll host accepts pointer input even with
+                // zero rows. Place setup actions above it so both receive taps.
+                if (messages.isEmpty() && !isStreaming) {
+                    EmptyChatExpressiveHero(
+                        hasProviders = hasProviders,
+                        configLoaded = configLoaded,
+                        onAddProviderClick = onAddProviderClick,
+                        onRestoreBackupClick = onRestoreBackupClick,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 32.dp),
+                    )
+                }
+
                 SelectionDragTracker(
                     controller = selectionController,
                     listState = listState,
@@ -773,7 +780,7 @@ private fun ChatTranscriptRegion(
         )
 
         ChatToolDetailSheetsHost(
-            lastToolBlocks = lastToolBlocks,
+            toolBlocksState = toolBlocksState,
             callbackDetailBlockState = callbackDetailBlockState,
             viewModel = viewModel,
             onOpenTerminalWithCommand = onOpenTerminalWithCommand,

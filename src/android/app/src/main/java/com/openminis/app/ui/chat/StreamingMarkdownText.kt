@@ -19,6 +19,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -576,7 +577,7 @@ internal fun MdText(
  * - Completed blocks above are structurally stable → Compose skips them
  *
  * Update cadence: while [isStreaming] is true, content updates are coalesced
- * to at most one re-parse every [STREAMING_THROTTLE_MS] (~120 ms). Pixel 4a
+ * according to [streamingThrottleFor]. Pixel 4a
  * traces showed every TextDelta (~5 ms cadence) was triggering a full
  * `parseMarkdownBlocks` over the entire accumulating string + a recompose of
  * every RenderBlock — a 5-row markdown table plus a few tool calls was enough
@@ -622,17 +623,18 @@ private fun StreamingMarkdownTextBody(
     isStreaming: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    // While streaming, sample `content` at the adaptive throttle interval.
+    // Sample the newest value without restarting the delay on every token.
     // produceState + snapshotFlow.conflate() makes the upstream value collection
     // suspend-safe and frees the runtime to drop intermediate values when the
     // collector falls behind. When streaming ends, emit the final value
     // unconditionally so we don't render a stale half-block.
-    val displayContent by produceState(initialValue = content, content, isStreaming) {
+    val latestContent = rememberUpdatedState(content)
+    val displayContent by produceState(initialValue = content, isStreaming, if (isStreaming) null else content) {
         if (!isStreaming) {
             value = content
             return@produceState
         }
-        snapshotFlow { content }
+        snapshotFlow { latestContent.value }
             .conflate()
             .collect { latest ->
                 value = latest
@@ -761,57 +763,59 @@ fun MarkdownDocument(
 // attached to their preceding/following fragment because the parser
 // detects them at parse time anyway.
 
-/**
- * Split a streaming markdown buffer into ordered raw-text fragments at
- * stable boundaries. Each fragment is suitable as the input to a
- * standalone [MarkdownBlock] composable. Concatenating the returned list
- * with "\n" reconstructs the input exactly.
- */
-fun splitMarkdownIntoBlockTexts(content: String): List<String> {
-    if (content.isEmpty()) return emptyList()
-    val out = mutableListOf<String>()
-    val cur = StringBuilder()
-    var inFence = false
-    val lines = content.lines()
-    fun flush() {
-        if (cur.isNotEmpty()) {
-            // Trim trailing empty line we used as boundary, but keep
-            // intentional internal newlines.
-            out.add(cur.toString().trimEnd('\n'))
-            cur.clear()
+/** Split at blank lines outside fences and keep fenced code standalone. */
+fun splitMarkdownIntoBlockTexts(content: String): List<String> = MarkdownFragments().split(content)
+
+/** One live text block. Only reuse a prefix after a complete blank line or a
+ * closed fence WITH its newline. An unterminated line can still change kind.
+ * The exact prefix check tolerates edits/truncation anywhere in the open tail.
+ * This mutable scratch list is consumed synchronously by flatMessageRows. */
+internal class MarkdownFragments {
+    private var source = ""
+    private var boundary = 0
+    private var sealedCount = 0
+    private val fragments = ArrayList<String>()
+
+    fun split(content: String): List<String> {
+        // Match String.lines() normalization, including CRLF across chunks.
+        val text = if ('\r' in content) content.replace("\r\n", "\n").replace('\r', '\n') else content
+        if (boundary > text.length || !text.regionMatches(0, source, 0, boundary)) {
+            boundary = 0
+            sealedCount = 0
         }
-    }
-    for (line in lines) {
-        val trimmed = line.trimStart()
-        val isFence = trimmed.startsWith("```")
-        if (isFence) {
-            // A fence line both closes the previous fragment (when we're
-            // not inside a fence) and opens/closes the fence fragment.
-            if (!inFence) {
-                flush()
-                cur.append(line).append('\n')
+        while (fragments.size > sealedCount) fragments.removeAt(fragments.lastIndex)
+        source = text
+        var start = boundary
+        var pos = start
+        var inFence = false
+        fun emit(end: Int) {
+            var stop = end
+            while (stop > start && text[stop - 1] == '\n') stop--
+            if (stop > start) fragments.add(text.substring(start, stop))
+        }
+        while (pos < text.length) {
+            val end = text.indexOf('\n', pos).let { if (it < 0) text.length else it }
+            var mark = pos
+            while (mark < end && text[mark].isWhitespace()) mark++
+            val fence = text.startsWith("```", mark)
+            if (fence && !inFence) {
+                emit(pos)
+                start = pos
                 inFence = true
-            } else {
-                cur.append(line).append('\n')
+            } else if (fence || (!inFence && mark == end)) {
+                emit(if (fence) end else pos)
                 inFence = false
-                flush()
+                start = end + 1
+                if (end < text.length) {
+                    boundary = start
+                    sealedCount = fragments.size
+                }
             }
-            continue
+            pos = end + 1
         }
-        if (inFence) {
-            cur.append(line).append('\n')
-            continue
-        }
-        if (line.isBlank()) {
-            // Boundary: paragraph end. Drop the blank line itself; it
-            // signals the split.
-            flush()
-            continue
-        }
-        cur.append(line).append('\n')
+        emit(text.length)
+        return fragments
     }
-    flush()
-    return out
 }
 
 /**
@@ -1029,9 +1033,9 @@ private fun MarkdownBlockBody(
         return
     }
     // [T-android-stream-flush-dualpath] Live (streaming tail) block.
-    val displayContent by produceState(initialValue = rawText, rawText) {
-        snapshotFlow { rawText }.conflate().collect { value = it }
-    }
+    // Already paced by the row projection. A producer keyed by rawText just
+    // collected its captured constant and scheduled an extra composition.
+    val displayContent = rawText
     // [T-android-inline-parse-offmain] Snapshot the theme colors in
     // composition so the Default-thread parse below can PREWARM the inline
     // caches with the exact keys RenderBlock will look up — main-thread

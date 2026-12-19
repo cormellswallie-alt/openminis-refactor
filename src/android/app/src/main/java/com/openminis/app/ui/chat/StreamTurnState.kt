@@ -7,6 +7,7 @@ import com.openminis.app.data.model.FallbackStrategy
 import com.openminis.app.data.model.LLMError
 import com.openminis.app.data.model.LLMMessage
 import com.openminis.app.data.model.LLMUsage
+import com.openminis.app.data.model.LLMStreamChunk
 import com.openminis.app.tools.ToolExecutionResult
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
@@ -347,14 +348,21 @@ internal class TurnStreamAccumulator(
         text.append(delta)
         pendingText = true
         cachedText = null
+        prefixedText = null
     }
 
     fun textSnapshot(): String = cachedText ?: text.toString().also { cachedText = it }
 
+    private var prefixedText: String? = null
+    private var previousPrefix: String? = null
     fun withPrefix(prefix: String): String = when {
         prefix.isEmpty() -> textSnapshot()
         text.isEmpty() -> prefix
-        else -> prefix + textSnapshot()
+        previousPrefix === prefix && prefixedText != null -> checkNotNull(prefixedText)
+        else -> (prefix + textSnapshot()).also {
+            previousPrefix = prefix
+            prefixedText = it
+        }
     }
     var turnTextBlockIdx: Int = -1
     var loggedPostToolTextMerge: Boolean = false
@@ -392,8 +400,18 @@ internal class TurnStreamAccumulator(
     var lastFlushedLen: Int = 0
     var lastThinkingUiUpdateMs: Long = 0L
     var hasUnflushedThinking: Boolean = false
-    var lastFileToolInputMs: Long = 0L
-    var lastOtherToolInputMs: Long = 0L
+    var thinkingClosed = false
+
+    // Only the stream collector touches these entries. Keep the latest prefix per
+    // id, not a list of strings. No pending data crosses a retry or a new turn.
+    class ToolPreview(val gateMs: Long) {
+        var lastPublished: Long? = null
+        var pending: LLMStreamChunk.ToolInputDelta? = null
+    }
+    val previews = mutableMapOf<String, ToolPreview>()
+    val rawInputs = mutableMapOf<String, LLMStreamChunk.ToolInputDelta>()
+    fun repairTail(id: String, args: JSONObject): String? =
+        if (args.length() == 0) rawInputs[id]?.accumulated else null
 
     fun materializeActiveTextBlock(
         allToolBlocks: MutableList<AssistantBlock>,
@@ -415,13 +433,14 @@ internal class TurnStreamAccumulator(
         lastFlushedLen = 0
         lastThinkingUiUpdateMs = 0L
         hasUnflushedThinking = false
-        lastFileToolInputMs = 0L
-        lastOtherToolInputMs = 0L
+        previews.clear()
     }
 
-    fun resetForRetry(resetThrottle: Boolean = true) {
+    fun resetForRetry() {
         cancelEarlyToolJobs()
         text.setLength(0)
+        previousPrefix = null
+        prefixedText = null
         cachedText = ""
         textBlockStart = -1
         turnTextBlockIdx = -1
@@ -433,6 +452,8 @@ internal class TurnStreamAccumulator(
         toolCalls.clear()
         toolCallSignatures.clear()
         deduplicator.reset()
-        if (resetThrottle) resetThrottleState()
+        thinkingClosed = false
+        rawInputs.clear()
+        resetThrottleState()
     }
 }

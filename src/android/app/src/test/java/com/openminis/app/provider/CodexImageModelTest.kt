@@ -1,9 +1,13 @@
 package com.openminis.app.provider
 
+import com.openminis.app.data.model.LLMError
 import com.openminis.app.data.model.LLMMessage
 import com.openminis.app.data.model.LLMModel
 import com.openminis.app.provider.openai.OpenAIProvider
 import com.openminis.app.provider.openai.buildCodexImageBody
+import com.openminis.app.provider.openai.handleCodexImageStream
+import kotlinx.coroutines.runBlocking
+import okio.Buffer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +28,16 @@ import org.junit.Test
  * The assertions exercise the request body encoder used by the Codex stream.
  */
 class CodexImageModelTest {
+
+    @Test fun `multiline named image failure is delivered before done`() = runBlocking {
+        val stream = StreamEvents(Buffer().writeUtf8("event: response.failed\r\ndata: {\r\n" +
+            "data: \"response\":{\"error\":{\"message\":\"拒绝🌍\"}}}\r\ndata:[DONE]\r\n"))
+        val failure = runCatching {
+            OpenAIProvider("test").handleCodexImageStream(stream) { error("unexpected media") }
+        }.exceptionOrNull()
+        assertEquals("拒绝🌍", (failure as LLMError.ProviderError).detail)
+        assertEquals("[DONE]", stream.next())
+    }
 
     private fun imageModel(id: String) = LLMModel(
         id = id,

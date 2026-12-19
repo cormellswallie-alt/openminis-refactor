@@ -11,9 +11,7 @@ import com.openminis.app.provider.safeOptString
 import com.openminis.app.provider.thinking.ThinkingResolveContext
 import com.openminis.app.provider.thinking.ThinkingRuleResolver
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
-import okhttp3.RequestBody
 import org.json.JSONObject
 
 /**
@@ -218,16 +216,6 @@ internal class OpenAIVendorDialect(
         else if (isAzure) builder.header("api-key", token)
         else builder.header("Authorization", "Bearer $token")
 
-    fun jsonRequestBody(bodyStr: String): RequestBody {
-        val jsonMediaType = "application/json".toMediaType()
-        val bodyBytes = bodyStr.toByteArray(Charsets.UTF_8)
-        return object : RequestBody() {
-            override fun contentType() = jsonMediaType
-            override fun contentLength() = bodyBytes.size.toLong()
-            override fun writeTo(sink: okio.BufferedSink) { sink.write(bodyBytes) }
-        }
-    }
-
     fun buildChatOrResponsesRequest(
         bodyStr: String,
         token: String,
@@ -239,9 +227,10 @@ internal class OpenAIVendorDialect(
         sessionId: String?,
         modelOverrides: ModelOverrides?,
         chatExtraHeaders: Map<String, String>,
+        media: GptMedia = GptMedia.EMPTY,
     ): Request {
+        val requestBody = media.requestBody(bodyStr)
         if (isCodexOAuth) {
-            val requestBody = jsonRequestBody(bodyStr)
             val builder = Request.Builder()
                 .url("https://chatgpt.com/backend-api/codex/responses")
                 .post(requestBody)
@@ -257,7 +246,6 @@ internal class OpenAIVendorDialect(
 
         val endpointPath = if (useResponsesAPI) "/responses" else "/chat/completions"
         val requestUrl = resolveEndpointUrl(endpointPath, absoluteEndpointOverride, modelId)
-        val requestBody = jsonRequestBody(bodyStr)
         val builder = Request.Builder()
             .url(requestUrl)
             .post(requestBody)

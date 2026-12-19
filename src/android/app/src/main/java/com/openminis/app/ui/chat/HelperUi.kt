@@ -91,6 +91,7 @@ import com.openminis.app.debug.HeadlessChatRunner
 import com.openminis.app.ui.theme.ChatColors
 import com.openminis.app.ui.DisplayBitmapLimits
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -1347,7 +1348,7 @@ internal fun AgentCallbackCard(callback: AgentCallback, onTap: () -> Unit, modif
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AgentTranscriptScreen(sessionId: String, onBack: () -> Unit) {
+fun AgentTranscriptScreen(sessionId: String, onBack: () -> Unit) = androidx.compose.runtime.key(sessionId) {
     val context = LocalContext.current
     // [T-android-vm-store-child-tag-survives-evict] This screen only ever shows a
     // sub agent: re-acquire in the CHILD pool, never the NORMAL default.
@@ -1444,21 +1445,18 @@ fun AgentTranscriptScreen(sessionId: String, onBack: () -> Unit) {
         // `toolBlocks` is the child's own blocks, so prev/next paging inside
         // the sheet walks THIS transcript and cannot wander into the parent's.
         val selectedId by vm.selectedToolDetailId.collectAsStateWithLifecycle()
-        val transcriptMessages by vm.messages.collectAsStateWithLifecycle()
-        val transcriptStreaming by vm.streamingById.collectAsStateWithLifecycle()
-        val transcriptToolBlocks = remember(transcriptMessages, transcriptStreaming) {
-            buildFlatChatItems(
-                if (transcriptStreaming.isEmpty()) transcriptMessages
-                else mergeStreamingOverlay(transcriptMessages, transcriptStreaming)
-            ).filterIsInstance<FlatChatItem.AssistantToolUse>().map { it.block }
-        }
-        // A block can vanish mid-stream (retry-preserve, cancel). Close rather
-        // than leaving a sheet bound to an id that no longer resolves.
-        LaunchedEffect(selectedId, transcriptToolBlocks) {
-            val id = selectedId ?: return@LaunchedEffect
-            if (transcriptToolBlocks.none { it.id == id }) vm.closeToolDetail()
-        }
         selectedId?.let { id ->
+            // No second markdown flatten, and no subscription for a closed sheet.
+            val transcriptMessages = vm.messages.collectAsStateWithLifecycle()
+            val transcriptStreaming = vm.streamingById.collectAsStateWithLifecycle()
+            val transcriptToolBlocks by remember(vm) {
+                androidx.compose.runtime.derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) {
+                    transcriptDetailTools(transcriptMessages.value, transcriptStreaming.value)
+                }
+            }
+            LaunchedEffect(id, transcriptToolBlocks) {
+                if (transcriptToolBlocks.none { it.id == id }) vm.closeToolDetail()
+            }
             val idx = transcriptToolBlocks.indexOfFirst { it.id == id }
             if (idx >= 0) {
                 ToolDetailSheet(
@@ -1501,24 +1499,29 @@ internal fun HelperTranscript(
      */
     onOpenCallback: (AgentCallback) -> Unit = {},
 ) {
-    val messages by vm.messages.collectAsStateWithLifecycle()
-    val streaming by vm.streamingById.collectAsStateWithLifecycle()
+    val messages = vm.messages.collectAsStateWithLifecycle()
+    val streaming = vm.streamingById.collectAsStateWithLifecycle()
     // [T-android-usage-capsule-tint] The capsule is tap-to-reveal here too.
     // This renderer showed it unconditionally, so a child transcript carried a
     // permanent stats line under every reply while the main chat kept it
     // hidden — the same easter egg behaving differently depending on which
     // screen you were on.
     val revealedUsage by vm.revealedUsageIds.collectAsStateWithLifecycle()
-    val items = remember(messages, streaming) {
-        val merged = if (streaming.isEmpty()) messages else mergeStreamingOverlay(messages, streaming)
-        buildFlatChatItems(merged)
+    var frame by remember(vm) { mutableStateOf(ChatRowSnapshot(emptyList(), emptyMap(), 0, false)) }
+    LaunchedEffect(vm, messages, streaming) {
+        val projection = ChatRowProjection()
+        androidx.compose.runtime.snapshotFlow { messages.value to streaming.value }
+            .conflate()
+            .collect { (base, live) ->
+                frame = withContext(Dispatchers.Default) { projection.render(base, live) }
+            }
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         reverseLayout = true,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        items(items.asReversed(), key = { it.key }, contentType = { it.contentType }) { item ->
+        items(frame.rows.asReversed(), key = { it.key }, contentType = { it.contentType }) { item ->
             when (item) {
                 is FlatChatItem.UserBubble -> UserMessageBubble(message = item.message, precededByUser = item.precededByUser, onRetry = null, onEdit = null, onDeleteFromHere = null)
                 is FlatChatItem.AgentCallbackCard -> AgentCallbackCard(item.callback, onTap = { onOpenCallback(item.callback) })

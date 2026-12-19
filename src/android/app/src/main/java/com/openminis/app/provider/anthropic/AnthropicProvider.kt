@@ -8,27 +8,22 @@ import com.openminis.app.data.model.LLMMessage
 import com.openminis.app.data.model.LLMModel
 import com.openminis.app.data.model.LLMResponse
 import com.openminis.app.data.model.LLMStreamChunk
+import com.openminis.app.data.model.ToolArgumentBuffer
 import com.openminis.app.data.model.LLMUsage
 import com.openminis.app.data.model.ThinkingLevel
 import com.openminis.app.provider.ImageBudget
 import com.openminis.app.provider.LLMProvider
+import com.openminis.app.provider.ProviderHttp
 import com.openminis.app.provider.applyUserAgentOverride
 import com.openminis.app.provider.safeOptString
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
+import com.openminis.app.provider.JsonRequestBody
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.util.concurrent.TimeUnit
 import com.openminis.app.provider.failOnSilentEmptyCompletion
 import com.openminis.app.provider.cancelCallOnStop
 import com.openminis.app.provider.StreamEvents
@@ -77,14 +72,7 @@ class AnthropicProvider(
     /** Use Bearer auth for custom (non-Anthropic) base URLs or OAuth. */
     private val isCustomEndpoint: Boolean = basePath != "https://api.anthropic.com"
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.MINUTES)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        // [T-android-stale-conn-retry-hang] Shared pool — see NetworkMonitor.
-        // Network-transition eviction must reach provider connections.
-        .connectionPool(com.openminis.app.network.NetworkMonitor.sharedLLMConnectionPool)
-        .build()
+    private val client = ProviderHttp.client
 
     override suspend fun sendMessageClamped(
         messages: List<LLMMessage>,
@@ -128,7 +116,7 @@ class AnthropicProvider(
         imageParts: List<LLMMessage.ImagePart>,
         tools: List<AgentToolDefinition>,
         thinkingLevel: ThinkingLevel,
-    ): Flow<LLMStreamChunk> = callbackFlow {
+    ): Flow<LLMStreamChunk> = channelFlow {
         val body = buildRequestBody(messages, systemPrompt, maxTokens, stream = true, temperature = temperature, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel)
         val search = nativeSearch?.takeIf { coroutineContext[com.openminis.app.provider.ChatSearchScope.Key] != null }
         search?.applyTo(body)
@@ -142,11 +130,6 @@ class AnthropicProvider(
 
         val startTime = System.currentTimeMillis()
 
-        // Capture request headers as map
-        val headerMap = mutableMapOf<String, String>()
-        for (name in request.headers.names()) {
-            headerMap[name] = request.headers[name] ?: ""
-        }
 
         val streamingCall = client.newCall(request)
         cancelCallOnStop(streamingCall)
@@ -168,7 +151,7 @@ class AnthropicProvider(
                     com.openminis.app.debug.LLMRequestLog.Entry(
                         provider = "anthropic",
                         requestURL = request.url.toString(),
-                        requestHeaders = headerMap,
+                        requestHeaders = request.headers.names().associateWith { request.headers[it].orEmpty() },
                         requestBody = bodyStr,
                         durationMs = durationMs,
                         responseStatusCode = response.code,
@@ -186,7 +169,7 @@ class AnthropicProvider(
                 com.openminis.app.debug.LLMRequestLog.Entry(
                     provider = "anthropic",
                     requestURL = request.url.toString(),
-                    requestHeaders = headerMap,
+                    requestHeaders = request.headers.names().associateWith { request.headers[it].orEmpty() },
                     requestBody = bodyStr,
                     durationMs = durationMs,
                     responseStatusCode = response.code,
@@ -194,16 +177,15 @@ class AnthropicProvider(
             )
         }
 
-        val reader = BufferedReader(InputStreamReader(response.body!!.byteStream(), Charsets.UTF_8))
         // Track current tool_use block being streamed
         var currentToolId: String? = null
         var currentToolName: String? = null
-        val toolInputBuffer = StringBuilder()
+        var toolInputBuffer = ToolArgumentBuffer()
 
         try {
             var runningUsage: LLMUsage? = null
             var initialInput: JSONObject? = null
-            val events = StreamEvents(reader)
+            val events = StreamEvents(response.body!!.source())
             while (true) {
                 val payload = events.next() ?: break
                 if (payload.isBlank()) continue
@@ -234,7 +216,7 @@ class AnthropicProvider(
                             currentToolId = contentBlock.safeOptString("id", "")
                             currentToolName = contentBlock.safeOptString("name", "")
                             initialInput = contentBlock.optJSONObject("input")
-                            toolInputBuffer.clear()
+                            toolInputBuffer = ToolArgumentBuffer()
                             android.util.Log.d("ToolChain[Provider]", "→ ToolUseStart id=$currentToolId name=$currentToolName")
                             send(LLMStreamChunk.ToolUseStart(currentToolId!!, currentToolName!!))
                         }
@@ -258,7 +240,7 @@ class AnthropicProvider(
                                     if (com.openminis.app.logging.AppLogger.traceEnabled) {
                                         android.util.Log.d("ToolChain[Provider]", "→ ToolInputDelta id=$currentToolId accumulated=${toolInputBuffer.length}chars")
                                     }
-                                    send(LLMStreamChunk.ToolInputDelta(currentToolId!!, toolInputBuffer.toString()))
+                                    send(toolInputBuffer.snapshot(currentToolId!!))
                                 }
                             }
                         }
@@ -274,7 +256,7 @@ class AnthropicProvider(
                             send(LLMStreamChunk.ToolCallComplete(currentToolId!!, currentToolName!!, args))
                             currentToolId = null
                             currentToolName = null
-                            toolInputBuffer.clear()
+                            toolInputBuffer = ToolArgumentBuffer()
                         }
                     }
                     "message_delta" -> {
@@ -331,11 +313,8 @@ class AnthropicProvider(
             if (e is kotlinx.coroutines.CancellationException) throw e
             throw mapError(e)
         } finally {
-            reader.close()
             response.close()
         }
-        channel.close()
-        awaitClose()
     }
 
     /**
@@ -1035,7 +1014,7 @@ class AnthropicProvider(
         }
         val builder = Request.Builder()
             .url("$cleanBase/v1/messages")
-            .post(bodyStr.toRequestBody("application/json".toMediaType()))
+            .post(JsonRequestBody(bodyStr, includeCharset = true))
             .header("anthropic-version", "2023-06-01")
             .header("content-type", "application/json")
 

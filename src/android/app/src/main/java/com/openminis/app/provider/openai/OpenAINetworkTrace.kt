@@ -2,6 +2,7 @@ package com.openminis.app.provider.openai
 
 import com.openminis.app.data.model.LLMError
 import com.openminis.app.data.model.LLMStreamChunk
+import com.openminis.app.provider.ProviderHttp
 import com.openminis.app.provider.cancelCallOnStop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ensureActive
@@ -21,7 +22,6 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.util.concurrent.TimeUnit
 
 /**
  * Common interface for OpenAI SSE stream parsers (Chat Completions vs Responses API).
@@ -49,13 +49,9 @@ internal object OpenAINetworkTransport {
      */
     const val STREAM_UPLOAD_CAP_MS = 120_000L
 
-    fun createHttpClient(): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(600, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        // [T-android-stale-conn-retry-hang] Shared pool so NetworkMonitor's
-        // network-transition eviction reaches THIS client's connections.
-        .connectionPool(com.openminis.app.network.NetworkMonitor.sharedLLMConnectionPool)
+    // Share transport only. Listener timing, watchdog state and cancellation
+    // still belong to an individual Call.
+    val client: OkHttpClient = ProviderHttp.client.newBuilder()
         .eventListenerFactory { OkHttpNetTraceListener() }
         .build()
 
@@ -69,7 +65,7 @@ internal object OpenAINetworkTransport {
         watchdogScope: CoroutineScope,
         ttfbTimeoutMs: Long = STREAM_TTFB_TIMEOUT_MS,
         uploadCapMs: Long = STREAM_UPLOAD_CAP_MS,
-    ): Pair<Call, Response> {
+    ): Response {
         val watchState = CallWatchState()
         val call = client.newCall(
             request.newBuilder().tag(CallWatchState::class.java, watchState).build(),
@@ -128,7 +124,7 @@ internal object OpenAINetworkTransport {
             headersArrived.set(true)
             ttfbWatchdog.cancel()
         }
-        return call to response
+        return response
     }
 }
 

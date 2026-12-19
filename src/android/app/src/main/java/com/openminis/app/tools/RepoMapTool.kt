@@ -6,6 +6,7 @@ import com.openminis.app.data.model.AgentToolParam
 import com.openminis.app.sandbox.PRootKernel
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Lightweight host-side Aider-style Repo Map tool (`repo_map`).
@@ -26,7 +27,7 @@ object RepoMapTool {
     const val MAX_CHARS_HARD_CAP = 24_000
     private const val MAX_SCANNED_FILES = 1_500
     private const val MAX_FILE_BYTES = 512 * 1024L
-    private const val MAX_SYMBOLS_PER_FILE = 24
+    internal const val MAX_SYMBOLS_PER_FILE = 24
 
     private val SKIP_DIRS = setOf(
         ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv",
@@ -36,24 +37,6 @@ object RepoMapTool {
     private val SUPPORTED_EXTENSIONS = setOf(
         "kt", "kts", "java", "ts", "tsx", "js", "jsx", "mjs", "cjs",
         "py", "go", "rs", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "rb", "php",
-    )
-
-    private val SYMBOL_PATTERNS: List<Pair<Regex, Int>> = listOf(
-        // Kotlin / Java / Swift / C# / TypeScript types
-        Regex("""^\s*(?:(?:public|private|internal|protected|open|final|sealed|abstract|data|value|inline|export|default|static|declare)\s+)*(?:class|interface|object|enum\s+class|enum|struct|protocol|trait|record|typealias)\s+([A-Za-z_][A-Za-z0-9_]*)""") to 1,
-        // Kotlin / Swift / Rust / Go functions
-        Regex("""^\s*(?:(?:public|private|internal|protected|override|suspend|inline|operator|infix|open|final|pub(?:\([^)]*\))?|async|unsafe|extern(?:\s+"[^"]*")?)\s+)*(?:fun|func|fn)\s+(?:<[^>]+>\s*)?(?:\([^)]*\)\s*)?(?:[A-Za-z0-9_.*<>]+\.)?([A-Za-z_][A-Za-z0-9_]*)\s*[(\[<]""") to 1,
-        // Python class / def
-        Regex("""^\s*(?:async\s+)?(?:class|def)\s+([A-Za-z_][A-Za-z0-9_]*)""") to 1,
-        // JS / TS function or exported const arrow / interface / type
-        Regex("""^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)""") to 1,
-        Regex("""^\s*export\s+(?:const|let|var|type)\s+([A-Za-z_][A-Za-z0-9_]*)""") to 1,
-        // Java / C# method signatures (public/protected/private ... name(...) )
-        Regex("""^\s*(?:public|protected|private)\s+(?:static\s+)?(?:final\s+)?(?:synchronized\s+)?(?:<[^>]+>\s+)?[A-Za-z0-9_<>?,\[\]]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(""") to 1,
-    )
-
-    private val IGNORED_SYMBOL_NAMES = setOf(
-        "if", "for", "while", "when", "switch", "catch", "return", "else", "constructor", "init",
     )
 
     data class ExtractedSymbol(
@@ -67,6 +50,8 @@ object RepoMapTool {
         val symbols: List<ExtractedSymbol>,
         val score: Double,
         val inboundRefs: Int,
+        val referencedBy: String? = null,
+        val references: String? = null,
     )
 
     fun definition(): AgentToolDefinition = AgentToolDefinition(
@@ -85,7 +70,7 @@ object RepoMapTool {
             ),
             "focus_paths" to AgentToolParam(
                 "array",
-                "Optional relative paths or keywords to boost in ranking (Aider personalized PageRank style).",
+                "Optional relative paths or symbol names (including Chinese). Also boosts related callers and definitions. First 32 hints.",
                 items = AgentToolParam("string", "Relative path or keyword to prioritize."),
             ),
             "max_files" to AgentToolParam(
@@ -105,33 +90,58 @@ object RepoMapTool {
         return try {
             val args = JSONObject(argsJson)
             val toolTitle = args.optString("tool_title", NAME)
-            val path = args.optString("path", DEFAULT_PATH).trim().ifEmpty { DEFAULT_PATH }
+            val requested = args.optString("path", DEFAULT_PATH).trim().ifEmpty { DEFAULT_PATH }
+            // Resolve the normalized guest path before selecting a session mount.
+            if (!requested.startsWith('/') || '\u0000' in requested) {
+                return ToolExecutionResult("Error: Invalid Linux path", false, toolTitle = toolTitle)
+            }
+            val path = File(requested).toPath().normalize().toString()
             val maxFiles = args.optInt("max_files", DEFAULT_MAX_FILES).coerceIn(1, MAX_FILES_HARD_CAP)
-            val maxChars = args.optInt("max_chars", DEFAULT_MAX_CHARS).coerceIn(1_000, MAX_CHARS_HARD_CAP)
+            val maxChars = args.optInt("max_chars", DEFAULT_MAX_CHARS).coerceIn(1, MAX_CHARS_HARD_CAP)
             val focus = buildList {
                 val arr = args.optJSONArray("focus_paths")
                 if (arr != null) {
-                    for (i in 0 until arr.length()) {
+                    for (i in 0 until minOf(arr.length(), 32)) {
                         arr.optString(i, "").trim().takeIf { it.isNotEmpty() }?.let { add(it) }
                     }
                 }
             }
             val root = PRootKernel.resolveSessionHostPath(sessionId, path, context)
                 ?: return ToolExecutionResult("Error: Cannot resolve path: $path", false, toolTitle = toolTitle)
+            if (PRootKernel.isPerSessionPath(path)) {
+                val base = "/var/minis/" + path.removePrefix("/var/minis/").substringBefore('/')
+                val mount = PRootKernel.resolveSessionHostPath(sessionId, base, context)
+                if (mount == null || !withinMount(mount, root)) {
+                    return ToolExecutionResult("Error: Cannot map linked path: $path", false, toolTitle = toolTitle)
+                }
+            }
             if (!root.exists()) {
                 return ToolExecutionResult("Error: Path not found: $path", false, toolTitle = toolTitle)
             }
             val rendered = buildMapForDirectory(
                 rootDir = root,
-                displayRoot = path.trimEnd('/'),
+                displayRoot = path.trimEnd('/').ifEmpty { "/" },
                 focusHints = focus,
                 maxFiles = maxFiles,
                 maxChars = maxChars,
             )
             ToolExecutionResult(rendered, true, toolTitle = toolTitle)
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
         } catch (e: Exception) {
+            checkRepoCancelled()
             ToolExecutionResult("Error generating repo map: ${e.message}", false)
         }
+    }
+
+    // stat() already rejects final links during traversal. Check explicitly requested parents too.
+    internal fun withinMount(mount: File, root: File): Boolean {
+        var current = root
+        while (current != mount) {
+            if (current.name == ".." || Files.isSymbolicLink(current.toPath())) return false
+            current = current.parentFile ?: return false
+        }
+        return !Files.isSymbolicLink(mount.toPath())
     }
 
     /** Pure JVM directory repo-map builder directly unit-testable without Android Context. */
@@ -142,169 +152,88 @@ object RepoMapTool {
         maxFiles: Int = DEFAULT_MAX_FILES,
         maxChars: Int = DEFAULT_MAX_CHARS,
     ): String {
-        val ranked = rankFiles(rootDir, focusHints)
+        val budget = maxChars.coerceIn(0, MAX_CHARS_HARD_CAP)
+        if (budget == 0 || maxFiles <= 0) return ""
+        val root = displayRoot.trimEnd('/').ifEmpty { "/" }
+        val focus = focusHints.take(32).map { it.trim().removePrefix(root.trimEnd('/') + "/") }
+        val result = RepoIndex.query(rootDir, focus)
+        val ranked = result.files
         if (ranked.isEmpty()) {
-            return "No supported source files found under $displayRoot."
+            val message = if (result.limited) "Scan limit reached under $root. Narrow the path."
+                else "No supported source files found under $root."
+            return message.take(budget)
         }
-        val sb = StringBuilder(minOf(maxChars, 8192))
-        sb.append("Repo map for ").append(displayRoot)
-            .append(" (").append(ranked.size).append(" source file(s) indexed, showing top ")
-            .append(minOf(ranked.size, maxFiles)).append("):\n")
-
-        var includedFiles = 0
-        for (item in ranked.take(maxFiles)) {
-            val block = buildString {
-                append('\n').append(item.relativePath)
-                if (item.inboundRefs > 0) append("  [refs:").append(item.inboundRefs).append(']')
-                append('\n')
-                if (item.symbols.isEmpty()) {
-                    append("  (no top-level symbols detected)\n")
-                } else {
-                    for (sym in item.symbols) {
-                        append("  L").append(sym.lineNumber).append(": ").append(sym.signature).append('\n')
-                    }
-                }
-            }
-            if (includedFiles > 0 && sb.length + block.length > maxChars) {
-                sb.append("\n… [truncated at ").append(maxChars).append(" char budget; showed ")
-                    .append(includedFiles).append('/').append(ranked.size).append(" files]")
+        val count = minOf(ranked.size, maxFiles, MAX_FILES_HARD_CAP)
+        val out = StringBuilder(minOf(budget, 8192))
+        fun line(value: String): Boolean {
+            if (out.length + value.length + 1 > budget) return false
+            out.append(value).append('\n')
+            return true
+        }
+        val partial = if (result.limited) ", partial index" else ""
+        val heading = "Repo map for $root (${ranked.size} source file(s) indexed$partial, showing up to $count):"
+        if (!line(heading)) return heading.take(budget)
+        for (item in ranked.take(count)) {
+            checkRepoCancelled()
+            val refs = if (item.inboundRefs > 0) "  [refs:${item.inboundRefs}]" else ""
+            val size = out.length
+            val first = item.symbols.firstOrNull()
+            if (!line("\n${item.relativePath}$refs") || !line(if (first == null) "  (no top-level symbols detected)"
+                    else "  L${first.lineNumber}: ${first.signature}")) {
+                out.setLength(size)
+                line("… [truncated]")
                 break
             }
-            sb.append(block)
-            includedFiles++
-        }
-        return sb.toString().trimEnd()
-    }
-
-    internal fun rankFiles(rootDir: File, focusHints: List<String> = emptyList()): List<RankedFile> {
-        val sourceFiles = collectSourceFiles(rootDir)
-        if (sourceFiles.isEmpty()) return emptyList()
-
-        data class ParsedFile(
-            val relPath: String,
-            val text: String,
-            val symbols: List<ExtractedSymbol>,
-        )
-
-        val parsed = sourceFiles.mapNotNull { file ->
-            val rel = runCatching { file.relativeTo(rootDir).path.replace('\\', '/') }
-                .getOrElse { file.name }
-            val version = WorkspaceIndex.stat(file) ?: return@mapNotNull null
-            val text = runCatching { WorkspaceIndex.read(file, version)?.toString(Charsets.UTF_8) }
-                .getOrNull() ?: return@mapNotNull null
-            if (text.indexOf('\u0000') >= 0) return@mapNotNull null
-            ParsedFile(rel, text, extractSymbols(text))
-        }
-        if (parsed.isEmpty()) return emptyList()
-
-        // Map declared symbols (>= 4 chars to reduce generic collisions) -> declaring file indices.
-        val symbolOwners = HashMap<String, MutableList<Int>>()
-        parsed.forEachIndexed { idx, pf ->
-            for (sym in pf.symbols) {
-                if (sym.name.length >= 4) {
-                    symbolOwners.getOrPut(sym.name) { mutableListOf() }.add(idx)
+            item.referencedBy?.let { line("  $it") }
+            item.references?.let { line("  $it") }
+            for (symbol in item.symbols.drop(1)) {
+                if (!line("  L${symbol.lineNumber}: ${symbol.signature}")) {
+                    line("… [truncated]")
+                    return out.toString().trimEnd()
                 }
             }
         }
-
-        // Count cross-file symbol references (lightweight 1-step PageRank centrality).
-        val inboundCounts = IntArray(parsed.size)
-        val words = WORDS.matcher("")
-        parsed.forEachIndexed { callerIdx, pf ->
-            if (symbolOwners.isEmpty()) return@forEachIndexed
-            // One credit per distinct declared name and caller. Never allocate a
-            // MatchResult or retain every unrelated token in a source file.
-            val credited = HashSet<String>()
-            words.reset(pf.text)
-            while (words.find()) {
-                val w = words.group() ?: continue
-                val owners = symbolOwners[w] ?: continue
-                if (owners.size > 6 || !credited.add(w)) continue
-                for (ownerIdx in owners) if (ownerIdx != callerIdx) inboundCounts[ownerIdx]++
-            }
-        }
-
-        val lowerHints = focusHints.map { it.lowercase() }
-        return parsed.mapIndexed { idx, pf ->
-            val lowerPath = pf.relPath.lowercase()
-            val focusBoost = if (lowerHints.any { h -> lowerPath.contains(h) }) 50.0 else 0.0
-            val refs = inboundCounts[idx]
-            val symbolRichness = minOf(pf.symbols.size, 12) * 0.5
-            val depthPenalty = pf.relPath.count { it == '/' } * 0.15
-            val score = focusBoost + refs * 3.0 + symbolRichness - depthPenalty
-            RankedFile(
-                relativePath = pf.relPath,
-                symbols = pf.symbols,
-                score = score,
-                inboundRefs = refs,
-            )
-        }.sortedWith(compareByDescending<RankedFile> { it.score }.thenBy { it.relativePath })
+        return out.toString().trimEnd()
     }
 
-    private val WORDS = java.util.regex.Pattern.compile("""\b[A-Za-z_][A-Za-z0-9_]{3,}\b""")
+    internal fun rankFiles(rootDir: File, focusHints: List<String> = emptyList()): List<RankedFile> =
+        RepoIndex.query(rootDir, focusHints).files
 
-    internal fun extractSymbols(content: String): List<ExtractedSymbol> {
-        val out = mutableListOf<ExtractedSymbol>()
-        // Per file, never shared across concurrent tool calls. Anchored patterns
-        // see exactly one line, with the same CR/LF behavior as Kotlin lines().
-        val matchers = SYMBOL_PATTERNS.map { (regex, _) -> regex.toPattern().matcher(content) }
-        var start = 0
-        var line = 1
-        while (start < content.length && out.size < MAX_SYMBOLS_PER_FILE) {
-            var end = start
-            while (end < content.length && content[end] != '\n' && content[end] != '\r') end++
-            var first = start
-            while (first < end && content[first].isWhitespace()) first++
-            // Common statements excluded by every anchored declaration rule.
-            if (first < end && content[first].isLetter() &&
-                !content.startsWith("val ", first) && !content.startsWith("var ", first) &&
-                !content.startsWith("return ", first) && !content.startsWith("if ", first)) {
-                for (i in matchers.indices) {
-                    val matcher = matchers[i].region(start, end)
-                    if (!matcher.lookingAt()) continue
-                    val name = matcher.group(SYMBOL_PATTERNS[i].second) ?: continue
-                    if (name.isEmpty() || name in IGNORED_SYMBOL_NAMES) continue
-                    val signature = content.substring(first, end).substringBefore('{').trimEnd().take(100)
-                    out.add(ExtractedSymbol(name, line, signature))
-                    break
-                }
-            }
-            start = end + 1
-            if (start < content.length && content[end] == '\r' && content[start] == '\n') start++
-            line++
-        }
-        return out
-    }
+    internal fun extractSymbols(content: String): List<ExtractedSymbol> =
+        RepoParser.parse(content, "").symbols.take(MAX_SYMBOLS_PER_FILE)
 
-    private fun collectSourceFiles(root: File): List<File> {
-        if (root.isFile) {
-            return if (root.extension.lowercase() in SUPPORTED_EXTENSIONS && root.length() <= MAX_FILE_BYTES) {
-                listOf(root)
-            } else emptyList()
+    /** Sorted, bounded traversal. stat rejects links, special files and missing roots. */
+    internal fun walk(root: File, visit: (File, String, WorkspaceIndex.Stamp) -> Boolean): Boolean {
+        val initial = WorkspaceIndex.stat(root) ?: return true
+        var remaining = MAX_SCANNED_FILES
+        var entries = 100_000
+        fun index(file: File, info: WorkspaceIndex.Stamp): Boolean {
+            if (info.size !in 1L..MAX_FILE_BYTES || file.extension.lowercase() !in SUPPORTED_EXTENSIONS) return true
+            if (--remaining < 0) return false
+            val relative = if (file == root) file.name else file.relativeTo(root).invariantSeparatorsPath
+            return visit(file, relative, info)
         }
-        val collected = mutableListOf<File>()
-        val stack = ArrayDeque<File>()
-        stack.addLast(root)
-        while (stack.isNotEmpty() && collected.size < MAX_SCANNED_FILES) {
-            val dir = stack.removeLast()
-            val info = WorkspaceIndex.stat(dir) ?: continue
-            if (!info.directory) continue
-            val names = WorkspaceIndex.children(dir, info) ?: continue
-            for (name in names) {
-                if (collected.size >= MAX_SCANNED_FILES) break
-                val child = File(dir, name)
-                val childInfo = WorkspaceIndex.stat(child) ?: continue
-                if (childInfo.directory) {
-                    if (name !in SKIP_DIRS && !name.startsWith(".")) {
-                        stack.addLast(child)
-                    }
-                } else if (childInfo.size in 1L..MAX_FILE_BYTES &&
-                    child.extension.lowercase() in SUPPORTED_EXTENSIONS
-                ) {
-                    collected.add(child)
-                }
+        if (!initial.directory) return index(root, initial)
+        class Directory(val file: File, val names: Array<String>, var next: Int = 0)
+        val stack = ArrayDeque<Directory>()
+        stack.addLast(Directory(root, WorkspaceIndex.children(root, initial) ?: return true))
+        while (stack.isNotEmpty()) {
+            checkRepoCancelled()
+            val dir = stack.last()
+            if (dir.next == dir.names.size) {
+                stack.removeLast()
+                continue
             }
+            if (--entries < 0) return false
+            val name = dir.names[dir.next++]
+            if (name.startsWith('.') || name in SKIP_DIRS) continue
+            val file = File(dir.file, name)
+            val info = WorkspaceIndex.stat(file) ?: continue
+            if (info.directory) {
+                val names = WorkspaceIndex.children(file, info) ?: continue
+                stack.addLast(Directory(file, names))
+            } else if (!index(file, info)) return false
         }
-        return collected
+        return true
     }
 }

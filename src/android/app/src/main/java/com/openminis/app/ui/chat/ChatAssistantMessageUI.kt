@@ -1242,7 +1242,7 @@ internal fun ThinkingBlock(block: AssistantBlock, isStreaming: Boolean, isLast: 
 
         // Collapsed live thought snippet while streaming
         if (!expanded && activeStreaming && charCount > 0) {
-            val liveSnippet = remember(charCount) { extractLiveThoughtSnippet(block.content) }
+            val liveSnippet = remember(block.content) { extractLiveThoughtSnippet(block.content) }
             if (liveSnippet.isNotEmpty()) {
                 Text(
                     text = liveSnippet,
@@ -1262,7 +1262,7 @@ internal fun ThinkingBlock(block: AssistantBlock, isStreaming: Boolean, isLast: 
         AnimatedVisibility(visible = expanded && !overHardCap) {
             val scrollState = rememberScrollState()
             val isTruncated = charCount > thinkingWindowSize
-            val displayContent = remember(charCount) {
+            val displayContent = remember(block.content) {
                 if (isTruncated) {
                     val full = block.content
                     val start = charCount - thinkingWindowSize
@@ -1291,7 +1291,7 @@ internal fun ThinkingBlock(block: AssistantBlock, isStreaming: Boolean, isLast: 
             }
             LaunchedEffect(scrollState, block.id, isStreaming) {
                 if (!isStreaming) return@LaunchedEffect
-                snapshotFlow { block.content.length }
+                snapshotFlow { scrollState.maxValue }
                     .collect {
                         if (userScrolledAway) return@collect
                         scrollState.scrollTo(scrollState.maxValue)

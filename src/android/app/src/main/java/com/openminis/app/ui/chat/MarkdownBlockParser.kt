@@ -393,26 +393,10 @@ internal val markdownParseGate = Semaphore(1)
 internal class IncrementalParseState {
     var prefixLength: Int = 0
     var prefixBlocks: List<MdBlock> = emptyList()
-    /**
-     * Cheap fingerprint of the frozen prefix, to detect that growth really was
-     * append-only (a retry / edit / shorter re-render must invalidate).
-     *
-     * Deliberately NOT the prefix text itself: holding a copy would retain a
-     * second full-size String per live composable and make the check O(n) on
-     * every tick — reintroducing exactly the memory and CPU pressure this
-     * change exists to remove. A length + hash of the boundary region is
-     * O(1)-ish and false-positives only if an edit preserved both.
-     */
-    var prefixHash: Int = 0
-}
-
-/** Fingerprint over the tail of [content] up to [end] (bounded work). */
-private fun prefixFingerprint(content: String, end: Int): Int {
-    if (end <= 0) return 0
-    val from = (end - 512).coerceAtLeast(0)
-    var h = end
-    for (i in from until end) h = h * 31 + content[i].code
-    return h
+    // Hold the immutable input that sealed this boundary, including list
+    // lookahead. No substring copy. A suffix hash misses edits earlier in the
+    // prefix, and validating only prefixLength can miss a changed list breaker.
+    var sealedInput: String = ""
 }
 
 /**
@@ -548,11 +532,11 @@ internal suspend fun parseMarkdownIncremental(
     // Growth must be append-only for the cached prefix to remain valid. Any
     // other edit (retry, edit-message, a shorter re-render) resets the state.
     val reusable = state.prefixLength in 1..content.length &&
-        prefixFingerprint(content, state.prefixLength) == state.prefixHash
+        content.startsWith(state.sealedInput)
     if (!reusable) {
         state.prefixLength = 0
         state.prefixBlocks = emptyList()
-        state.prefixHash = 0
+        state.sealedInput = ""
     }
 
     val head = state.prefixLength
@@ -574,7 +558,7 @@ internal suspend fun parseMarkdownIncremental(
     if (sealedEnd > head) {
         state.prefixBlocks = state.prefixBlocks + sealedTail
         state.prefixLength = sealedEnd
-        state.prefixHash = prefixFingerprint(content, sealedEnd)
+        state.sealedInput = content
     }
     state.prefixBlocks + liveTail
 }

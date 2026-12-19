@@ -17,7 +17,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
+import com.openminis.app.provider.StreamEvents
 import com.openminis.app.provider.openai.OpenAIProvider.Companion.CODEX_IMAGE_25_MODEL_IDS
 
 internal suspend fun OpenAIProvider.generateImageImpl(
@@ -373,8 +373,8 @@ internal suspend fun OpenAIProvider.editImageImpl(
      * Never logs the token (the SSE body carries no Authorization).
      */
     internal suspend fun OpenAIProvider.handleCodexImageStream(
-        reader: BufferedReader,
-        emit: (LLMStreamChunk) -> Unit,
+        events: StreamEvents,
+        emit: suspend (LLMStreamChunk) -> Unit,
     ) {
         var b64Result: String? = null
         var revisedPrompt: String? = null
@@ -409,16 +409,12 @@ internal suspend fun OpenAIProvider.editImageImpl(
             }
         }
 
-        var line: String?
-        while (reader.readLine().also { line = it } != null) {
-            val l = line ?: continue
-            // Tolerate both `data: {…}` and `data:{…}` (same as the chat path).
-            if (!l.startsWith("data:")) continue
-            val payload = l.removePrefix("data:").let { if (it.startsWith(" ")) it.removePrefix(" ") else it }
+        while (true) {
+            val payload = events.next() ?: break
             if (payload == "[DONE]") break
 
             val event = try { JSONObject(payload) } catch (e: Exception) { continue }
-            when (event.optString("type")) {
+            when (event.optString("type", events.event.orEmpty())) {
                 "response.output_item.done" -> {
                     event.optJSONObject("item")?.let { scanItem(it) }
                 }
@@ -493,7 +489,7 @@ internal suspend fun OpenAIProvider.editImageImpl(
      */
     internal fun OpenAIProvider.detectImageMime(data: ByteArray): String {
         if (data.size < 4) return "image/png"
-        val b = data.map { it.toInt() and 0xFF }
+        val b = IntArray(4) { data[it].toInt() and 0xFF }
         return when {
             b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47 -> "image/png"
             b[0] == 0xFF && b[1] == 0xD8 -> "image/jpeg"

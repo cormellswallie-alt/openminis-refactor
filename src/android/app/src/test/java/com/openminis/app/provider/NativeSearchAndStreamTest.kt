@@ -53,7 +53,7 @@ class NativeSearchAndStreamTest {
     }
 
     @Test fun multilineSseBomNoBlankSeparatorAndUnicode() {
-        val stream = StreamEvents("\uFEFF:keepalive\r\nevent: piece\r\ndata: {\r\ndata: \"x\":\"中🌍\"}\r\n\r\ndata:{\"n\":1}\ndata: {\"n\":2}\ndata:[DONE]\n".reader().buffered())
+        val stream = StreamEvents(okio.Buffer().writeUtf8("\uFEFF:keepalive\r\nevent: piece\r\ndata: {\r\ndata: \"x\":\"中🌍\"}\r\n\r\ndata:{\"n\":1}\ndata: {\"n\":2}\ndata:[DONE]\n"))
         assertEquals("中🌍", JSONObject(stream.next()!!).getString("x")); assertEquals("piece", stream.event)
         assertEquals(1, JSONObject(stream.next()!!).getInt("n")); assertEquals(2, JSONObject(stream.next()!!).getInt("n"))
         assertEquals("[DONE]",stream.next()); assertNull(stream.next())

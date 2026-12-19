@@ -103,7 +103,9 @@ internal class ChatToolDispatcher(
                 result
             }
             FileSearchTool.NAME -> com.openminis.app.tools.SearchScheduler.execute(argsJson, fsSessionId(), context)
-            RepoMapTool.NAME -> RepoMapTool.execute(argsJson, fsSessionId(), context)
+            RepoMapTool.NAME -> kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                RepoMapTool.execute(argsJson, fsSessionId(), context)
+            }
             FileWriteTool.NAME ->
                 if (blocksFileWriteTools()) {
                     readOnlyRefusal(FileWriteTool.NAME)

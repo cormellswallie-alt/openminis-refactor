@@ -4,11 +4,13 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -22,9 +24,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -100,29 +100,13 @@ internal fun <T> Flow<T>.throttleLeadingTrailing(windowMs: Long): Flow<T> = chan
  */
 @Composable
 internal fun rememberBottomReserveForFloatingTools(
-    messages: List<ChatMessage>,
+    window: ChatRenderWindow,
     viewModel: ChatViewModel,
     scroll: ChatScrollController,
 ): Dp {
-    val streamingByIdState = viewModel.streamingById.collectAsStateWithLifecycle()
-    val messagesHaveFloatingTools = remember(messages) {
-        messages.any { msg ->
-            msg.role == "assistant" && msg.toolBlocks.any(::isFloatingToolBlock)
-        }
-    }
-    val hasFloatingTools by remember(messages, messagesHaveFloatingTools) {
-        derivedStateOf {
-            val live = streamingByIdState.value
-            if (live.isEmpty()) {
-                messagesHaveFloatingTools
-            } else {
-                live.values.any { d -> d.toolBlocks.any(::isFloatingToolBlock) } ||
-                    messages.any { msg ->
-                        msg.role == "assistant" && !live.containsKey(msg.id) &&
-                            msg.toolBlocks.any(::isFloatingToolBlock)
-                    }
-            }
-        }
+    val stream = viewModel.streamingById.collectAsStateWithLifecycle()
+    val hasFloatingTools by remember(window, stream) {
+        derivedStateOf(structuralEqualityPolicy()) { window.hasTools(stream.value) }
     }
 
     // [m3-expressive] The live tool bar no longer floats over the transcript — it is
@@ -156,132 +140,69 @@ internal fun rememberFlattenedChatItems(
     scroll: ChatScrollController,
     voiceScreenItems: VoiceScreenItemsHolder,
     lastColdPrewarmMsState: MutableState<Long>,
-): List<FlatChatItem> {
-    var flatItems by remember(sessionId) { mutableStateOf<List<FlatChatItem>>(emptyList()) }
-    SideEffect { voiceScreenItems.items = flatItems }
+): State<ChatRowSnapshot> {
+    val projection = remember(sessionId, viewModel) { ChatRowProjection() }
+    val snapshot = remember(projection) { mutableStateOf(ChatRowSnapshot(emptyList(), emptyMap(), 0, false)) }
     val prewarmMarkdown = rememberMarkdownPrewarmer()
 
-    LaunchedEffect(messages, sessionId) {
-        var frozenRows: List<FlatChatItem> = emptyList()
-        var frozenKeys: Set<String> = emptySet()
-        var frozenKeyIndex: Map<String, Int> = emptyMap()
-        var frozenSplitIdx = -1
+    LaunchedEffect(messages, projection) {
         var streamWasActive = false
-
         try {
-            combine(
-                flowOf(messages),
-                viewModel.streamingById,
-            ) { msgs, stream -> msgs to stream }
-                .conflate()
+            viewModel.streamingById
                 .throttleLeadingTrailing(80L)
-                .collect { (msgs, stream) ->
+                .conflate()
+                .collect { stream ->
                     val tickStartNs = System.nanoTime()
                     if (stream.isNotEmpty() && !streamWasActive) {
                         streamWasActive = true
                         StreamPerfMonitor.turnStart(sessionId)
                     }
-                    val splitIdx = if (stream.isEmpty()) {
-                        msgs.size
-                    } else {
-                        val i = msgs.indexOfFirst { stream.containsKey(it.id) }
-                        if (i < 0) msgs.size else i
+                    val cold = snapshot.value.rows.isEmpty()
+                    if (cold && stream.isEmpty()) {
+                        PerfLongCtx.step(sessionId, "buildFlatChatItems.start", "msgCount=${messages.size}")
                     }
-                    val frozenReused = splitIdx == frozenSplitIdx
-                    if (!frozenReused) {
-                        val tBuildStart = System.nanoTime()
-                        val wasEmptyPre = flatItems.isEmpty()
-                        if (wasEmptyPre && stream.isEmpty()) {
-                            PerfLongCtx.step(sessionId, "buildFlatChatItems.start", "msgCount=${msgs.size}")
-                        }
-                        // [T-android-flatitems-sublist-cme] Snapshot copy via take(), never subList().
-                        val (rows, keys, keyIdx) = withContext(Dispatchers.Default) {
-                            val built = buildFlatChatItems(msgs.take(splitIdx), sessionId)
-                            val keySet = HashSet<String>(built.size)
-                            val idxMap = HashMap<String, Int>(built.size)
-                            for (i in built.indices) {
-                                val k = built[i].key
-                                keySet.add(k)
-                                idxMap[k] = i
-                            }
-                            Triple(built, keySet, idxMap)
-                        }
-                        val buildMs = (System.nanoTime() - tBuildStart) / 1_000_000
-                        frozenRows = rows
-                        frozenKeys = keys
-                        frozenKeyIndex = keyIdx
-                        frozenSplitIdx = splitIdx
-
-                        if (stream.isEmpty() && rows.isNotEmpty()) {
-                            val raws = collectViewportPrewarmFragments(rows)
-                            if (raws.isNotEmpty()) {
-                                val charSum = raws.sumOf { it.length }
-                                launch(Dispatchers.Default) {
-                                    val tPrewarmNs = System.nanoTime()
-                                    prewarmMarkdown(raws)
-                                    val prewarmMs = (System.nanoTime() - tPrewarmNs) / 1_000_000
-                                    lastColdPrewarmMsState.value = prewarmMs
-                                    PerfLongCtx.step(
-                                        sessionId,
-                                        "coldPrewarm.done",
-                                        "rows=${raws.size} chars=$charSum prewarmMs=$prewarmMs",
-                                    )
-                                }
-                            }
-                        }
-                        if ((wasEmptyPre || buildMs >= 50) && stream.isEmpty()) {
+                    val next = withContext(Dispatchers.Default) {
+                        projection.render(messages, stream, sessionId)
+                    }
+                    // The snapshot is an identity token. Never run List.equals / Map.equals
+                    // across the frozen prefix on the UI thread, even for same-size edits.
+                    snapshot.value = next
+                    scroll.flatRowIndexByKey.value = next.index
+                    voiceScreenItems.items = next.rows
+                    val elapsed = System.nanoTime() - tickStartNs
+                    val buildMs = elapsed / 1_000_000
+                    val liveCount = next.rows.size - next.frozenCount
+                    if (stream.isEmpty() && !next.frozenReused) {
+                        if (cold || buildMs >= 50) {
                             PerfLongCtx.step(
                                 sessionId,
-                                if (wasEmptyPre) "buildFlatChatItems.firstBuild" else "buildFlatChatItems.slow",
-                                "msgCount=${msgs.size} rowCount=${rows.size} buildMs=$buildMs",
+                                if (cold) "buildFlatChatItems.firstBuild" else "buildFlatChatItems.slow",
+                                "msgCount=${messages.size} rowCount=${next.rows.size} buildMs=$buildMs",
                             )
-                            if (rows.size > 3000) {
-                                PerfLongCtx.step(
-                                    sessionId,
-                                    "buildFlatChatItems.highRowCount",
-                                    "rowCount=${rows.size} threshold=3000 msgCount=${msgs.size}",
-                                )
+                            if (next.rows.size > 3000) {
+                                PerfLongCtx.step(sessionId, "buildFlatChatItems.highRowCount",
+                                    "rowCount=${next.rows.size} threshold=3000 msgCount=${messages.size}")
+                            }
+                        }
+                        launch(Dispatchers.Default) {
+                            val raws = collectViewportPrewarmFragments(next.rows)
+                            if (raws.isNotEmpty()) {
+                                val start = System.nanoTime()
+                                prewarmMarkdown(raws)
+                                val ms = (System.nanoTime() - start) / 1_000_000
+                                lastColdPrewarmMsState.value = ms
+                                PerfLongCtx.step(sessionId, "coldPrewarm.done",
+                                    "rows=${raws.size} chars=${raws.sumOf { it.length }} prewarmMs=$ms")
                             }
                         }
                     }
-
-                    val (nextFlatItems, nextKeyIndex, liveRowCount) = if (splitIdx >= msgs.size) {
-                        Triple(frozenRows, frozenKeyIndex, 0)
-                    } else {
-                        withContext(Dispatchers.Default) {
-                            val overlayView = OverlayMessageListView(msgs, stream)
-                            val liveRows = buildFlatChatItems(
-                                overlayView,
-                                null,
-                                fromIndex = splitIdx,
-                                seedKeys = frozenKeys,
-                            )
-                            val combined = if (liveRows.isEmpty()) {
-                                frozenRows
-                            } else {
-                                ArrayList<FlatChatItem>(frozenRows.size + liveRows.size).apply {
-                                    addAll(frozenRows)
-                                    addAll(liveRows)
-                                }
-                            }
-                            val idxMap = mergeFlatRowKeyIndex(frozenKeyIndex, frozenRows.size, liveRows)
-                            Triple(combined, idxMap, liveRows.size)
-                        }
-                    }
-                    flatItems = nextFlatItems
-                    scroll.flatRowIndexByKey.value = nextKeyIndex
                     StreamJitterProbe.flatten(
-                        ms = (System.nanoTime() - tickStartNs) / 1_000_000,
-                        frozenReused = frozenReused,
-                        frozen = frozenRows.size,
-                        live = liveRowCount,
-                        streamEmpty = stream.isEmpty(),
+                        ms = buildMs, frozenReused = next.frozenReused,
+                        frozen = next.frozenCount, live = liveCount, streamEmpty = stream.isEmpty(),
                     )
                     StreamPerfMonitor.tick(
-                        flattenNanos = System.nanoTime() - tickStartNs,
-                        frozenReused = frozenReused,
-                        frozenRows = frozenRows.size,
-                        liveRows = liveRowCount,
+                        flattenNanos = elapsed, frozenReused = next.frozenReused,
+                        frozenRows = next.frozenCount, liveRows = liveCount,
                     )
                     if (stream.isEmpty() && streamWasActive) {
                         streamWasActive = false
@@ -293,15 +214,29 @@ internal fun rememberFlattenedChatItems(
         }
     }
 
+    TrailingRowPin(snapshot, viewModel, listState, scroll)
+    return snapshot
+}
+
+@Composable
+private fun TrailingRowPin(
+    snapshot: State<ChatRowSnapshot>,
+    viewModel: ChatViewModel,
+    listState: LazyListState,
+    scroll: ChatScrollController,
+) {
     // T304 + [T-android-queued-bubble-behind-toolbar] Key-deduped pin on newly arrived trailing rows.
-    var lastTrailingPinKey by remember(sessionId) { mutableStateOf<String?>(null) }
-    LaunchedEffect(flatItems) {
-        val newest = flatItems.lastOrNull() ?: return@LaunchedEffect
-        val isQueuedBubble = newest is FlatChatItem.UserBubble && newest.message.isQueued
-        if (newest !is FlatChatItem.AssistantToolUse &&
-            newest !is FlatChatItem.AssistantTyping &&
-            !isQueuedBubble
-        ) return@LaunchedEffect
+    var lastTrailingPinKey by remember(snapshot) { mutableStateOf<String?>(null) }
+    val candidate by remember(snapshot) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            snapshot.value.rows.lastOrNull()?.takeIf {
+                it is FlatChatItem.AssistantToolUse || it is FlatChatItem.AssistantTyping ||
+                    (it is FlatChatItem.UserBubble && it.message.isQueued)
+            }
+        }
+    }
+    val newest = candidate ?: return
+    LaunchedEffect(newest) {
         if (newest.key == lastTrailingPinKey) return@LaunchedEffect
         if (scroll.userScrolledAwayState.value || listState.isScrollInProgress) return@LaunchedEffect
         if (System.currentTimeMillis() - scroll.lastInterruptMsState.value < 1000L) return@LaunchedEffect
@@ -314,8 +249,6 @@ internal fun rememberFlattenedChatItems(
         lastTrailingPinKey = newest.key
         scroll.tracedScrollToItem("trailing-row/${newest.contentType}", 0, 0)
     }
-
-    return flatItems
 }
 
 /**
@@ -324,34 +257,19 @@ internal fun rememberFlattenedChatItems(
  */
 @Composable
 internal fun rememberLiveToolBlocks(
-    sessionId: String,
-    messages: List<ChatMessage>,
+    window: ChatRenderWindow,
     viewModel: ChatViewModel,
-): List<AssistantBlock> {
-    var lastToolBlocks by remember(sessionId) {
-        mutableStateOf(collectLiveFloatingToolBlocks(messages, viewModel.streamingById.value))
+): State<List<AssistantBlock>> {
+    val stream = viewModel.streamingById.collectAsStateWithLifecycle()
+    // Compare only tool deltas. Never publish a stale sheet list after its pill
+    // has appeared. Same-id status and body edits participate in equality.
+    val changes = remember(window, stream) {
+        derivedStateOf(structuralEqualityPolicy()) { window.toolChanges(stream.value) }
     }
-    LaunchedEffect(messages, sessionId) {
-        combine(
-            flowOf(messages),
-            viewModel.streamingById,
-        ) { msgs, stream -> msgs to stream }
-            .conflate()
-            .throttleLeadingTrailing(100L)
-            .collect { (msgs, stream) ->
-                val next = withContext(Dispatchers.Default) {
-                    collectLiveFloatingToolBlocks(msgs, stream)
-                }
-                if (next != lastToolBlocks) {
-                    lastToolBlocks = next
-                }
-            }
+    return remember(window, changes) {
+        derivedStateOf(referentialEqualityPolicy()) { window.tools(changes.value) }
     }
-    return lastToolBlocks
 }
-
-private fun isFloatingToolBlock(tb: AssistantBlock): Boolean =
-    tb.toolStatus != null && tb.kind != "thinking" && tb.kind != "info"
 
 private fun collectViewportPrewarmFragments(rows: List<FlatChatItem>): List<String> {
     val prewarmRowLimit = 16

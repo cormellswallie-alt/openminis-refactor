@@ -3,9 +3,12 @@ package com.openminis.app.provider.openai
 import com.openminis.app.data.model.LLMError
 import com.openminis.app.data.model.LLMMessage
 import com.openminis.app.provider.openai.GptInputs.Format
-import okhttp3.Request
+import com.openminis.app.provider.JSON_MEDIA_TYPE
+import com.openminis.app.provider.JsonRequestBody
 import okhttp3.RequestBody
+import com.openminis.app.provider.writeJsonRange
 import okio.BufferedSink
+import okio.utf8Size
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -96,29 +99,31 @@ internal class GptMedia {
 
     // Encode inline media directly into the HTTP body to keep long
     // recordings out of the transcript, JSONObject, debug logs and contiguous heap buffers.
-    fun streamPayloads(request: Request, json: String): Request {
-        if (payloads.isEmpty()) return request
-        val chunks = ArrayList<ByteArray>()
+    fun requestBody(json: String): RequestBody {
+        if (payloads.isEmpty()) return JsonRequestBody(json)
+        val starts = IntArray(payloads.size)
         var offset = 0
         var size = 0L
-        for ((marker, part) in payloads) {
+        for ((index, entry) in payloads.entries.withIndex()) {
+            val (marker, part) = entry
             val start = json.indexOf(marker, offset)
             if (start < 0 || !json.startsWith("\"", start + marker.length)) {
                 throw LLMError.ProviderError("Custom request body replaced media input")
             }
-            val prefix = json.substring(offset, start).toByteArray()
-            chunks.add(prefix)
-            size += prefix.size + 4 * ((part.bytes + 2) / 3)
+            starts[index] = start
+            size += json.utf8Size(offset, start) + 4 * ((part.bytes + 2) / 3)
             offset = start + marker.length
         }
-        val tail = json.substring(offset).toByteArray()
-        size += tail.size
-        val body = object : RequestBody() {
-            override fun contentType() = request.body?.contentType()
+        size += json.utf8Size(offset, json.length)
+        return object : RequestBody() {
+            override fun contentType() = JSON_MEDIA_TYPE
             override fun contentLength() = size
             override fun writeTo(sink: BufferedSink) {
-                for ((index, part) in payloads.values.withIndex()) {
-                    sink.write(chunks[index])
+                var from = 0
+                for ((index, entry) in payloads.entries.withIndex()) {
+                    val (marker, part) = entry
+                    sink.writeJsonRange(json, from, starts[index])
+                    from = starts[index] + marker.length
                     val out = object : FilterOutputStream(sink.outputStream()) {
                         override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
                         override fun close() = Unit
@@ -129,10 +134,9 @@ internal class GptMedia {
                         }
                     }
                 }
-                sink.write(tail)
+                sink.writeJsonRange(json, from, json.length)
             }
         }
-        return request.newBuilder().post(body).build()
     }
 
     companion object {

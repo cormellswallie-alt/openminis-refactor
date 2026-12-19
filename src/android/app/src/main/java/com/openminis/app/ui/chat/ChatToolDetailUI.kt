@@ -115,7 +115,9 @@ internal fun ToolDetailSheet(
     onOpenAgentTranscript: ((childSessionId: String) -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var currentIdx by remember { mutableStateOf(initialIndex.coerceIn(0, toolBlocks.lastIndex.coerceAtLeast(0))) }
+    val initial = toolBlocks.pageAt(initialIndex.coerceIn(0, toolBlocks.lastIndex.coerceAtLeast(0)))
+    var page by remember(initial?.id) { mutableStateOf(initial) }
+    val currentIdx = page?.resolve(toolBlocks) ?: -1
     val block = toolBlocks.getOrNull(currentIdx) ?: return onDismiss()
 
     val isLive = block.toolStatus == ToolBlockStatus.RUNNING ||
@@ -650,6 +652,7 @@ internal fun ToolDetailSheet(
                         val liveBitmap = rememberBrowserLiveSnapshot(block)
                         val savedBitmap by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(
                             initialValue = null,
+                            block.id,
                             block.imageFilePath,
                             toolBlocks.map { it.imageFilePath },
                         ) {
@@ -1071,7 +1074,7 @@ internal fun ToolDetailSheet(
                 ) {
                     val hasPrev = currentIdx > 0
                     Surface(
-                        onClick = { if (hasPrev) currentIdx-- },
+                        onClick = { if (hasPrev) page = toolBlocks.pageAt(currentIdx - 1) },
                         enabled = hasPrev,
                         shape = CircleShape,
                         color = if (hasPrev) {
@@ -1135,7 +1138,7 @@ internal fun ToolDetailSheet(
 
                     val hasNext = currentIdx < toolBlocks.lastIndex
                     Surface(
-                        onClick = { if (hasNext) currentIdx++ },
+                        onClick = { if (hasNext) page = toolBlocks.pageAt(currentIdx + 1) },
                         enabled = hasNext,
                         shape = CircleShape,
                         color = if (hasNext) {

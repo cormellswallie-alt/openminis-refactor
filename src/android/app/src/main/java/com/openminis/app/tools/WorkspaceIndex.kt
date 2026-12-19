@@ -34,16 +34,23 @@ internal object WorkspaceIndex {
     private val items = LinkedHashMap<String, Item>(512, .75f, true)
     private var bytes = 0L
     private val locks = Array(32) { Any() }
-    private fun shared(file: File, version: Stamp, load: () -> Any?): Any? {
-        val path = file.absolutePath
+
+    // BasicFileAttributes.creationTime is not ctime. A same-size rewrite can restore mtime.
+    internal fun reliableStamp(path: String, version: Stamp): Boolean {
+        if (!NativeSearch.available) return false
         // Don't cache synthetic, external shared storage or coarse timestamps.
         // Even nanosecond stat fields can share one kernel clock tick. Only memoize
         // settled entries, including directories. Imports with restored mtime have a new ctime.
         val stableBefore = (System.currentTimeMillis() - 2000L) * 1_000_000L
         if (version.key == null || version.modified >= stableBefore || version.changed >= stableBefore ||
-            version.modified % 1_000_000_000L == 0L ||
-            path.startsWith("/proc/") || path.startsWith("/sys/") || path.startsWith("/storage/") ||
-            path.startsWith("/sdcard/") || path.startsWith("/mnt/")) return load()
+            version.modified % 1_000_000_000L == 0L || version.changed % 1_000_000_000L == 0L) return false
+        return !path.startsWith("/proc/") && !path.startsWith("/sys/") && !path.startsWith("/storage/") &&
+            !path.startsWith("/sdcard/") && !path.startsWith("/mnt/")
+    }
+
+    private fun shared(file: File, version: Stamp, load: () -> Any?): Any? {
+        val path = file.absolutePath
+        if (!reliableStamp(path, version)) return load()
         val stripe = locks[path.hashCode() and 31]
         synchronized(stripe) {
             synchronized(items) {
@@ -91,5 +98,8 @@ internal object WorkspaceIndex {
         } as? ByteArray
     }
 
-    fun clear() = synchronized(items) { items.clear(); bytes = 0 }
+    fun clear() {
+        synchronized(items) { items.clear(); bytes = 0 }
+        RepoIndex.clear()
+    }
 }

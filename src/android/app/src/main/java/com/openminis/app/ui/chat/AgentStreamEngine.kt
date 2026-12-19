@@ -69,8 +69,6 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
     ) {
         val fileSession = com.openminis.app.provider.openai.GptFileSession()
         val allToolBlocks: MutableList<AssistantBlock> = Collections.synchronizedList(mutableListOf())
-        // Each delta is cumulative. Both the early and normal paths only consume the latest one.
-        val latestToolInputs: MutableMap<String, String> = ConcurrentHashMap()
         val allToolInputs = mutableMapOf<String, String>()
         val fallbackReasons = mutableListOf<String>()
         private val accumulatedTextSb = StringBuilder()
@@ -398,7 +396,6 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                 state.clearAccumulatedText()
                 synchronized(state.allToolBlocks) { state.allToolBlocks.clear() }
                 state.allToolInputs.clear()
-                state.latestToolInputs.clear()
                 AppLogger.info(TAG, "[Compact] in-loop: sealed $sealedId, continuing in $freshAssistantId below the divider")
                 PreTurnOutcome.CONTINUE_NEXT_TURN
             }
@@ -468,7 +465,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                                 host.appendSystemInfo(host.stringOverflowSelfHealNotice(), "compact")
                             }
                             discardFailedBlocks(state, acc)
-                            acc.resetForRetry(resetThrottle = false)
+                            acc.resetForRetry()
                             continue
                         }
                         AppLogger.warning(TAG, "[OverflowSelfHeal] GH#352 context-length 400 but nothing was offloadable — surfacing error.")
@@ -557,6 +554,11 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                 handleStreamChunk(state, acc, chunk)
             }
 
+            // An unfinished call may be displayed, never synthesized as complete.
+            val partial = flushUnfinishedPreviews(state, acc)
+            if (partial && !acc.pendingText && !acc.hasUnflushedThinking) {
+                publishUi(state, content = acc.withPrefix(state.accumulatedText))
+            }
             if (acc.hasUnflushedThinking) {
                 flushThinkingBlock(state, acc, publishUi = !acc.pendingText, markDone = true)
             } else if (acc.turnThinking.isNotEmpty()) {
@@ -603,7 +605,8 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         acc: TurnStreamAccumulator,
         chunk: LLMStreamChunk.ThinkingDelta,
     ) {
-        val isFirstChunk = acc.turnThinking.isEmpty()
+        val isFirstChunk = acc.turnThinking.isEmpty() || acc.thinkingClosed
+        acc.thinkingClosed = false
         acc.turnThinking.append(chunk.text)
         acc.hasUnflushedThinking = true
         if (isFirstChunk) {
@@ -718,7 +721,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
 
         val len = acc.textLength
         val nowMs = host.nowMs()
-        if (StreamThrottlePolicy.shouldFlushText(len, len - acc.lastFlushedLen, chunk.text, nowMs - acc.lastUiUpdateMs)) {
+        if (acc.lastFlushedLen == 0 || StreamThrottlePolicy.shouldFlushText(len, len - acc.lastFlushedLen, chunk.text, nowMs - acc.lastUiUpdateMs)) {
             acc.lastUiUpdateMs = nowMs
             acc.lastFlushedLen = len
             acc.pendingText = false
@@ -759,8 +762,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
             yield()
         }
 
-        acc.lastFileToolInputMs = 0L
-        acc.lastOtherToolInputMs = 0L
+        acc.previews[toolUseId] = TurnStreamAccumulator.ToolPreview(StreamThrottlePolicy.toolInputGateMs(chunk.name))
 
         acc.clocks[toolUseId] = ToolClock(host::elapsedRealtimeMs)
         val addedSnapshot = synchronized(state.allToolBlocks) {
@@ -790,35 +792,37 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         acc: TurnStreamAccumulator,
         chunk: LLMStreamChunk.ToolInputDelta,
     ) {
-        val toolInputId = acc.deduplicator.dedupeInput(chunk.id)
-        if (host.toolInputChunkRingMax > 0) state.latestToolInputs[toolInputId] = chunk.accumulated
-
-        var matchedToolName: String? = null
-        val updated = updateToolBlock(state, toolInputId) { prev ->
-            matchedToolName = prev.toolName
-            val partialTitle = ChatPayloadCodec.extractPartialStringValue("tool_title", chunk.accumulated)
-            val liveTitle = when {
-                !partialTitle.isNullOrEmpty() -> partialTitle
-                prev.toolTitle.isNotEmpty() && prev.toolTitle != prev.toolName -> prev.toolTitle
-                else -> ChatPayloadCodec.friendlyToolTitle(prev.toolName)
-            }
-            prev.copy(
-                toolArgs = chunk.accumulated,
-                toolTitle = liveTitle,
-                content = "",
-            )
+        val id = acc.deduplicator.dedupeInput(chunk.id)
+        if (host.toolInputChunkRingMax > 0) acc.rawInputs[id] = chunk
+        val preview = acc.previews[id] ?: return
+        val now = host.elapsedRealtimeMs()
+        val last = preview.lastPublished
+        if (last != null && now - last < preview.gateMs) {
+            preview.pending = chunk
+            return
         }
-        if (!updated) return
-        val toolName = matchedToolName ?: return
+        preview.pending = null
+        preview.lastPublished = now
+        if (applyPreview(state, id, chunk)) publishUi(state, content = acc.withPrefix(state.accumulatedText))
+    }
 
-        val isHeavyFile = StreamThrottlePolicy.isHeavyFileTool(toolName)
-        val gateMs = StreamThrottlePolicy.toolInputGateMs(toolName)
-        val nowMs = host.nowMs()
-        val lastTs = if (isHeavyFile) acc.lastFileToolInputMs else acc.lastOtherToolInputMs
-        if (nowMs - lastTs >= gateMs) {
-            if (isHeavyFile) acc.lastFileToolInputMs = nowMs else acc.lastOtherToolInputMs = nowMs
-            publishUi(state, content = acc.withPrefix(state.accumulatedText))
+    private fun applyPreview(state: RunState, id: String, chunk: LLMStreamChunk.ToolInputDelta): Boolean {
+        val input = chunk.accumulated
+        val title = ChatPayloadCodec.extractPartialStringValue("tool_title", input)
+        return updateToolBlock(state, id) { prev ->
+            if (prev.toolStatus != ToolBlockStatus.STREAMING) return@updateToolBlock null
+            prev.copy(toolArgs = input, toolTitle = title?.takeIf { it.isNotEmpty() } ?: prev.toolTitle, content = "")
         }
+    }
+
+    private fun flushUnfinishedPreviews(state: RunState, acc: TurnStreamAccumulator): Boolean {
+        var changed = false
+        for ((id, preview) in acc.previews) {
+            val chunk = preview.pending ?: continue
+            preview.pending = null
+            if (applyPreview(state, id, chunk)) changed = true
+        }
+        return changed
     }
 
     private suspend fun handleToolCallComplete(
@@ -827,6 +831,10 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         chunk: LLMStreamChunk.ToolCallComplete,
     ) {
         val toolCompleteId = acc.deduplicator.dedupeComplete(chunk.id)
+        acc.previews.remove(toolCompleteId)
+        // Complete, parsed arguments supersede the raw stream. Only an empty
+        // object is eligible for the existing explicit truncation repair.
+        if (chunk.args.length() != 0) acc.rawInputs.remove(toolCompleteId)
         acc.clocks.getOrPut(toolCompleteId) { ToolClock(host::elapsedRealtimeMs) }.received()
         acc.toolCalls.add(Triple(toolCompleteId, chunk.name, chunk.args))
         chunk.thoughtSignature?.let { acc.toolCallSignatures[toolCompleteId] = it }
@@ -871,7 +879,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         // Defer malformed calls to batch repair. Never mutate streamed input speculatively.
         if (ToolCallPrecheck.validate(name, args, host.agentTools) != null) return
         val snapshot = JSONObject(argsText)
-        val prepared = ToolCallPrecheck.prepare(name, snapshot, state.latestToolInputs[toolId], host.agentTools)
+        val prepared = ToolCallPrecheck.prepare(name, snapshot, acc.repairTail(toolId, snapshot), host.agentTools)
         if (prepared.repairs.isNotEmpty()) return
         val paramsMap = ChatPayloadCodec.parseToolParams(argsText)
         if (!ScriptedToolTurn.isScriptedId(toolId) &&
@@ -953,7 +961,8 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
     }
 
     private fun markThinkingBlockDone(state: RunState, acc: TurnStreamAccumulator) {
-        if (acc.turnThinking.isEmpty()) return
+        if (acc.turnThinking.isEmpty() || acc.thinkingClosed) return
+        acc.thinkingClosed = true
         val thinkId = "thinking_${acc.turn}"
         val latestContent = if (acc.hasUnflushedThinking) acc.turnThinking.toString() else null
         synchronized(state.allToolBlocks) {
@@ -987,7 +996,6 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         synchronized(state.allToolBlocks) {
             while (state.allToolBlocks.size > acc.turnStartBlockIndex) state.allToolBlocks.removeAt(state.allToolBlocks.lastIndex)
         }
-        state.latestToolInputs.clear()
     }
 
     private suspend fun runRetryCountdownAndRollback(
@@ -1029,7 +1037,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         if (rolledBackSnapshot != null) {
             publishUi(state, content = state.accumulatedText, blocks = rolledBackSnapshot)
         }
-        acc.resetForRetry(resetThrottle = true)
+        acc.resetForRetry()
     }
 
     private suspend fun tryAdvanceFallbackProvider(
@@ -1079,7 +1087,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         }
         acc.turnStartBlockIndex = fallbackSnapshot.size
         publishUi(state, content = state.accumulatedText, blocks = fallbackSnapshot)
-        acc.resetForRetry(resetThrottle = false)
+        acc.resetForRetry()
         return true
     }
 
@@ -1271,8 +1279,9 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         // repaired truncated write still carries its refusal into the worker.
         val prepared = acc.toolCalls.map { (id, name, args) ->
             if (id !in acc.earlyToolJobs) acc.clocks.getOrPut(id) { ToolClock(host::elapsedRealtimeMs) }.eligible()
-            ToolCallPrecheck.prepare(name, args, state.latestToolInputs[id], host.agentTools)
+            ToolCallPrecheck.prepare(name, args, acc.repairTail(id, args), host.agentTools)
         }
+        acc.rawInputs.clear()
         val accesses = acc.toolCalls.map { (_, name, args) -> ToolDependencyScheduler.access(name, args) }
         val results = coroutineScope {
             // Overlap live session preview Room write with concurrent tool execution.
@@ -1475,7 +1484,6 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                 paramsMap, truncationRepairTag,
             )
         } finally {
-            state.latestToolInputs.remove(id)
             host.onToolFinished()
         }
     }
@@ -1547,7 +1555,6 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         state.clearAccumulatedText()
         synchronized(state.allToolBlocks) { state.allToolBlocks.clear() }
         state.allToolInputs.clear()
-        state.latestToolInputs.clear()
         host.setCanResume(false)
     }
 }

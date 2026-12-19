@@ -36,7 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 internal fun ChatStatusDeck(
     viewModel: ChatViewModel,
     isStreaming: Boolean,
-    lastToolBlocks: List<AssistantBlock>,
+    toolBlocksState: androidx.compose.runtime.State<List<AssistantBlock>>,
     onOpenTerminalWithCommand: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -58,6 +58,7 @@ internal fun ChatStatusDeck(
             .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val lastToolBlocks by toolBlocksState
         if (lastToolBlocks.isNotEmpty()) {
             FloatingToolStatusBar(
                 toolBlocks = lastToolBlocks,

@@ -6,6 +6,7 @@ import com.openminis.app.data.model.LLMError
 import com.openminis.app.data.model.LLMMessage
 import com.openminis.app.data.model.LLMModel
 import com.openminis.app.data.model.LLMStreamChunk
+import com.openminis.app.data.model.ToolArgumentBuffer
 import com.openminis.app.data.model.LLMUsage
 import com.openminis.app.data.model.ModelOverrides
 import com.openminis.app.data.model.ThinkingLevel
@@ -386,7 +387,7 @@ internal class ChatCompletionsStreamSession(
     private data class ToolCallAccumulator(
         var id: String = "",
         var name: String = "",
-        val args: StringBuilder = StringBuilder(),
+        val args: ToolArgumentBuffer = ToolArgumentBuffer(),
         var started: Boolean = false,
     )
 
@@ -522,7 +523,7 @@ internal class ChatCompletionsStreamSession(
                         if (com.openminis.app.logging.AppLogger.traceEnabled) {
                             android.util.Log.d("ToolChain[Provider]", "→ ToolInputDelta id=${acc.id} accumulated=${acc.args.length}chars")
                         }
-                        emit(LLMStreamChunk.ToolInputDelta(acc.id, acc.args.toString()))
+                        emit(acc.args.snapshot(acc.id))
                     }
                 }
             }

@@ -62,6 +62,10 @@ internal class ThinkPrefixStreamParser {
     /** Feed one streamed `content` delta. */
     fun feed(text: String): Output {
         if (text.isEmpty()) return Output("", "")
+        // Once the prefix is resolved most deltas can pass straight through.
+        if (state == State.BODY && heldWhitespace.isEmpty() && !text.last().isWhitespace()) {
+            return Output(text, "")
+        }
         val visible = StringBuilder()
         val thinking = StringBuilder()
         pending.append(text)

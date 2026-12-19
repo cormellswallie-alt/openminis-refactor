@@ -359,18 +359,12 @@ class ChatViewModel(
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
     val visibleMessageCap: StateFlow<Int> get() = runState.visibleMessageCap
 
-    /** Tail-windowed, bridge-filtered view of [messages] for LazyColumn. */
-    val uiMessages: StateFlow<List<ChatMessage>> =
-        combine(_messages, runState.visibleMessageCap) { raw, cap ->
-            val full = if (raw.any { it.isInternalBridge }) raw.filterNot { it.isInternalBridge } else raw
-            if (full.size <= LONG_SESSION_THRESHOLD || full.size <= cap) full
-            else full.subList(full.size - cap, full.size).toList()
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    val hasOlderMessages: StateFlow<Boolean> =
-        combine(_messages, runState.visibleMessageCap) { full, cap ->
-            full.size > LONG_SESSION_THRESHOLD && full.size > cap
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val visibleWindow = combine(_messages, runState.visibleMessageCap, ::visibleChatWindow)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, VisibleChatWindow(emptyList(), false))
+    val uiMessages: StateFlow<List<ChatMessage>> = visibleWindow.map { it.messages }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val hasOlderMessages: StateFlow<Boolean> = visibleWindow.map { it.hasOlder }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val streamingById: StateFlow<Map<String, StreamingDelta>> get() = streamProjectionStore.streamingById
     val inputText: StateFlow<String> get() = draftStore.inputText
