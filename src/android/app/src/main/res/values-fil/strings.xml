@@ -1234,6 +1234,11 @@
     <string name="backup_section_include">Isama</string>
     <string name="backup_include_footer">Piliin ang laman ng backup na ito.</string>
     <string name="backup_category_chats">Mga Chat</string>
+    <string name="backup_choose_chats">Pumili ng mga chat na iba-backup</string>
+    <string name="backup_all_chats">Lahat ng chat</string>
+    <string name="backup_selected_chats">Mga napiling chat · %1$d</string>
+    <string name="backup_chat_scope_hint">Pumili ng isa o higit pang chat para isama ang mga mensahe, chat ng subagent at file na pasok sa limitasyon ng laki. Hiwalay ang mga switch para sa mga nakabahaging file at iba pang kategorya.</string>
+    <string name="backup_chats_unavailable">May mga chat na hindi available. Suriin ang pinili mo at subukang muli.</string>
     <string name="backup_category_shared_files">Mga Shared na File</string>
     <string name="backup_category_skills">Mga Skill</string>
     <string name="backup_category_memory">Memory at Soul</string>
@@ -1245,9 +1250,9 @@
     <string name="backup_max_file_no_files">Huwag i-backup ang mga file</string>
     <string name="backup_max_file_unlimited">Walang limitasyon</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">Kasama sa Mga Chat ang bawat file sa bawat usapan, hindi lang ang mga mensahe. Hindi naba-backup ang laman ng file — nakalista lang sa backup kung anong file ang umiral, at hindi ito maibabalik ng pagbabalik.</string>
-    <string name="backup_file_footer_limited">Kasama sa Mga Chat ang bawat file sa bawat usapan, hindi lang ang mga mensahe. Nakalista sa backup ang mga file na mas malaki sa %1$d MB pero hindi kasama.</string>
-    <string name="backup_file_footer_unlimited">Kasama sa Mga Chat ang bawat file sa bawat usapan, hindi lang ang mga mensahe.</string>
+    <string name="backup_file_footer_no_files">Hindi naba-backup ang laman ng file — nakalista lang sa backup kung anong file ang umiral, at hindi ito maibabalik ng pagbabalik.</string>
+    <string name="backup_file_footer_limited">Nakalista sa backup ang mga file na mas malaki sa %1$d MB pero hindi kasama.</string>
+    <string name="backup_file_footer_unlimited">Kasama sa backup ang mga mensahe at file ng mga napiling chat at mga subagent nito.</string>
     <string name="backup_section_encryption">Pag-encrypt</string>
     <string name="backup_device_name">Pangalan ng Device</string>
     <string name="backup_device_name_footer">Ginagamit para makilala ang device na ito sa pangalan ng backup file. Iwanang blangko para gamitin ang “%1$s”.</string>

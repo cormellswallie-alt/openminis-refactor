@@ -370,7 +370,8 @@ private fun BackupTab(
             stringResource(R.string.backup_file_footer_no_files)
         maxFileSizeMB != MAX_FILE_UNLIMITED ->
             stringResource(R.string.backup_file_footer_limited, maxFileSizeMB)
-        else -> stringResource(R.string.backup_file_footer_unlimited)
+        BackupCategory.CHATS in selected -> stringResource(R.string.backup_file_footer_unlimited)
+        else -> stringResource(R.string.backup_include_footer)
     }
     SettingsSection(
         header = stringResource(R.string.backup_section_include),
@@ -387,6 +388,9 @@ private fun BackupTab(
                 enabled = !running,
                 showDivider = i < cats.lastIndex || hasFileTree,
             )
+            if (cat == BackupCategory.CHATS && cat in selected) {
+                BackupChatScopeRow(vm, enabled = !running)
+            }
         }
         // Max Per-File Size picker — only when a file-carrying category is on.
         if (hasFileTree) {
@@ -666,6 +670,7 @@ private fun BackupTab(
     // -- History --
     BackupHistorySection(
         records = historyRecords,
+        liveStatus = status,
         onOpen = onOpenHistoryRecord,
     )
 }
@@ -758,6 +763,7 @@ private fun DeviceNameSection(enabled: Boolean) {
 @Composable
 private fun BackupHistorySection(
     records: List<BackupHistory.Record>,
+    liveStatus: String?,
     onOpen: (String) -> Unit,
 ) {
     if (records.isEmpty()) return
@@ -776,6 +782,7 @@ private fun BackupHistorySection(
         shown.forEachIndexed { i, r ->
             BackupHistoryRow(
                 record = r,
+                liveStatus = liveStatus.takeIf { r.status == BackupHistory.Status.RUNNING },
                 showDivider = i < shown.lastIndex || !expanded && records.size > shown.size,
                 onClick = { onOpen(r.id) },
             )
@@ -799,6 +806,7 @@ private fun BackupHistorySection(
 @Composable
 private fun BackupHistoryRow(
     record: BackupHistory.Record,
+    liveStatus: String?,
     showDivider: Boolean,
     onClick: () -> Unit,
 ) {
@@ -832,7 +840,7 @@ private fun BackupHistoryRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    backupHistorySubtitle(record),
+                    liveStatus ?: backupHistorySubtitle(record),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -1629,6 +1637,7 @@ private fun backupResultFooter(r: com.openminis.app.backup.BackupRunController.R
         return r.savedAs?.let { stringResource(R.string.backup_saved_to_device, it) }
             ?: stringResource(R.string.backup_result_local_pending)
     }
+    r.directName?.let { return stringResource(R.string.backup_saved_to_device, it) }
     val ok = r.destinations.count { it.succeeded }
     // Once every destination is verified the local package is deleted, so the
     // footer has to say that rather than claim a copy is still on the device.
@@ -1908,11 +1917,14 @@ private fun categoryCountLabel(
     cat: BackupCategory,
     stat: com.openminis.app.backup.BackupManifest.CategoryStat,
 ): String = when {
-    cat == BackupCategory.CHATS && stat.messages != null ->
-        stringResource(
+    cat == BackupCategory.CHATS && stat.messages != null -> {
+        val detail = stringResource(
             R.string.backup_count_chats,
             stat.messages ?: 0, stat.files ?: 0, humanBytes(stat.bytes),
         )
+        stat.selectedChats?.let { stringResource(R.string.backup_selected_chats, it) + " · " + detail }
+            ?: detail
+    }
 
     cat == BackupCategory.SKILLS && stat.files != null ->
         stringResource(

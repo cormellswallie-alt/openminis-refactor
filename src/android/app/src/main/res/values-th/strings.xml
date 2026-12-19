@@ -1235,6 +1235,11 @@
     <string name="backup_section_include">รวมข้อมูล</string>
     <string name="backup_include_footer">เลือกสิ่งที่จะรวมไว้ในข้อมูลสำรองนี้</string>
     <string name="backup_category_chats">แชท</string>
+    <string name="backup_choose_chats">เลือกแชทที่จะสำรองข้อมูล</string>
+    <string name="backup_all_chats">แชททั้งหมด</string>
+    <string name="backup_selected_chats">เลือกแล้ว %1$d แชท</string>
+    <string name="backup_chat_scope_hint">เลือกอย่างน้อยหนึ่งแชทเพื่อรวมข้อความ แชทของเอเจนต์ย่อย และไฟล์ที่มีขนาดไม่เกินกำหนด ไฟล์ที่แชร์และหมวดหมู่อื่นมีสวิตช์แยกกัน</string>
+    <string name="backup_chats_unavailable">บางแชทไม่พร้อมใช้งาน โปรดตรวจสอบรายการที่เลือกแล้วลองอีกครั้ง</string>
     <string name="backup_category_shared_files">ไฟล์ที่ใช้ร่วมกัน</string>
     <string name="backup_category_skills">ทักษะ</string>
     <string name="backup_category_memory">หน่วยความจำและ Soul</string>
@@ -1246,9 +1251,9 @@
     <string name="backup_max_file_no_files">ไม่ต้องสำรองไฟล์</string>
     <string name="backup_max_file_unlimited">ไม่จำกัด</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">แชทจะรวมทุกไฟล์ในแต่ละบทสนทนา ไม่ใช่เฉพาะข้อความ ระบบไม่ได้สำรองเนื้อหาไฟล์ — ข้อมูลสำรองเพียงบันทึกว่ามีไฟล์ใดอยู่บ้าง และการกู้คืนจะไม่นำไฟล์กลับมา</string>
-    <string name="backup_file_footer_limited">แชทจะรวมทุกไฟล์ในแต่ละบทสนทนา ไม่ใช่เฉพาะข้อความ ไฟล์ที่ใหญ่กว่า %1$d MB จะถูกบันทึกไว้ในข้อมูลสำรองแต่ไม่ถูกรวมเข้าไป</string>
-    <string name="backup_file_footer_unlimited">แชทจะรวมทุกไฟล์ในแต่ละบทสนทนา ไม่ใช่เฉพาะข้อความ</string>
+    <string name="backup_file_footer_no_files">ระบบไม่ได้สำรองเนื้อหาไฟล์ — ข้อมูลสำรองเพียงบันทึกว่ามีไฟล์ใดอยู่บ้าง และการกู้คืนจะไม่นำไฟล์กลับมา</string>
+    <string name="backup_file_footer_limited">ไฟล์ที่ใหญ่กว่า %1$d MB จะถูกบันทึกไว้ในข้อมูลสำรองแต่ไม่ถูกรวมเข้าไป</string>
+    <string name="backup_file_footer_unlimited">ข้อมูลสำรองแชทรวมข้อความและไฟล์ในแชทที่เลือกและแชทของเอเจนต์ย่อย</string>
     <string name="backup_section_encryption">การเข้ารหัส</string>
     <string name="backup_device_name">ชื่ออุปกรณ์</string>
     <string name="backup_device_name_footer">ใช้ระบุอุปกรณ์นี้ในชื่อไฟล์ข้อมูลสำรอง เว้นว่างไว้เพื่อใช้ “%1$s”</string>

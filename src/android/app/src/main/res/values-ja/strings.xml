@@ -1238,6 +1238,11 @@
     <string name="backup_section_include">含める内容</string>
     <string name="backup_include_footer">このバックアップに含める内容を選んでください。</string>
     <string name="backup_category_chats">チャット</string>
+    <string name="backup_choose_chats">バックアップするチャットを選択</string>
+    <string name="backup_all_chats">すべてのチャット</string>
+    <string name="backup_selected_chats">選択したチャット · %1$d 件</string>
+    <string name="backup_chat_scope_hint">チャットを1件以上選ぶと、メッセージ、サブエージェントのチャット、サイズ上限内のファイルが含まれます。共有ファイルなどの他の項目は個別に設定できます。</string>
+    <string name="backup_chats_unavailable">一部のチャットを利用できません。選択内容を確認して再試行してください。</string>
     <string name="backup_category_shared_files">共有ファイル</string>
     <string name="backup_category_skills">スキル</string>
     <string name="backup_category_memory">メモリと Soul</string>
@@ -1249,9 +1254,9 @@
     <string name="backup_max_file_no_files">ファイルをバックアップしない</string>
     <string name="backup_max_file_unlimited">無制限</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">「チャット」には、メッセージだけでなく各会話のすべてのファイルが含まれます。現在、ファイルの中身はバックアップされません。どのファイルが存在したかは記録されますが、復元しても中身は戻りません。</string>
-    <string name="backup_file_footer_limited">「チャット」には、メッセージだけでなく各会話のすべてのファイルが含まれます。%1$d MB を超えるファイルは一覧には載りますが、バックアップには含まれません。</string>
-    <string name="backup_file_footer_unlimited">「チャット」には、メッセージだけでなく各会話のすべてのファイルが含まれます。</string>
+    <string name="backup_file_footer_no_files">現在、ファイルの中身はバックアップされません。どのファイルが存在したかは記録されますが、復元しても中身は戻りません。</string>
+    <string name="backup_file_footer_limited">%1$d MB を超えるファイルは一覧には載りますが、バックアップには含まれません。</string>
+    <string name="backup_file_footer_unlimited">選択したチャットとそのサブエージェントのチャットのメッセージとファイルをバックアップします。</string>
     <string name="backup_section_encryption">暗号化</string>
     <string name="backup_device_name">デバイス名</string>
     <string name="backup_device_name_footer">バックアップのファイル名でこのデバイスを識別するために使われます。空欄の場合は「%1$s」を使用します。</string>

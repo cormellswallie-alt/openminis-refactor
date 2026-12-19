@@ -1239,6 +1239,11 @@
     <string name="backup_section_include">Sertakan</string>
     <string name="backup_include_footer">Pilih isi dari cadangan ini.</string>
     <string name="backup_category_chats">Obrolan</string>
+    <string name="backup_choose_chats">Pilih obrolan untuk dicadangkan</string>
+    <string name="backup_all_chats">Semua obrolan</string>
+    <string name="backup_selected_chats">Obrolan terpilih · %1$d</string>
+    <string name="backup_chat_scope_hint">Pilih satu atau beberapa obrolan untuk menyertakan pesan, obrolan subagen, dan berkas dalam batas ukuran. Berkas bersama dan kategori lain memiliki tombol terpisah.</string>
+    <string name="backup_chats_unavailable">Beberapa obrolan tidak tersedia. Periksa pilihan dan coba lagi.</string>
     <string name="backup_category_shared_files">Berkas Bersama</string>
     <string name="backup_category_skills">Keterampilan</string>
     <string name="backup_category_memory">Memori &amp; Soul</string>
@@ -1250,9 +1255,9 @@
     <string name="backup_max_file_no_files">Jangan cadangkan berkas</string>
     <string name="backup_max_file_unlimited">Tanpa batas</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">Obrolan mencakup seluruh berkas dalam setiap percakapan, bukan hanya pesannya. Isi berkas tidak ikut dicadangkan — cadangan hanya mencatat berkas apa saja yang ada, dan pemulihan tidak akan mengembalikannya.</string>
-    <string name="backup_file_footer_limited">Obrolan mencakup seluruh berkas dalam setiap percakapan, bukan hanya pesannya. Berkas yang lebih besar dari %1$d MB dicatat dalam cadangan tetapi tidak disertakan.</string>
-    <string name="backup_file_footer_unlimited">Obrolan mencakup seluruh berkas dalam setiap percakapan, bukan hanya pesannya.</string>
+    <string name="backup_file_footer_no_files">Isi berkas tidak ikut dicadangkan — cadangan hanya mencatat berkas apa saja yang ada, dan pemulihan tidak akan mengembalikannya.</string>
+    <string name="backup_file_footer_limited">Berkas yang lebih besar dari %1$d MB dicatat dalam cadangan tetapi tidak disertakan.</string>
+    <string name="backup_file_footer_unlimited">Cadangan menyertakan pesan dan berkas dari obrolan yang dipilih dan subagennya.</string>
     <string name="backup_section_encryption">Enkripsi</string>
     <string name="backup_device_name">Nama Perangkat</string>
     <string name="backup_device_name_footer">Dipakai untuk mengenali perangkat ini dalam nama file cadangan. Kosongkan untuk memakai “%1$s”.</string>

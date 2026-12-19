@@ -5,6 +5,7 @@ import android.net.Uri
 import com.openminis.app.R
 import com.openminis.app.data.db.AppDatabase
 import com.openminis.app.logging.AppLogger
+import com.openminis.app.backup.remote.RcloneRemoteStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,6 +55,7 @@ object BackupRunController {
         val maxFileBytes: Long?,
         /** Non-null only when the user chose to encrypt. */
         val passphrase: String?,
+        val selectedSessionIds: Set<String>? = null,
     ) {
         val encrypted: Boolean get() = !passphrase.isNullOrEmpty()
     }
@@ -70,6 +72,7 @@ object BackupRunController {
         val skippedFiles: Int,
         val destinations: List<BackupHistory.DestinationOutcome>,
         val localCopyRemoved: Boolean = false,
+        val directName: String? = null,
         /**
          * [T-android-backup-local-export] Display name of the document the
          * user saved the package to via Save to Device, once they have.
@@ -163,6 +166,7 @@ object BackupRunController {
      * with no server (reported: "no way to back up locally on Android") get a
      * backup instead of a dead button.
      */
+    @Synchronized
     fun start(context: Context, request: Request): Boolean {
         if (_isRunning.value) return false
         val app = context.applicationContext
@@ -174,33 +178,45 @@ object BackupRunController {
         _saveState.value = null
         _statusText.value = "Starting…"
 
-        val history = BackupHistory.get(app)
-        // Open the record BEFORE any work, so a run killed mid-flight still
-        // leaves evidence. BackupHistory reconciles a record left RUNNING into
-        // FAILED on next launch.
-        val log = mutableListOf<BackupHistory.LogEntry>()
-        var record = BackupHistory.Record(
-            backupId = "",
-            startedAt = System.currentTimeMillis(),
-            status = BackupHistory.Status.RUNNING,
-            categories = cats.map { it.key }.sorted(),
-            encrypted = request.encrypted,
-        )
-        writeHistory(history, record)
+        runJob = scope.launch(Dispatchers.IO) {
+            val history = BackupHistory.get(app)
+            // Open the record BEFORE any work, so a run killed mid-flight still
+            // leaves evidence. BackupHistory reconciles a record left RUNNING into
+            // FAILED on next launch.
+            val log = mutableListOf<BackupHistory.LogEntry>()
+            var record = BackupHistory.Record(
+                backupId = "",
+                startedAt = System.currentTimeMillis(),
+                status = BackupHistory.Status.RUNNING,
+                categories = cats.map { it.key }.sorted(),
+                encrypted = request.encrypted,
+            )
+            writeHistory(history, record)
 
-        fun note(line: String, problem: Boolean = false) {
-            log.add(BackupHistory.LogEntry(System.currentTimeMillis(), line, problem))
-        }
-        fun progress(line: String) {
-            _statusText.value = line
-            note(line)
-            // The running history row's subtitle IS the latest log line, so
-            // progress lives with the run rather than inside the button (iOS).
-            writeHistory(history, record.copy(log = log.toList()))
-        }
+            fun note(line: String, problem: Boolean = false) {
+                HistoryLogSerializer.append(log, BackupHistory.LogEntry(System.currentTimeMillis(), line, problem))
+            }
+            var lastCheckpoint = -1
+            fun progress(line: String) {
+                if (_statusText.value == line) return
+                _statusText.value = line
+                if (line.endsWith(" MiB")) return
+                // Live percentages stay in StateFlow. Persist only 10% checkpoints.
+                val percent = if (line.endsWith('%')) line.substringAfterLast(' ').dropLast(1).toIntOrNull() else null
+                val checkpoint = percent?.div(10) ?: -1
+                if (checkpoint >= 0 && checkpoint == lastCheckpoint) return
+                lastCheckpoint = checkpoint
+                note(line)
+                // The running history row's subtitle IS the latest log line, so
+                // progress lives with the run rather than inside the button (iOS).
+                writeHistory(history, record.copy(log = log.toList()))
+            }
 
-        runJob = scope.launch {
             try {
+                // For a single folder SAF owns the partial file until publication.
+                // No app-private second copy is needed on the same filesystem.
+                val enabled = RcloneRemoteStore(app).enabledRemotes
+                val direct = enabled.singleOrNull()?.takeIf { RcloneRemoteStore.isLocalFolder(it.backend) }
                 val summary = withContext(Dispatchers.IO) {
                     BackupExporter(app, AppDatabase.getInstance(app)).export(
                         BackupExporter.Options(
@@ -211,13 +227,15 @@ object BackupRunController {
                             // device. Only the passphrase tracks encryption.
                             includeCredentials = true,
                             passphrase = request.passphrase,
+                            selectedSessionIds = request.selectedSessionIds,
+                            directFolder = direct,
                         ),
                     ) { line -> progress(line) }
                 }
 
-                // Deliver to every enabled destination. A failure never
-                // discards the local package.
-                val outcomes = withContext(Dispatchers.IO) {
+                val outcomes = if (direct != null) {
+                    listOf(BackupHistory.DestinationOutcome(direct.name, true, kind = direct.backend, path = direct.path))
+                } else withContext(Dispatchers.IO) {
                     // [T-android-backup-webdav-deadline] The delivery below is
                     // BLOCKING code, so job.cancel() (Stop) could not reach it:
                     // it waited out every upload before the run saw the
@@ -225,7 +243,7 @@ object BackupRunController {
                     // the upload and folder copy poll.
                     val job = coroutineContext[kotlinx.coroutines.Job]
                     deliverToDestinations(
-                        app, summary.packageFile, summary.backupId,
+                        app, summary.packageFile, summary.backupId, enabled,
                         isCancelled = { job?.isActive == false },
                     ) { progress(it) }
                 }
@@ -242,7 +260,9 @@ object BackupRunController {
                 // destinations, or any failure, it stays — it is then the
                 // backup.
                 var localRemoved = false
-                if (outcomes.isNotEmpty() && outcomes.all { it.succeeded }) {
+                if (direct != null) {
+                    note(app.getString(R.string.backup_saved_to_device_log, summary.packageFile.name))
+                } else if (outcomes.isNotEmpty() && outcomes.all { it.succeeded }) {
                     val freed = summary.packageFile.length()
                     if (withContext(Dispatchers.IO) { summary.packageFile.delete() }) {
                         localRemoved = true
@@ -259,7 +279,7 @@ object BackupRunController {
                     note(app.getString(R.string.backup_result_local_pending))
                 }
 
-                _exportReady.value = ExportResult(
+                _exportReady.value = if (direct != null) null else ExportResult(
                     backupId = summary.backupId,
                     packageFile = summary.packageFile,
                     totalBytes = summary.totalBytes,
@@ -270,6 +290,7 @@ object BackupRunController {
                     skippedFiles = summary.skippedFiles,
                     destinations = outcomes,
                     localCopyRemoved = localRemoved,
+                    directName = summary.packageFile.name.takeIf { direct != null },
                 )
                 val failed = outcomes.filterNot { it.succeeded }
                 if (failed.isNotEmpty()) {
@@ -289,7 +310,7 @@ object BackupRunController {
                     totalBytes = summary.totalBytes,
                     skippedFiles = summary.skippedFiles,
                     skippedEntries = summary.skippedPaths.map {
-                        BackupHistory.SkippedEntry(it.path, it.size)
+                        BackupHistory.SkippedEntry(it.path, it.size, it.reason)
                     },
                     packageName = summary.packageFile.name,
                     destinations = outcomes,
@@ -435,11 +456,11 @@ object BackupRunController {
         context: Context,
         packageFile: File,
         backupId: String,
+        enabled: List<RcloneRemoteStore.Remote>,
         isCancelled: () -> Boolean = { false },
         onProgress: (String) -> Unit,
     ): List<BackupHistory.DestinationOutcome> {
         val store = com.openminis.app.backup.remote.RcloneRemoteStore(context)
-        val enabled = store.enabledRemotes
         if (enabled.isEmpty()) return emptyList()
         // Only pay for the rclone config sync when a destination needs it
         // (T-android-backup-local-folder).

@@ -50,6 +50,27 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
     private val _selected = MutableStateFlow(loadSelectedCategories())
     val selected: StateFlow<Set<BackupCategory>> = _selected.asStateFlow()
 
+    // A new visit starts at All. Keep the explicit IDs across tab/configuration
+    // changes, but never silently limit a future backup via shared preferences.
+    private val _selectedSessionIds = MutableStateFlow<Set<String>?>(null)
+    val selectedSessionIds = _selectedSessionIds.asStateFlow()
+
+    fun selectChats(ids: Set<String>?) {
+        if (exportRunning.value || ids?.isEmpty() == true) return
+        _selectedSessionIds.value = ids?.toSet()
+    }
+
+    internal suspend fun loadBackupChats(): List<BackupChatOption> = withContext(Dispatchers.IO) {
+        val dao = db.chatDao()
+        val groups = dao.listFolders().associate { it.id to it.name }
+        dao.listSessions().filterNot { it.isChild }.map { session ->
+            BackupChatOption(
+                session.id, session.title.orEmpty(), session.lastMessage.orEmpty(),
+                session.folderId?.let(groups::get), session.updatedAt,
+            )
+        }
+    }
+
     private val _encrypt = MutableStateFlow(prefs.getBoolean(KEY_ENCRYPT, false))
     val encrypt: StateFlow<Boolean> = _encrypt.asStateFlow()
 
@@ -210,6 +231,7 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
                 categories = cats,
                 maxFileBytes = maxFileBytesOption(),
                 passphrase = passphrase?.takeIf { encrypting },
+                selectedSessionIds = _selectedSessionIds.value?.takeIf { BackupCategory.CHATS in cats },
             ),
         )
     }
@@ -229,14 +251,16 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
     private val _historyRecords = MutableStateFlow<List<BackupHistory.Record>>(emptyList())
     val historyRecords: StateFlow<List<BackupHistory.Record>> = _historyRecords.asStateFlow()
 
-    fun refreshHistory() { _historyRecords.value = history.records() }
+    fun refreshHistory() {
+        viewModelScope.launch { _historyRecords.value = withContext(Dispatchers.IO) { history.records() } }
+    }
 
     init {
         // [T-android-backup-run-controller] The run writes history from the
         // controller, which outlives this screen; re-read on every write so a
         // screen opened mid-run shows the live record and its log.
         viewModelScope.launch {
-            runner.historyVersion.collect { _historyRecords.value = history.records() }
+            runner.historyVersion.collect { refreshHistory() }
         }
     }
 
@@ -288,7 +312,7 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
      * every destination succeeded.
      */
     suspend fun removeHistoryRecordWithFiles(id: String): DeleteWithFilesResult {
-        val record = history.records().firstOrNull { it.id == id }
+        val record = withContext(Dispatchers.IO) { history.records().firstOrNull { it.id == id } }
         val name = record?.packageName
         if (record == null || name.isNullOrEmpty()) {
             // Nothing nameable to delete remotely — dropping the record is the
@@ -367,7 +391,7 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
         return DeleteWithFilesResult.Success(destinations = targets.size)
     }
 
-    fun removeHistoryRecord(id: String) {
+    suspend fun removeHistoryRecord(id: String) = withContext(Dispatchers.IO) {
         history.remove(id)
         _historyRecords.value = history.records()
     }

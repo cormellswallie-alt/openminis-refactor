@@ -49,6 +49,38 @@ class LocalFolderDelivery(private val context: Context) {
     ) {
         if (!packageFile.exists()) throw DeliveryException("Couldn't read the backup file.")
 
+        val total = packageFile.length()
+        writePackage(packageFile.name, treeUri, isCancelled) { out ->
+            packageFile.inputStream().use { input ->
+                val buf = ByteArray(256 * 1024)
+                var lastPercent = -1L
+                var sent = 0L
+                while (true) {
+                    if (isCancelled()) throw DeliveryException("Delivery stopped.")
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    out.write(buf, 0, read)
+                    sent += read
+                    val percent = if (total > 0) sent * 100L / total else 100L
+                    if (percent != lastPercent) {
+                        lastPercent = percent
+                        onProgress?.invoke(sent, total)
+                    }
+                }
+                if (sent != total) throw DeliveryException("Incomplete backup copy")
+                // The provider buffers; without this the rename below can
+                // promote a file whose tail is still in flight, producing a
+                // `.minisbak` that fails to unzip.
+                out.flush()
+            }
+        }
+    }
+
+    /** Stream into a private scratch document and publish only after ZIP close. */
+    internal fun writePackage(
+        name: String, treeUri: String, isCancelled: () -> Boolean,
+        write: (java.io.OutputStream) -> Unit,
+    ): Long {
         val tree = runCatching { Uri.parse(treeUri) }.getOrNull()
             ?: throw DeliveryException("That folder is no longer available.")
         // The tree URI addresses the tree; writes need the DOCUMENT uri for
@@ -60,7 +92,6 @@ class LocalFolderDelivery(private val context: Context) {
             )
         }.getOrNull() ?: throw DeliveryException("That folder is no longer available.")
 
-        val name = packageFile.name
         val partialName = "$name.$PARTIAL_SUFFIX"
 
         // Re-delivering the same backup id, or retrying after a failure, must
@@ -80,29 +111,34 @@ class LocalFolderDelivery(private val context: Context) {
             "Couldn't create a file in that folder — it may have been moved or removed.",
         )
 
-        val total = packageFile.length()
+        var total = 0L
         try {
             context.contentResolver.openOutputStream(partial, "w")?.use { out ->
-                packageFile.inputStream().use { input ->
-                    val buf = ByteArray(DEFAULT_BUFFER_SIZE)
-                    var sent = 0L
-                    while (true) {
-                        if (isCancelled()) throw DeliveryException("Delivery stopped.")
-                        val read = input.read(buf)
-                        if (read <= 0) break
-                        out.write(buf, 0, read)
-                        sent += read
-                        onProgress?.invoke(sent, total)
+                val counting = object : java.io.OutputStream() {
+                    override fun write(b: Int) { out.write(b); total++ }
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        out.write(b, off, len)
+                        total += len
                     }
-                    // The provider buffers; without this the rename below can
-                    // promote a file whose tail is still in flight, producing a
-                    // `.minisbak` that fails to unzip.
-                    out.flush()
+                    override fun flush() = out.flush()
                 }
+                write(counting)
+                counting.flush()
             } ?: throw DeliveryException("Couldn't open that folder for writing.")
+            if (isCancelled()) throw kotlinx.coroutines.CancellationException("Delivery stopped.")
+            val size = runCatching {
+                val column = DocumentsContract.Document.COLUMN_SIZE
+                context.contentResolver.query(partial, arrayOf(column), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+                }
+            }.getOrNull()
+            if (total == 0L || (size != null && size >= 0 && size != total)) {
+                throw DeliveryException("Backup size mismatch: expected $total, got $size.")
+            }
         } catch (e: Exception) {
             // Leave nothing half-written behind under any name.
             runCatching { DocumentsContract.deleteDocument(context.contentResolver, partial) }
+            if (e is kotlinx.coroutines.CancellationException) throw e
             throw if (e is DeliveryException) e
             else DeliveryException(e.message ?: "Couldn't write to that folder.")
         }
@@ -119,7 +155,8 @@ class LocalFolderDelivery(private val context: Context) {
             throw DeliveryException("Couldn't finish writing to that folder.")
         }
 
-        AppLogger.info(TAG, "[LocalDest] wrote $name ($total bytes) to $treeUri")
+        AppLogger.info(TAG, "[LocalDest] wrote $name ($total bytes)")
+        return total
     }
 
     /**

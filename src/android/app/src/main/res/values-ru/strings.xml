@@ -1238,6 +1238,11 @@
     <string name="backup_section_include">Содержимое</string>
     <string name="backup_include_footer">Выберите, что войдёт в эту резервную копию.</string>
     <string name="backup_category_chats">Чаты</string>
+    <string name="backup_choose_chats">Выбрать чаты для резервной копии</string>
+    <string name="backup_all_chats">Все чаты</string>
+    <string name="backup_selected_chats">Выбрано чатов · %1$d</string>
+    <string name="backup_chat_scope_hint">Выберите один или несколько чатов, чтобы сохранить сообщения, чаты субагентов и файлы в пределах ограничения размера. Общие файлы и другие категории включаются отдельно.</string>
+    <string name="backup_chats_unavailable">Некоторые чаты недоступны. Проверьте выбор и повторите попытку.</string>
     <string name="backup_category_shared_files">Общие файлы</string>
     <string name="backup_category_skills">Навыки</string>
     <string name="backup_category_memory">Память и Soul</string>
@@ -1249,9 +1254,9 @@
     <string name="backup_max_file_no_files">Не сохранять файлы</string>
     <string name="backup_max_file_unlimited">Без ограничения</string>
     <string name="backup_max_file_mb">%1$d МБ</string>
-    <string name="backup_file_footer_no_files">«Чаты» включают все файлы каждой беседы, а не только сообщения. Содержимое файлов не сохраняется — копия перечисляет, какие файлы существовали, но восстановление их не вернёт.</string>
-    <string name="backup_file_footer_limited">«Чаты» включают все файлы каждой беседы, а не только сообщения. Файлы больше %1$d МБ перечисляются в копии, но не включаются в неё.</string>
-    <string name="backup_file_footer_unlimited">«Чаты» включают все файлы каждой беседы, а не только сообщения.</string>
+    <string name="backup_file_footer_no_files">Содержимое файлов не сохраняется — копия перечисляет, какие файлы существовали, но восстановление их не вернёт.</string>
+    <string name="backup_file_footer_limited">Файлы больше %1$d МБ перечисляются в копии, но не включаются в неё.</string>
+    <string name="backup_file_footer_unlimited">В копию входят сообщения и файлы выбранных чатов и их субагентов.</string>
     <string name="backup_section_encryption">Шифрование</string>
     <string name="backup_device_name">Имя устройства</string>
     <string name="backup_device_name_footer">Используется для обозначения этого устройства в именах файлов копий. Оставьте пустым, чтобы использовать «%1$s».</string>

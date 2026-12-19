@@ -2,6 +2,7 @@ package com.openminis.app.backup
 
 import com.openminis.app.logging.AppLogger
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Walks a directory tree into the package: content into the blob store,
@@ -31,6 +32,8 @@ class BackupFileTreeExporter(
      * failure this feature exists to prevent.
      */
     private val snapshotAtMillis: Long = Long.MAX_VALUE,
+    /** During a partial backup, even a shared tree must not link into an excluded chat. */
+    private val restrictToRoots: Boolean = false,
     /**
      * [T-android-backup-webdav-deadline] Stop. Polled every
      * [CANCEL_CHECK_EVERY] entries: a file boundary is a safe place to stop
@@ -69,9 +72,15 @@ class BackupFileTreeExporter(
         val result = Result()
         if (!root.exists() || !root.isDirectory) return result
 
+        // Check the root itself before canonicalization, then prune linked directories
+        // before descent. The package has no symlink record type.
+        if (restrictToRoots && Files.isSymbolicLink(root.toPath())) return result
         val base = root.canonicalFile
+        val walk = base.walkTopDown().onEnter {
+            it == base || (!Files.isSymbolicLink(it.toPath()) && (it.parentFile != base || it.name != BACKUPS_DIR_NAME))
+        }
         var scanned = 0
-        for (entry in base.walkTopDown()) {
+        for (entry in walk) {
             if (++scanned % CANCEL_CHECK_EVERY == 0 && isCancelled()) {
                 throw kotlinx.coroutines.CancellationException("Backup stopped")
             }
@@ -89,13 +98,14 @@ class BackupFileTreeExporter(
             if (entry.isDirectory) {
                 // Empty directories would otherwise vanish, since nothing
                 // references them.
-                if (entry.listFiles()?.isEmpty() == true) {
+                if (entry.list()?.isEmpty() == true) {
                     fileIndex.write(BackupFileIndexEntry.directory(logicalPath, category))
                     result.directories += 1
                 }
                 continue
             }
             if (!entry.isFile) continue // sockets, fifos, dangling symlinks
+            if (Files.isSymbolicLink(entry.toPath())) continue
 
             // Snapshot cut-off. `> 0` guards against a filesystem reporting 0
             // for an unknown mtime, which must not read as "ancient".
@@ -105,7 +115,7 @@ class BackupFileTreeExporter(
                 continue
             }
 
-            when (val outcome = addFile(entry, logicalPath, sessionId, category, result)) {
+            when (val outcome = addFile(entry, logicalPath, sessionId)) {
                 is BackupBlobStore.Outcome.Stored -> {
                     fileIndex.write(
                         BackupFileIndexEntry.file(logicalPath, outcome.size, outcome.sha256, category)
@@ -146,14 +156,13 @@ class BackupFileTreeExporter(
         file: File,
         logicalPath: String,
         sessionId: String?,
-        category: BackupCategory,
-        result: Result,
     ): BackupBlobStore.Outcome? = try {
         blobStore.addFile(file, logicalPath, sessionId)
-    } catch (e: Exception) {
+    } catch (e: java.io.IOException) {
         // One bad file must not sink an entire backup — the tombstone above
         // keeps the gap visible.
         AppLogger.error(TAG, "[Backup] unreadable file $logicalPath: ${e.message}")
+        blobStore.recordUnreadable(logicalPath, file.length())
         null
     }
 

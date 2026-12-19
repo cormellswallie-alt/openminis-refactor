@@ -1238,6 +1238,11 @@
     <string name="backup_section_include">Zawartość</string>
     <string name="backup_include_footer">Wybierz, co ma zawierać ta kopia zapasowa.</string>
     <string name="backup_category_chats">Czaty</string>
+    <string name="backup_choose_chats">Wybierz czaty do kopii zapasowej</string>
+    <string name="backup_all_chats">Wszystkie czaty</string>
+    <string name="backup_selected_chats">Wybrane czaty · %1$d</string>
+    <string name="backup_chat_scope_hint">Wybierz co najmniej jeden czat, aby uwzględnić wiadomości, czaty podagentów i pliki w limicie rozmiaru. Pliki udostępnione i inne kategorie mają osobne przełączniki.</string>
+    <string name="backup_chats_unavailable">Niektóre czaty są niedostępne. Sprawdź wybór i spróbuj ponownie.</string>
     <string name="backup_category_shared_files">Pliki współdzielone</string>
     <string name="backup_category_skills">Umiejętności</string>
     <string name="backup_category_memory">Pamięć i Soul</string>
@@ -1249,9 +1254,9 @@
     <string name="backup_max_file_no_files">Nie twórz kopii plików</string>
     <string name="backup_max_file_unlimited">Bez ograniczeń</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">Czaty obejmują wszystkie pliki każdej rozmowy, nie tylko wiadomości. Zawartość plików nie jest kopiowana — kopia zapisuje jedynie, które pliki istniały, a przywracanie ich nie odtworzy.</string>
-    <string name="backup_file_footer_limited">Czaty obejmują wszystkie pliki każdej rozmowy, nie tylko wiadomości. Pliki większe niż %1$d MB są wymienione w kopii, ale nie są w niej zawarte.</string>
-    <string name="backup_file_footer_unlimited">Czaty obejmują wszystkie pliki każdej rozmowy, nie tylko wiadomości.</string>
+    <string name="backup_file_footer_no_files">Zawartość plików nie jest kopiowana — kopia zapisuje jedynie, które pliki istniały, a przywracanie ich nie odtworzy.</string>
+    <string name="backup_file_footer_limited">Pliki większe niż %1$d MB są wymienione w kopii, ale nie są w niej zawarte.</string>
+    <string name="backup_file_footer_unlimited">Kopia obejmuje wiadomości i pliki wybranych czatów oraz ich podagentów.</string>
     <string name="backup_section_encryption">Szyfrowanie</string>
     <string name="backup_device_name">Nazwa urządzenia</string>
     <string name="backup_device_name_footer">Służy do rozpoznania tego urządzenia w nazwach plików kopii. Pozostaw puste, aby użyć „%1$s”.</string>

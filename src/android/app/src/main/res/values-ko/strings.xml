@@ -1234,6 +1234,11 @@
     <string name="backup_section_include">포함할 내용</string>
     <string name="backup_include_footer">이 백업에 포함할 내용을 선택하세요.</string>
     <string name="backup_category_chats">채팅</string>
+    <string name="backup_choose_chats">백업할 채팅 선택</string>
+    <string name="backup_all_chats">모든 채팅</string>
+    <string name="backup_selected_chats">선택한 채팅 %1$d개</string>
+    <string name="backup_chat_scope_hint">채팅을 하나 이상 선택하면 메시지, 하위 에이전트 채팅 및 크기 제한 이내의 파일이 포함됩니다. 공유 파일 등 다른 항목은 각각의 스위치로 설정합니다.</string>
+    <string name="backup_chats_unavailable">일부 채팅을 사용할 수 없습니다. 선택 항목을 확인한 후 다시 시도하세요.</string>
     <string name="backup_category_shared_files">공유 파일</string>
     <string name="backup_category_skills">스킬</string>
     <string name="backup_category_memory">메모리 및 Soul</string>
@@ -1245,9 +1250,9 @@
     <string name="backup_max_file_no_files">파일은 백업하지 않음</string>
     <string name="backup_max_file_unlimited">무제한</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">「채팅」에는 메시지뿐 아니라 각 대화의 모든 파일이 포함됩니다. 현재 파일 내용은 백업되지 않으며, 어떤 파일이 있었는지만 기록되고 복원해도 파일 자체는 돌아오지 않습니다.</string>
-    <string name="backup_file_footer_limited">「채팅」에는 메시지뿐 아니라 각 대화의 모든 파일이 포함됩니다. %1$d MB를 넘는 파일은 목록에만 남고 백업에는 포함되지 않습니다.</string>
-    <string name="backup_file_footer_unlimited">「채팅」에는 메시지뿐 아니라 각 대화의 모든 파일이 포함됩니다.</string>
+    <string name="backup_file_footer_no_files">현재 파일 내용은 백업되지 않으며, 어떤 파일이 있었는지만 기록되고 복원해도 파일 자체는 돌아오지 않습니다.</string>
+    <string name="backup_file_footer_limited">%1$d MB를 넘는 파일은 목록에만 남고 백업에는 포함되지 않습니다.</string>
+    <string name="backup_file_footer_unlimited">선택한 채팅과 해당 하위 에이전트 채팅의 메시지 및 파일이 백업됩니다.</string>
     <string name="backup_section_encryption">암호화</string>
     <string name="backup_device_name">기기 이름</string>
     <string name="backup_device_name_footer">백업 파일 이름에서 이 기기를 식별하는 데 사용됩니다. 비워 두면 \"%1$s\"을(를) 사용합니다.</string>

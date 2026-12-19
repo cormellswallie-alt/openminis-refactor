@@ -3,6 +3,13 @@ package com.openminis.app.backup
 import android.content.Context
 import com.openminis.app.logging.AppLogger
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.encoding.CompositeDecoder
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.encoding.decodeStructure
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -98,6 +105,7 @@ class BackupHistory private constructor(private val context: Context) {
         val skippedEntries: List<SkippedEntry> = emptyList(),
         val packageName: String? = null,
         val destinations: List<DestinationOutcome> = emptyList(),
+        @Serializable(with = HistoryLogSerializer::class)
         val log: List<LogEntry> = emptyList(),
         val errorMessage: String? = null,
     ) {
@@ -115,25 +123,36 @@ class BackupHistory private constructor(private val context: Context) {
     @Volatile
     private var cache: List<Record>? = null
 
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     /** Newest first. Expired records are dropped (and rewritten) on first read. */
     @Synchronized
     fun records(): List<Record> {
         cache?.let { return it }
-        val loaded = runCatching {
-            storeFile.takeIf { it.exists() }?.readText()
-                ?.let { JSON.decodeFromString(RECORD_LIST, it) }
-        }.getOrNull() ?: emptyList()
+        val loaded = try {
+            storeFile.takeIf { it.exists() }?.inputStream()?.buffered()?.use {
+                JSON.decodeFromStream(RECORD_LIST, it)
+            }
+        } catch (error: Exception) {
+            AppLogger.error(TAG, "Could not read backup history: ${error.message}")
+            return emptyList()
+        } ?: emptyList()
         val cutoff = System.currentTimeMillis() - RETENTION_MS
         val kept = loaded.filter { it.startedAt >= cutoff }.sortedByDescending { it.startedAt }
-        if (kept.size != loaded.size) persist(kept)
+        if (kept.size != loaded.size || storeFile.length() > 1024 * 1024) persist(kept)
         cache = kept
         return kept
     }
 
     @Synchronized
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     private fun persist(list: List<Record>) {
         cache = list
-        runCatching { storeFile.writeText(JSON.encodeToString(RECORD_LIST, list)) }
+        runCatching {
+            val file = storeFile
+            val tmp = File(file.parentFile, "records.json.tmp")
+            tmp.outputStream().buffered().use { JSON.encodeToStream(RECORD_LIST, list, it) }
+            if (!tmp.renameTo(file)) throw java.io.IOException("Cannot replace backup history")
+        }
             .onFailure { AppLogger.error(TAG, "[Backup] history write failed: ${it.message}") }
     }
 
@@ -207,4 +226,36 @@ class BackupHistory private constructor(private val context: Context) {
                     .also { it.reconcileInterrupted(); instance = it }
             }
     }
+}
+
+/** Older releases saved a progress message per 8 KiB. Decode one row at a time,
+ * coalescing runs before they reach the history cache or Compose. */
+internal object HistoryLogSerializer : KSerializer<List<BackupHistory.LogEntry>> {
+    const val LIMIT = 64
+    private val entry = BackupHistory.LogEntry.serializer()
+    private val list = ListSerializer(entry)
+    override val descriptor = list.descriptor
+
+    fun append(rows: MutableList<BackupHistory.LogEntry>, row: BackupHistory.LogEntry) {
+        val last = rows.lastOrNull()
+        if (last != null && !last.isProblem && !row.isProblem &&
+            (last.message == row.message || (last.message.endsWith('%') && row.message.endsWith('%') &&
+                last.message.substringBeforeLast(' ') == row.message.substringBeforeLast(' ')))
+        ) rows.removeAt(rows.lastIndex)
+        if (rows.size >= LIMIT) rows.removeAt(0)
+        rows.add(row)
+    }
+
+    override fun deserialize(decoder: Decoder): List<BackupHistory.LogEntry> = decoder.decodeStructure(descriptor) {
+        val rows = mutableListOf<BackupHistory.LogEntry>()
+        while (true) {
+            val index = decodeElementIndex(descriptor)
+            if (index == CompositeDecoder.DECODE_DONE) break
+            append(rows, decodeSerializableElement(descriptor, index, entry))
+        }
+        rows
+    }
+
+    override fun serialize(encoder: Encoder, value: List<BackupHistory.LogEntry>) =
+        list.serialize(encoder, value.takeLast(LIMIT))
 }

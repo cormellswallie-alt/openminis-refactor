@@ -15,6 +15,11 @@ import androidx.navigation.compose.dialog
 import androidx.navigation.navArgument
 import com.openminis.app.R
 import com.openminis.app.backup.BackupHistory
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.openminis.app.backup.remote.RcloneRemoteStore
 import com.openminis.app.data.MountedFoldersStore
 import com.openminis.app.data.repository.ChatRepository
@@ -69,18 +74,21 @@ internal fun NavGraphBuilder.addBackupAndStorageRoutes(
     ) { entry ->
         val id = entry.arguments?.getString("recordId").orEmpty()
         val ctx = LocalContext.current
-        val history = remember { BackupHistory.get(ctx) }
-        val record = remember(id) { history.records().firstOrNull { it.id == id } }
-        if (record == null) {
-            LaunchedEffect(Unit) { navController.safePopBackStack() }
-        } else {
-            val vm: BackupViewModel = viewModel()
+        val vm: BackupViewModel = viewModel()
+        val scope = rememberCoroutineScope()
+        val record = produceState<BackupHistory.Record?>(null, id) {
+            value = withContext(Dispatchers.IO) { BackupHistory.get(ctx).records().firstOrNull { it.id == id } }
+            if (value == null) navController.safePopBackStack()
+        }.value
+        if (record != null) {
             BackupHistoryDetailScreen(
                 record = record,
                 onBack = { navController.safePopBackStack() },
                 onRemove = {
-                    history.remove(id)
-                    navController.safePopBackStack()
+                    scope.launch {
+                        vm.removeHistoryRecord(id)
+                        navController.safePopBackStack()
+                    }
                 },
                 onRemoveWithFiles = { vm.removeHistoryRecordWithFiles(id) },
                 onRemoved = { navController.safePopBackStack() },

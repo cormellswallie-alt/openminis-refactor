@@ -1234,6 +1234,11 @@
     <string name="backup_section_include">Contenu</string>
     <string name="backup_include_footer">Choisissez ce que contient cette sauvegarde.</string>
     <string name="backup_category_chats">Chats</string>
+    <string name="backup_choose_chats">Choisir les chats à sauvegarder</string>
+    <string name="backup_all_chats">Tous les chats</string>
+    <string name="backup_selected_chats">Chats sélectionnés · %1$d</string>
+    <string name="backup_chat_scope_hint">Choisissez un ou plusieurs chats pour inclure leurs messages, les chats des sous-agents et les fichiers respectant la taille limite. Les fichiers partagés et les autres catégories ont leurs propres réglages.</string>
+    <string name="backup_chats_unavailable">Certains chats sont indisponibles. Vérifiez votre sélection et réessayez.</string>
     <string name="backup_category_shared_files">Fichiers partagés</string>
     <string name="backup_category_skills">Compétences</string>
     <string name="backup_category_memory">Mémoire et Soul</string>
@@ -1245,9 +1250,9 @@
     <string name="backup_max_file_no_files">Ne pas sauvegarder les fichiers</string>
     <string name="backup_max_file_unlimited">Illimitée</string>
     <string name="backup_max_file_mb">%1$d Mo</string>
-    <string name="backup_file_footer_no_files">« Chats » inclut tous les fichiers de chaque conversation, pas seulement les messages. Le contenu des fichiers n\'est pas sauvegardé — la sauvegarde indique quels fichiers existaient, mais la restauration ne les rétablira pas.</string>
-    <string name="backup_file_footer_limited">« Chats » inclut tous les fichiers de chaque conversation, pas seulement les messages. Les fichiers de plus de %1$d Mo sont répertoriés dans la sauvegarde, mais ne sont pas inclus.</string>
-    <string name="backup_file_footer_unlimited">« Chats » inclut tous les fichiers de chaque conversation, pas seulement les messages.</string>
+    <string name="backup_file_footer_no_files">Le contenu des fichiers n\'est pas sauvegardé — la sauvegarde indique quels fichiers existaient, mais la restauration ne les rétablira pas.</string>
+    <string name="backup_file_footer_limited">Les fichiers de plus de %1$d Mo sont répertoriés dans la sauvegarde, mais ne sont pas inclus.</string>
+    <string name="backup_file_footer_unlimited">La sauvegarde inclut les messages et les fichiers des chats choisis et de leurs sous-agents.</string>
     <string name="backup_section_encryption">Chiffrement</string>
     <string name="backup_device_name">Nom de l\'appareil</string>
     <string name="backup_device_name_footer">Identifie cet appareil dans les noms de fichiers de sauvegarde. Laissez vide pour utiliser « %1$s ».</string>

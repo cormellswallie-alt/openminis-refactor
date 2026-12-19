@@ -1364,6 +1364,11 @@
     <string name="backup_section_include">Uključi</string>
     <string name="backup_include_footer">Odaberite što ova sigurnosna kopija sadrži.</string>
     <string name="backup_category_chats">Razgovori</string>
+    <string name="backup_choose_chats">Odaberi razgovore za sigurnosnu kopiju</string>
+    <string name="backup_all_chats">Svi razgovori</string>
+    <string name="backup_selected_chats">Odabrani razgovori · %1$d</string>
+    <string name="backup_chat_scope_hint">Odaberi jedan ili više razgovora za uključivanje poruka, razgovora podagenata i datoteka unutar ograničenja veličine. Dijeljene datoteke i ostale kategorije imaju zasebne prekidače.</string>
+    <string name="backup_chats_unavailable">Neki razgovori nisu dostupni. Provjeri odabir i pokušaj ponovno.</string>
     <string name="backup_category_shared_files">Dijeljene datoteke</string>
     <string name="backup_category_skills">Vještine</string>
     <string name="backup_category_memory">Memorija &amp; Soul</string>
@@ -1376,9 +1381,9 @@
     <string name="backup_max_file_no_files">Ne izrađuj kopiju datoteka</string>
     <string name="backup_max_file_unlimited">Neograničeno</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">Razgovori uključuju svaku datoteku u pojedinom razgovoru, ne samo poruke. Sadržaj datoteka ne sprema se — kopija navodi koje su datoteke postojale, ali ih vraćanje neće obnoviti.</string>
-    <string name="backup_file_footer_limited">Razgovori uključuju svaku datoteku u pojedinom razgovoru, ne samo poruke. Datoteke veće od %1$d MB navedene su u kopiji, ali nisu uključene.</string>
-    <string name="backup_file_footer_unlimited">Razgovori uključuju svaku datoteku u pojedinom razgovoru, ne samo poruke.</string>
+    <string name="backup_file_footer_no_files">Sadržaj datoteka ne sprema se — kopija navodi koje su datoteke postojale, ali ih vraćanje neće obnoviti.</string>
+    <string name="backup_file_footer_limited">Datoteke veće od %1$d MB navedene su u kopiji, ali nisu uključene.</string>
+    <string name="backup_file_footer_unlimited">Sigurnosna kopija uključuje poruke i datoteke odabranih razgovora i njihovih podagenata.</string>
     <!-- Encryption -->
     <string name="backup_section_encryption">Šifriranje</string>
     <string name="backup_device_name">Naziv uređaja</string>

@@ -1,6 +1,7 @@
 package com.openminis.app.backup
 
 import com.openminis.app.logging.AppLogger
+import com.openminis.app.backup.BackupBlobStore.Companion.toHex
 import java.io.File
 import java.io.InputStream
 import java.util.zip.CRC32
@@ -11,43 +12,11 @@ import java.util.zip.ZipOutputStream
 /**
  * ZIP packaging for `.minisbak`, on both sides of the wire.
  *
- * ## Why STORED and not DEFLATE
- *
- * iOS reads packages with a hand-rolled parser
- * (`BackupZipExtractor.swift` / `BackupPackageReader.swift`) that streams
- * STORED entries in 4MB chunks but must inflate a DEFLATE entry **as a unit**,
- * into memory. A backup's largest members are already-compressed blobs
- * (media, zips) that deflate would barely shrink, so compressing them buys
- * almost nothing and hands the iOS importer a multi-hundred-MB allocation on a
- * device with a documented jetsam history. Everything is therefore written
- * STORED, which is also what `NSFileCoordinator(.forUploading)` produces on
- * the iOS side — one archive shape for both writers.
- *
- * STORED via [ZipOutputStream] requires size and CRC up front, which means one
- * hashing pass over each member before it is written. That pass is streaming,
- * so peak memory stays at the copy buffer regardless of member size.
- *
- * ZIP64 must NEVER be emitted, and that constraint is sharper than it looks.
- * iOS's reader takes the entry count from the classic EOCD's 16-bit field and
- * loops exactly that many times. In a ZIP64 archive that field is saturated to
- * 0xFFFF, so iOS does not fail — it extracts 65 535 members, skips the rest,
- * and reports success. Silent data loss on restore, which is the one outcome a
- * backup must never produce. `ZipOutputStream` switches to ZIP64 on its own
- * once any of three limits is crossed, so all three are checked up front:
- * per-member size, total archive size, and entry count.
+ * Both current readers support ZIP64. Large entries stay STORED so that
+ * extraction remains streaming even for a single multi-gigabyte file.
  */
 object BackupZip {
-
     private const val TAG = "Backup"
-
-    /** Classic-ZIP ceiling for a member's size and for the archive's total. */
-    private const val MAX_MEMBER_BYTES = 0xFFFFFFFFL - 1
-
-    /**
-     * Classic EOCD stores the entry count in 16 bits. One more than this and
-     * ZipOutputStream emits a ZIP64 record that iOS silently under-reads.
-     */
-    private const val MAX_ENTRIES = 65_535
 
     /**
      * [T-android-restore-gc-storm] Shared copy-buffer size. 256KB stays under
@@ -105,56 +74,49 @@ object BackupZip {
 
     // MARK: - Writing
 
-    /**
-     * Archive every file under [staging] into [destination], STORED, with
-     * package-relative entry names.
-     *
-     * Entry order follows a directory walk; the manifest is written last by
-     * the exporter, so it lands near the end of the archive exactly as it does
-     * on iOS (which is why a duplicate copy exists for rescue).
-     */
-    fun archive(staging: File, destination: File) {
+    fun archive(staging: File, destination: File) = archive(staging, destination, emptyMap())
+
+    /** Sources are immutable descriptors, never paths from the package index. */
+    internal fun archive(
+        staging: File,
+        destination: File,
+        sources: Map<String, BackupBlobStore.Source>,
+        checkActive: () -> Unit = {},
+        consumeStaging: Boolean = false,
+    ) {
+        destination.outputStream().use { archiveTo(staging, it, sources, checkActive, consumeStaging) }
+    }
+
+    internal fun archiveTo(
+        staging: File,
+        output: java.io.OutputStream,
+        sources: Map<String, BackupBlobStore.Source>,
+        checkActive: () -> Unit,
+        consumeStaging: Boolean,
+        onPercent: ((Int) -> Unit)? = null,
+    ) {
         val base = staging.canonicalFile
-        val members = base.walkTopDown()
-            .filter { it.isFile }
-            .sortedBy { it.relativeTo(base).invariantPath() }
-            .toList()
-
-        // Refuse before writing anything, rather than discovering it at the
-        // end: ZipOutputStream would quietly promote the archive to ZIP64, and
-        // the resulting package looks perfectly valid right up until iOS reads
-        // 65 535 of its members and calls the restore a success.
-        if (members.size > MAX_ENTRIES) {
-            throw ZipException(
-                "Package would hold ${members.size} files, beyond the ${MAX_ENTRIES}-entry " +
-                    "limit of the cross-platform ZIP format."
-            )
+        val buf = ByteArray(COPY_BUFFER_BYTES)
+        val total = sources.values.sumOf { it.size }
+        var sent = 0L
+        var previous = -1
+        val tick: (Int) -> Unit = { n ->
+            sent += n
+            val percent = if (total == 0L) 100 else (sent * 100 / total).toInt()
+            if (percent != previous) { previous = percent; onPercent?.invoke(percent) }
         }
-        val totalBytes = members.sumOf { it.length() }
-        if (totalBytes > MAX_MEMBER_BYTES) {
-            throw ZipException(
-                "Package would be $totalBytes bytes, beyond the 4GB limit of the " +
-                    "cross-platform ZIP format."
-            )
-        }
-
-        ZipOutputStream(destination.outputStream().buffered()).use { zos ->
-            // Per-entry method; see [shouldStore]. The stream-level default
-            // stays STORED so an entry that does not set one explicitly keeps
-            // the old behaviour.
-            zos.setMethod(ZipOutputStream.STORED)
-            // [T-android-restore-gc-storm] ONE copy buffer for the whole
-            // archive. Allocating per member (as `copyTo(…, 4MB)` does — a
-            // fresh buffer every call) put every allocation in the Large
-            // Object Space, and a package with thousands of blobs churned
-            // gigabytes of cumulative LOS. The GC log showed it plainly:
-            // every collection was "N (N×4MB) LOS objects" with almost
-            // nothing actually freed, and allocator threads stalling in
-            // "Waiting for a blocking GC Alloc" often enough to jank the
-            // main thread into an ANR kill on a Pixel 6.
-            val buf = ByteArray(COPY_BUFFER_BYTES)
-            members.forEach { file ->
-                writeEntry(zos, file.relativeTo(base).invariantPath(), file, buf)
+        ZipOutputStream(output.buffered(COPY_BUFFER_BYTES)).use { zos ->
+            zos.setLevel(java.util.zip.Deflater.BEST_SPEED)
+            for (file in base.walkTopDown().onFail { _, error -> throw error }) {
+                if (!file.isFile) continue
+                checkActive()
+                val name = file.relativeTo(base).invariantPath()
+                writeEntry(zos, name, file, buf, null, checkActive)
+                if (consumeStaging) file.delete()
+            }
+            for ((name, source) in sources) {
+                checkActive()
+                writeEntry(zos, name, source.file, buf, source, checkActive, tick)
             }
         }
     }
@@ -178,13 +140,11 @@ object BackupZip {
      * One writer stored everything, the other deflated everything; both now
      * decide from content.
      */
-    private fun writeEntry(zos: ZipOutputStream, name: String, file: File, buf: ByteArray) {
-        val size = file.length()
-        if (size > MAX_MEMBER_BYTES) {
-            throw ZipException(
-                "Package member '$name' is ${size} bytes, beyond the 4GB classic-ZIP limit."
-            )
-        }
+    private fun writeEntry(
+        zos: ZipOutputStream, name: String, file: File, buf: ByteArray,
+        source: BackupBlobStore.Source?, checkActive: () -> Unit, tick: ((Int) -> Unit)? = null,
+    ) {
+        val size = source?.size ?: file.length()
         // A DEFLATE entry forces the iOS reader to inflate the WHOLE member
         // into one allocation (`compression_decode_buffer`,
         // BackupZipExtractor.swift:364) — an app with a jetsam history cannot
@@ -192,9 +152,32 @@ object BackupZip {
         // content does: anything large is stored no matter how well it would
         // compress. The members that motivated this change are the jsonl
         // families, which are megabytes, not hundreds of them.
-        val deflatable = size <= MAX_DEFLATE_BYTES && !shouldStore(file, buf)
-        if (deflatable) writeDeflatedEntry(zos, name, file, buf)
-        else writeStoredEntry(zos, name, file, size, buf)
+        val deflatable = size <= MAX_DEFLATE_BYTES && !name.endsWith(".enc") && !shouldStore(file, buf)
+        val entry = ZipEntry(name).apply { time = file.lastModified() }
+        if (deflatable) {
+            entry.method = ZipEntry.DEFLATED
+        } else {
+            entry.method = ZipEntry.STORED
+            entry.size = size
+            entry.compressedSize = size
+            entry.crc = source?.crc ?: checksum(file, buf, checkActive)
+        }
+        zos.putNextEntry(entry)
+        val hash = source?.let { java.security.MessageDigest.getInstance("SHA-256") }
+        file.inputStream().use { input ->
+            while (true) {
+                checkActive()
+                val n = input.read(buf)
+                if (n < 0) break
+                hash?.update(buf, 0, n)
+                zos.write(buf, 0, n)
+                tick?.invoke(n)
+            }
+        }
+        if (hash != null && hash.digest().toHex() != name.substringAfterLast('/')) {
+            throw ZipException("File changed during backup: ${file.name}")
+        }
+        zos.closeEntry()
     }
 
     /**
@@ -237,7 +220,7 @@ object BackupZip {
         // Deflate the sample and see whether it was worth it. Under a 5% gain
         // the pass does not pay for itself — here, or on the restore that has
         // to undo it.
-        val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)
+        val deflater = java.util.zip.Deflater(java.util.zip.Deflater.BEST_SPEED, true)
         try {
             deflater.setInput(head)
             deflater.finish()
@@ -256,55 +239,17 @@ object BackupZip {
         }
     }
 
-    private fun writeStoredEntry(
-        zos: ZipOutputStream,
-        name: String,
-        file: File,
-        size: Long,
-        buf: ByteArray,
-    ) {
-        // STORED demands size and CRC up front, which is why this path reads
-        // the member twice. DEFLATED does not, so it reads once.
+    private fun checksum(file: File, buf: ByteArray, checkActive: () -> Unit): Long {
         val crc = CRC32()
-        file.inputStream().buffered().use { input ->
+        file.inputStream().use { input ->
             while (true) {
+                checkActive()
                 val n = input.read(buf)
                 if (n < 0) break
                 crc.update(buf, 0, n)
             }
         }
-        val entry = ZipEntry(name).apply {
-            method = ZipEntry.STORED
-            this.size = size
-            compressedSize = size
-            this.crc = crc.value
-            time = file.lastModified()
-        }
-        zos.putNextEntry(entry)
-        file.inputStream().buffered().use { input ->
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                zos.write(buf, 0, n)
-            }
-        }
-        zos.closeEntry()
-    }
-
-    private fun writeDeflatedEntry(zos: ZipOutputStream, name: String, file: File, buf: ByteArray) {
-        val entry = ZipEntry(name).apply {
-            method = ZipEntry.DEFLATED
-            time = file.lastModified()
-        }
-        zos.putNextEntry(entry)
-        file.inputStream().buffered().use { input ->
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                zos.write(buf, 0, n)
-            }
-        }
-        zos.closeEntry()
+        return crc.value
     }
 
     // MARK: - Reading

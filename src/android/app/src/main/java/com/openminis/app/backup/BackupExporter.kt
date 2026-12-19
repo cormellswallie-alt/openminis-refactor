@@ -7,8 +7,11 @@ import com.openminis.app.data.db.CompactMarkerEntity
 import com.openminis.app.data.db.FolderEntity
 import com.openminis.app.data.db.MessageEntity
 import com.openminis.app.logging.AppLogger
+import com.openminis.app.backup.remote.LocalFolderDelivery
+import com.openminis.app.backup.remote.RcloneRemoteStore
 import com.openminis.app.util.formatUtcTimestamp
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -21,10 +24,8 @@ import java.util.UUID
  * Builds a `.minisbak` package on Android (docs/backup-restore-design.md §2,
  * §9 stage 4), mirroring `src/ios/Agent/Backup/BackupExporter.swift`.
  *
- * Shape: stage everything into a scratch directory, then zip that directory
- * once. Staging rather than streaming straight into an archive means a failure
- * part-way leaves no half-written package at the destination — the same
- * approach ChatExporter already uses here, and BackupExporter uses on iOS.
+ * Stage metadata, then stream indexed files into a private partial package.
+ * Publish only once the archive and all content checks have completed.
  *
  * Record field names are the cross-platform contract. iOS writes its Swift
  * models with the synthesized Codable encoder, so they are camelCase with
@@ -59,6 +60,9 @@ class BackupExporter(
          * package that references content it does not contain.
          */
         val snapshotAtMillis: Long = System.currentTimeMillis(),
+        /** Top-level chats only. null keeps the full backup, an empty selection is invalid. */
+        val selectedSessionIds: Set<String>? = null,
+        val directFolder: RcloneRemoteStore.Remote? = null,
     )
 
     data class Summary(
@@ -115,26 +119,37 @@ class BackupExporter(
         // cache mid-export, and a multi-GB staging tree disappearing underneath
         // the writer is a failure mode worth designing out.
         val staging = File(context.filesDir, "backup-staging/$backupId")
-        staging.mkdirs()
+        // The process-wide export mutex excludes another live writer. Only
+        // discard private scratch left by a killed process, never a final package.
+        staging.parentFile?.listFiles()?.filter { it.isDirectory && it.name.matches(Regex("[a-f0-9-]{36}")) }
+            ?.forEach { it.deleteRecursively() }
+        backupsDirectory(context).listFiles()?.filter { it.name.startsWith('.') && it.name.endsWith(".minisbak.partial") }
+            ?.forEach { it.delete() }
+        if (!staging.mkdirs()) throw BackupException("Could not prepare backup storage.")
+        val runJob = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
+        val checkActive: () -> Unit = { runJob?.ensureActive() }
+        var keys: BackupCrypto.Keys? = null
         try {
             val dataDir = File(staging, "data").apply { mkdirs() }
-            val blobStore = BackupBlobStore(staging, options.maxFileBytes)
+            val blobStore = BackupBlobStore(staging, options.maxFileBytes, deferCopy = true, checkActive) { mib ->
+                onProgress?.invoke("${context.getString(com.openminis.app.R.string.backup_history_running)} · $mib MiB")
+            }
             val stats = mutableMapOf<String, BackupManifest.CategoryStat>()
 
             BackupFileIndexWriter(File(staging, "files.index.jsonl")).use { fileIndex ->
                 // [T-android-backup-webdav-deadline] The tree walk is plain
                 // blocking code: without this hook Stop waited for a whole
                 // category (every session's files) to finish.
-                val runJob = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
                 val trees = BackupFileTreeExporter(
                     blobStore, fileIndex, options.snapshotAtMillis,
+                    restrictToRoots = BackupCategory.CHATS in options.categories && options.selectedSessionIds != null,
                     isCancelled = { runJob?.isActive == false },
                 )
 
                 if (BackupCategory.CHATS in options.categories) {
                     onProgress?.invoke("Exporting chats…")
                     stats[BackupCategory.CHATS.key] =
-                        exportChats(dataDir, trees, options.snapshotAtMillis)
+                        exportChats(dataDir, trees, options.snapshotAtMillis, options.selectedSessionIds)
                 }
                 if (BackupCategory.SHARED_FILES in options.categories) {
                     onProgress?.invoke("Exporting shared files…")
@@ -185,15 +200,14 @@ class BackupExporter(
             // says `integrity` records the CIPHERTEXT hash — that is what lets
             // a reader verify completeness without holding the passphrase.
             var encryption: BackupManifest.Encryption? = null
-            var keys: BackupCrypto.Keys? = null
             if (!options.passphrase.isNullOrEmpty()) {
                 onProgress?.invoke("Encrypting…")
                 val salt = BackupCrypto.makeSalt()
                 val kdf = BackupCrypto.currentKDF(salt)
                 val derived = BackupCrypto.deriveKeys(options.passphrase, kdf)
-                encryptStagedMembers(staging, derived)
-                encryption = BackupManifest.Encryption(BackupCrypto.SCHEME, kdf, derived.verifier)
                 keys = derived
+                encryptStagedMembers(staging, derived, blobStore.sources, checkActive)
+                encryption = BackupManifest.Encryption(BackupCrypto.SCHEME, kdf, derived.verifier)
                 // Every category's bytes are now ciphertext, so the per-category
                 // flag must say so rather than keeping the plaintext `false`.
                 stats.replaceAll { _, v -> v.copy(encrypted = true) }
@@ -214,22 +228,35 @@ class BackupExporter(
                 // prefer this sidecar.
                 File(staging, "manifest.mac")
                     .writeText(BackupCrypto.manifestMac(manifestFile.readBytes(), keys.macKey))
-                keys.destroy()
             }
 
             onProgress?.invoke("Packaging…")
-            val packageFile = archive(staging, backupId, options.snapshotAtMillis, deviceName, encrypted = encryption != null)
+            val name = BackupPackageName.packageFileName(backupId, options.snapshotAtMillis, deviceName, encryption != null)
+            val packageFile = File(backupsDirectory(context), name)
+            val sources = if (encryption == null) blobStore.sources else emptyMap()
+            val direct = options.directFolder
+            val packageSize = if (direct != null) {
+                val tree = direct.params.getValue(RcloneRemoteStore.PARAM_TREE_URI)
+                LocalFolderDelivery(context).writePackage(name, tree, { runJob?.isActive == false }) { stream ->
+                    BackupZip.archiveTo(staging, stream, sources, checkActive, consumeStaging = true) {
+                        onProgress?.invoke("Saving to ${direct.name}… $it%")
+                    }
+                }
+            } else {
+                archive(staging, packageFile, sources, checkActive, onProgress)
+                packageFile.length()
+            }
             val duration = System.currentTimeMillis() - started
             AppLogger.info(
                 TAG,
-                "[Backup] done id=$backupId bytes=${packageFile.length()} " +
+                "[Backup] done id=$backupId bytes=$packageSize " +
                     "skipped=${blobStore.skippedFiles} in ${duration}ms"
             )
 
             return Summary(
                 packageFile = packageFile,
                 backupId = backupId,
-                totalBytes = packageFile.length(),
+                totalBytes = packageSize,
                 categories = stats,
                 skippedFiles = blobStore.skippedFiles,
                 skippedBytes = blobStore.skippedBytes,
@@ -237,6 +264,7 @@ class BackupExporter(
                 durationMillis = duration,
             )
         } finally {
+            keys?.destroy()
             // The archive is the deliverable; the staging tree is scratch and
             // can be several GB. Always clear it, including on failure.
             staging.deleteRecursively()
@@ -252,8 +280,12 @@ class BackupExporter(
         dataDir: File,
         trees: BackupFileTreeExporter,
         snapshotAtMillis: Long,
+        selectedSessionIds: Set<String>?,
     ): BackupManifest.CategoryStat {
         val dao = db.chatDao()
+        val scope = resolveBackupChats(dao.listSessions(), selectedSessionIds, snapshotAtMillis)
+            ?: throw BackupException(context.getString(com.openminis.app.R.string.backup_chats_unavailable))
+        val exportedSessionIds = mutableSetOf<String>()
         var messageCount = 0
         var fileCount = 0
         var fileBytes = 0L
@@ -263,7 +295,7 @@ class BackupExporter(
             BackupJsonlWriter(dataDir, "messages").use { messages ->
                 BackupJsonlWriter(dataDir, "compact_markers").use { markers ->
                     BackupJsonlWriter(dataDir, "folders").use { folders ->
-                        for (session in dao.listSessions()) {
+                        for (session in scope.sessions) {
                             // Snapshot cut-off: a session updated after the user
                             // pressed Create Backup is not part of this backup's
                             // view. Excluding the WHOLE session rather than
@@ -277,12 +309,19 @@ class BackupExporter(
                                 continue
                             }
                             sessions.write("SessionV2", 1, sessionRecord(session))
+                            exportedSessionIds.add(session.id)
 
-                            for (msg in dao.loadMessages(session.id)) {
-                                if (msg.createdAt > snapshotAtMillis) continue
-                                messages.write("MessageV2", 1, messageRecord(msg))
-                                messageCount += 1
-                            }
+                            // Do not retain an entire long conversation and its tool output.
+                            var offset = 0
+                            do {
+                                val page = dao.loadMessagesPage(session.id, offset, 64)
+                                for (msg in page) {
+                                    if (msg.createdAt > snapshotAtMillis) continue
+                                    messages.write("MessageV2", 1, messageRecord(msg))
+                                    messageCount++
+                                }
+                                offset += page.size
+                            } while (page.size == 64)
                             for (marker in dao.listCompactMarkers(session.id)) {
                                 markers.write("CompactMarkerV2", 1, markerRecord(marker))
                             }
@@ -298,6 +337,7 @@ class BackupExporter(
                         }
 
                         for (folder in dao.listFolders()) {
+                            if (scope.folderIds != null && folder.id !in scope.folderIds) continue
                             folders.write("FolderV2", 1, folderRecord(folder))
                         }
                         jsonlBytes = sessions.totalBytes + messages.totalBytes +
@@ -307,12 +347,16 @@ class BackupExporter(
             }
         }
 
+        val media = BackupChatMedia.export(File(context.filesDir, "media"), exportedSessionIds, trees)
+        fileCount += media.filesIncluded
+        fileBytes += media.bytesIncluded
         return BackupManifest.CategoryStat(
             entries = messageCount + fileCount,
             bytes = jsonlBytes + fileBytes,
             encrypted = false,
             messages = messageCount,
             files = fileCount,
+            selectedChats = selectedSessionIds?.size,
         )
     }
 
@@ -602,7 +646,10 @@ class BackupExporter(
      * subkey is what makes "strip the credentials" a file deletion instead of a
      * re-encrypt of everything else (§5.4).
      */
-    private fun encryptStagedMembers(staging: File, keys: BackupCrypto.Keys) {
+    private fun encryptStagedMembers(
+        staging: File, keys: BackupCrypto.Keys,
+        sources: Map<String, BackupBlobStore.Source>, checkActive: () -> Unit,
+    ) {
         val base = staging.canonicalFile
         val members = base.walkTopDown()
             .filter { it.isFile && it.name != "manifest.json" }
@@ -614,8 +661,15 @@ class BackupExporter(
             // The AAD is the member's path INCLUDING the .enc suffix, i.e. the
             // name it actually ships under, so the importer binds to exactly
             // what it reads off disk.
-            BackupCrypto.encryptFile(file, dest, key, "$rel.enc")
-            file.delete()
+            BackupCrypto.encryptFile(file, dest, key, "$rel.enc", checkActive = checkActive)
+            if (!file.delete()) throw BackupException("Could not clear temporary backup data.")
+        }
+        for ((name, source) in sources) {
+            val dest = File(base, "$name.enc")
+            dest.parentFile?.mkdirs()
+            BackupCrypto.encryptFile(
+                source.file, dest, keys.dataKey, "$name.enc", name.substringAfterLast('/'), checkActive,
+            )
         }
         AppLogger.info(TAG, "[Backup] encrypted ${members.size} member(s)")
     }
@@ -649,6 +703,10 @@ class BackupExporter(
                     BackupBlobStore.sha256OfFile(file)
             }
 
+        val checksums = integrity.toMutableMap()
+        if (encryption == null) {
+            for (name in blobStore.sources.keys) checksums[name] = name.substringAfterLast('/')
+        }
         return BackupManifest(
             createdAt = iso8601(System.currentTimeMillis()),
             snapshotAt = iso8601(options.snapshotAtMillis),
@@ -668,27 +726,17 @@ class BackupExporter(
                 skippedBytes = blobStore.skippedBytes,
             ),
             encryption = encryption,
-            integrity = integrity,
+            integrity = checksums,
             // Deliberately null — see the sidecar note in exportBody.
             manifestMac = null,
         )
     }
 
     private fun archive(
-        staging: File,
-        backupId: String,
-        snapshotAtMillis: Long,
-        deviceName: String,
-        encrypted: Boolean,
-    ): File {
-        // [T-android-backup-package-name-parity] iOS's naming scheme; the id
-        // part is millisecond-sortable plus a hash of the backup id, so two
-        // exports in the same minute no longer collide either.
-        val name = BackupPackageName.packageFileName(backupId, snapshotAtMillis, deviceName, encrypted)
-        val out = File(backupsDirectory(context), name)
+        staging: File, out: File, sources: Map<String, BackupBlobStore.Source>,
+        checkActive: () -> Unit, onProgress: ((String) -> Unit)?,
+    ) {
         out.parentFile?.mkdirs()
-        out.delete()
-
         // Write to a `.partial` sibling and rename on success. A kill or a full
         // disk mid-write would otherwise leave a TRUNCATED file carrying a
         // perfectly valid `.minisbak` name, which then shows up in the restore
@@ -697,7 +745,12 @@ class BackupExporter(
         val partial = File(out.parentFile, ".${out.name}.partial")
         partial.delete()
         try {
-            BackupZip.archive(staging, partial)
+            partial.outputStream().use { stream ->
+                BackupZip.archiveTo(staging, stream, sources, checkActive, consumeStaging = true) {
+                    onProgress?.invoke("Packaging… $it%")
+                }
+            }
+            checkActive()
             if (!partial.renameTo(out)) {
                 throw BackupException("Could not finalise the backup package.")
             }
@@ -705,7 +758,6 @@ class BackupExporter(
             partial.delete()
             throw e
         }
-        return out
     }
 
     // MARK: - Helpers

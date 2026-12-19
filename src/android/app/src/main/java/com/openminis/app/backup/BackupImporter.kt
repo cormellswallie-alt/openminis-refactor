@@ -585,9 +585,12 @@ class BackupImporter(
         // The session file trees. Containment root is the sessions directory:
         // a path in the index that escapes it is refused outright.
         val sessionsRoot = File(context.filesDir, "minis-sessions")
+        // Route each entry once, including size-limit tombstones. Older packages
+        // contain only the original chats/<sid>/... paths.
+        val (mediaIndex, sessionIndex) = fileIndex.partition { it.path.startsWith(BackupChatMedia.PREFIX) }
         val files = BackupRestoreFiles.restore(
             packageRoot = root,
-            fileIndex = fileIndex,
+            fileIndex = sessionIndex,
             category = BackupCategory.CHATS,
             containmentRoot = sessionsRoot,
         ) { path ->
@@ -597,6 +600,13 @@ class BackupImporter(
             else File(sessionsRoot, parts.drop(1).joinToString("/"))
         }
         applyFileResult(report, files)
+        if (mediaIndex.isNotEmpty()) {
+            val mediaRoot = File(context.filesDir, "media")
+            val media = BackupRestoreFiles.restore(root, mediaIndex, BackupCategory.CHATS, mediaRoot) { path ->
+                BackupChatMedia.destination(mediaRoot, path, restoredSessionIds)
+            }
+            applyFileResult(report, media)
+        }
 
         // [T-android-restore-perf] Truncate the WAL now that the big
         // transactions have committed. Measured peak was 635 MB for a 633 MB

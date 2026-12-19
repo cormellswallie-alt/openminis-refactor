@@ -1234,6 +1234,11 @@
     <string name="backup_section_include">Incluir</string>
     <string name="backup_include_footer">Elige qué incluye esta copia de seguridad.</string>
     <string name="backup_category_chats">Chats</string>
+    <string name="backup_choose_chats">Elegir chats para la copia</string>
+    <string name="backup_all_chats">Todos los chats</string>
+    <string name="backup_selected_chats">Chats seleccionados · %1$d</string>
+    <string name="backup_chat_scope_hint">Elige uno o varios chats para incluir sus mensajes, chats de subagentes y archivos dentro del límite de tamaño. Los archivos compartidos y las demás categorías se activan por separado.</string>
+    <string name="backup_chats_unavailable">Algunos chats no están disponibles. Revisa la selección e inténtalo de nuevo.</string>
     <string name="backup_category_shared_files">Archivos compartidos</string>
     <string name="backup_category_skills">Skills</string>
     <string name="backup_category_memory">Memoria &amp; Soul</string>
@@ -1245,9 +1250,9 @@
     <string name="backup_max_file_no_files">No respaldar archivos</string>
     <string name="backup_max_file_unlimited">Sin límite</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">Chats incluye todos los archivos de cada conversación, no solo los mensajes. El contenido de los archivos no se está respaldando: la copia de seguridad enumera qué archivos existían, pero al restaurar no se recuperarán.</string>
-    <string name="backup_file_footer_limited">Chats incluye todos los archivos de cada conversación, no solo los mensajes. Los archivos de más de %1$d MB se listan en la copia de seguridad, pero no se incluyen.</string>
-    <string name="backup_file_footer_unlimited">Chats incluye todos los archivos de cada conversación, no solo los mensajes.</string>
+    <string name="backup_file_footer_no_files">El contenido de los archivos no se está respaldando: la copia de seguridad enumera qué archivos existían, pero al restaurar no se recuperarán.</string>
+    <string name="backup_file_footer_limited">Los archivos de más de %1$d MB se listan en la copia de seguridad, pero no se incluyen.</string>
+    <string name="backup_file_footer_unlimited">La copia incluye mensajes y archivos de los chats elegidos y de sus subagentes.</string>
     <string name="backup_section_encryption">Cifrado</string>
     <string name="backup_device_name">Nombre del dispositivo</string>
     <string name="backup_device_name_footer">Identifica este dispositivo en los nombres de las copias. Déjalo vacío para usar “%1$s”.</string>

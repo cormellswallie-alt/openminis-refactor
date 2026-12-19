@@ -1234,6 +1234,11 @@
     <string name="backup_section_include">Inhalt</string>
     <string name="backup_include_footer">Wählen Sie, was diese Sicherung enthält.</string>
     <string name="backup_category_chats">Chats</string>
+    <string name="backup_choose_chats">Chats für die Sicherung auswählen</string>
+    <string name="backup_all_chats">Alle Chats</string>
+    <string name="backup_selected_chats">Ausgewählte Chats · %1$d</string>
+    <string name="backup_chat_scope_hint">Wähle einen oder mehrere Chats mit Nachrichten, Chats von Unteragenten und Dateien bis zur Größenbegrenzung. Geteilte Dateien und andere Kategorien haben eigene Schalter.</string>
+    <string name="backup_chats_unavailable">Einige Chats sind nicht verfügbar. Prüfe deine Auswahl und versuche es erneut.</string>
     <string name="backup_category_shared_files">Geteilte Dateien</string>
     <string name="backup_category_skills">Skills</string>
     <string name="backup_category_memory">Speicher &amp; Soul</string>
@@ -1245,9 +1250,9 @@
     <string name="backup_max_file_no_files">Keine Dateien sichern</string>
     <string name="backup_max_file_unlimited">Unbegrenzt</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">„Chats“ umfasst alle Dateien jeder Unterhaltung, nicht nur die Nachrichten. Dateiinhalte werden nicht gesichert — die Sicherung führt auf, welche Dateien vorhanden waren, holt sie beim Wiederherstellen aber nicht zurück.</string>
-    <string name="backup_file_footer_limited">„Chats“ umfasst alle Dateien jeder Unterhaltung, nicht nur die Nachrichten. Dateien über %1$d MB werden in der Sicherung aufgeführt, aber nicht mitgesichert.</string>
-    <string name="backup_file_footer_unlimited">„Chats“ umfasst alle Dateien jeder Unterhaltung, nicht nur die Nachrichten.</string>
+    <string name="backup_file_footer_no_files">Dateiinhalte werden nicht gesichert — die Sicherung führt auf, welche Dateien vorhanden waren, holt sie beim Wiederherstellen aber nicht zurück.</string>
+    <string name="backup_file_footer_limited">Dateien über %1$d MB werden in der Sicherung aufgeführt, aber nicht mitgesichert.</string>
+    <string name="backup_file_footer_unlimited">Die Sicherung enthält Nachrichten und Dateien der ausgewählten Chats und ihrer Unteragenten.</string>
     <string name="backup_section_encryption">Verschlüsselung</string>
     <string name="backup_device_name">Gerätename</string>
     <string name="backup_device_name_footer">Kennzeichnet dieses Gerät in Sicherungsdateinamen. Leer lassen, um „%1$s“ zu verwenden.</string>

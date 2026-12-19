@@ -1,23 +1,32 @@
 package com.openminis.app.ui.settings
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.openminis.app.data.db.ChatSessionEntity
+import com.openminis.app.data.db.DatabaseMaintenance
 import com.openminis.app.data.repository.ChatRepository
 import com.openminis.app.data.session.SessionDeleter
 import com.openminis.app.data.session.SessionStorage
-import com.openminis.app.data.session.SessionTree
 import com.openminis.app.logging.AppLogger
-import kotlinx.coroutines.Dispatchers
+import java.io.File
+import java.lang.ref.WeakReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.File
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** One row of the storage list: a ROOT session with its hidden children folded in. */
 internal data class SessionStorageInfo(
@@ -79,68 +88,36 @@ internal object SessionStorageRows {
         rootIds: Collection<String>,
         sessions: List<ChatSessionEntity>,
         storage: SessionStorage,
+        checkActive: () -> Unit = {},
+    ): Map<String, SessionStorageInfo?> = measureRoots(rootIds, StorageSessionIndex(sessions), storage, checkActive)
+
+    fun measureRoots(
+        rootIds: Collection<String>,
+        index: StorageSessionIndex,
+        storage: SessionStorage,
+        checkActive: () -> Unit = {},
     ): Map<String, SessionStorageInfo?> {
-        if (rootIds.isEmpty()) return emptyMap()
-        val byId = sessions.associateBy { it.id }
-        val parentOf: Map<String, String?> = sessions.associate { it.id to it.parentSessionId }
-        val roots = rootIds.map { id -> if (id in byId) SessionTree.rootOf(id, parentOf) else id }.toSet()
-        val membersByRoot = roots.associateWith { root ->
-            if (root in byId) SessionTree.membersOf(root, parentOf).ifEmpty { listOf(root) } else emptyList()
-        }
-        // One walk of the media tree for every root measured here together.
-        val media = storage.mediaSizesBySession(membersByRoot.values.flatten().toSet())
-        return roots.associateWith { root ->
-            val session = byId[root] ?: return@associateWith null
-            val members = membersByRoot.getValue(root)
-            SessionStorageInfo(
-                id = root,
-                title = session.title,
-                minisSize = members.sumOf { storage.minisSize(it) },
-                mediaSize = members.sumOf { media[it] ?: 0L },
-                childCount = members.size - 1,
-            )
-        }
+        val roots = rootIds.mapTo(linkedSetOf(), index::rootOf)
+        val ids = roots.flatMapTo(HashSet()) { index.members[it].orEmpty() }
+        val sizes = scanSessionDisk(storage, ids, includeOrphans = false, checkActive = checkActive)
+        return roots.associateWith { if (it in index.members) index.row(it, sizes) else null }
     }
 }
 
-/**
- * [T-android-storage-usage-cache] Settings › Storage, measured once per visit.
- *
- * The screen used to keep its numbers in `remember` state and measure in
- * `LaunchedEffect(Unit)`. Navigation Compose disposes a destination's
- * composition when another screen is pushed on top, so every return from a
- * session's detail page re-ran the whole scan: the Alpine rootfs walk, the
- * database, logs, and every session's workspace plus the media tree. Clearing
- * logs re-ran it too.
- *
- * This ViewModel is scoped to the Storage back-stack entry, so it lives while
- * the user moves between the list and a detail page and is dropped when they
- * leave Storage. It measures everything once, then only ever re-measures what
- * an action changed:
- *  - a detail page reports the sizes it measured for its own session
- *    ([onSessionMeasured]) — no extra disk work at all;
- *  - batch clear / delete re-measure only the sessions they touched;
- *  - clearing logs re-measures only logs & caches;
- *  - opening the rootfs screen marks the shell size stale, re-measured when
- *    the list is shown again (a reset there changes it).
- */
+/** Storage measurements outlive detail navigation. Only completed snapshots can seed another visit. */
 internal class StorageUsageViewModel(
     context: Context,
     private val repo: ChatRepository,
 ) : ViewModel() {
 
     private val appContext = context.applicationContext
-    private val storage = SessionStorage(appContext.filesDir)
+    private val storage by lazy { SessionStorage(appContext.filesDir) }
 
     data class UiState(
-        val isLoading: Boolean = true,
-        val shellSize: Long = 0L,
-        val dbSize: Long = 0L,
-        val logsCachesSize: Long = 0L,
-        val orphanSize: Long = 0L,
-        val orphanDirCount: Int = 0,
-        val deviceFreeBytes: Long = 0L,
-        val rows: List<SessionStorageInfo> = emptyList(),
+        val usage: StorageUsageSnapshot = StorageUsageSnapshot(),
+        val refreshingSessions: Boolean = false,
+        val refreshingShell: Boolean = false,
+        val retryAfter: Long? = null,
         val isClearingLogs: Boolean = false,
         val isOptimizing: Boolean = false,
         val searchQuery: String = "",
@@ -149,21 +126,30 @@ internal class StorageUsageViewModel(
         val selectedIds: Set<String> = emptySet(),
         val batchBusy: Boolean = false,
     ) {
-        val totalSessionSize: Long get() = SessionStorageRows.total(rows)
-        val totalAppSize: Long get() = shellSize + dbSize + totalSessionSize + logsCachesSize + orphanSize
-        val selectedSize: Long get() = rows.filter { it.id in selectedIds }.sumOf { it.totalSize }
-        val filteredRows: List<SessionStorageInfo>
-            get() {
-                val q = searchQuery.trim().lowercase()
-                val base = if (q.isEmpty()) rows else rows.filter {
-                    (it.title ?: "Untitled").lowercase().contains(q) || it.id.lowercase().contains(q)
-                }
-                return if (sortBySize) {
-                    SessionStorageRows.sorted(base)
-                } else {
-                    base.sortedWith(compareBy<SessionStorageInfo> { (it.title ?: "Untitled").lowercase() }.thenBy { it.id })
-                }
+        val failed get() = retryAfter != null
+        val rows get() = usage.sessions.rows
+        val selectedSize get() = usage.sessions.selectedSize(selectedIds)
+        val writing get() = isClearingLogs || isOptimizing || batchBusy
+        val refreshing get() = refreshingSessions || refreshingShell
+        val canManage get() = usage.sessions.measured && !refreshingSessions && !writing
+
+        fun nextRefresh(now: Long, manual: Boolean = false): Refresh {
+            if (refreshing || writing || selecting) return Refresh.Busy
+            if (manual) return Refresh.All
+            val wait = retryAfter?.let { it - now } ?: usage.remainingMs(now)
+            return when {
+                wait <= 0L -> Refresh.All
+                usage.shellSize == null && !failed -> Refresh.Shell
+                else -> Refresh.Wait(wait)
             }
+        }
+    }
+
+    sealed interface Refresh {
+        data object Busy : Refresh
+        data object All : Refresh
+        data object Shell : Refresh
+        data class Wait(val ms: Long) : Refresh
     }
 
     /** Outcome of a batch or optimization action, shown once as a toast. */
@@ -173,143 +159,193 @@ internal class StorageUsageViewModel(
         data class Optimized(val dbReclaimed: Long, val orphanFreed: Long, val orphanDirsRemoved: Int) : BatchResult
     }
 
-    private val _state = MutableStateFlow(UiState())
+    // Accessed on Main, scoped by repository identity. Never retain an Activity or a database.
+    private val _state = MutableStateFlow(UiState(
+        usage = cached?.takeIf { cacheOwner?.get() === repo && it.remainingMs(now()) > 0L }
+            ?: StorageUsageSnapshot(),
+    ))
     val state: StateFlow<UiState> = _state.asStateFlow()
-
     private val _result = MutableStateFlow<BatchResult?>(null)
     val result: StateFlow<BatchResult?> = _result.asStateFlow()
+    private val sessionMutex = Mutex()
+    private var shellJob: Job? = null
+    private var rootfsOpened = false
+    private var pendingDetails = 0
 
-    private var shellStale = false
+    private fun now() = SystemClock.elapsedRealtime()
+    private fun freeBytes() = DatabaseMaintenance.usableSpaceBytes(appContext.filesDir)
 
-    init {
-        scanAll()
-    }
-
-    /** The one full measurement of a visit. */
-    private fun scanAll() {
-        viewModelScope.launch {
-            val started = System.currentTimeMillis()
-            val scanned = withContext(Dispatchers.IO) {
-                val allSessions = repo.dao.listSessions()
-                val knownIds = allSessions.mapTo(HashSet()) { it.id }
-                val parentOf = allSessions.associate { it.id to it.parentSessionId }
-                val rows = aggregateSessionStorage(allSessions, storage).map { (session, minis, media) ->
-                    SessionStorageInfo(
-                        id = session.id,
-                        title = session.title,
-                        minisSize = minis,
-                        mediaSize = media,
-                        childCount = SessionTree.membersOf(session.id, parentOf).size - 1,
-                    )
+    /** Run only while the list is resumed. A visit, rotation or detail return cannot start a second scan. */
+    suspend fun onListShown() {
+        if (rootfsOpened) {
+            rootfsOpened = false
+            _state.update { it.copy(usage = it.usage.copy(shellSize = null)) }
+        }
+        while (true) {
+            val st = state.value
+            when (val next = st.nextRefresh(now())) {
+                Refresh.Busy -> state.first { it !== st }
+                Refresh.All -> refresh()
+                Refresh.Shell -> refreshShell()
+                is Refresh.Wait -> withTimeoutOrNull(next.ms) {
+                    // A manual refresh, failure, or mutation may change the deadline.
+                    state.first { it !== st }
                 }
-                val orphanSummary = storage.findOrphanDiskEntries(knownIds)
-                UiState(
-                    isLoading = false,
-                    shellSize = SessionStorage.directorySize(File(appContext.filesDir, "alpine-rootfs")),
-                    dbSize = databaseSize(appContext),
-                    logsCachesSize = LogsAndCachesCleaner.size(appContext),
-                    orphanSize = orphanSummary.totalBytes,
-                    orphanDirCount = orphanSummary.dirCount,
-                    deviceFreeBytes = com.openminis.app.data.db.DatabaseMaintenance.usableSpaceBytes(appContext.filesDir),
-                    rows = SessionStorageRows.sorted(rows),
-                )
             }
-            _state.update {
-                scanned.copy(
-                    selecting = it.selecting,
-                    selectedIds = it.selectedIds,
-                    searchQuery = it.searchQuery,
-                    sortBySize = it.sortBySize,
-                )
-            }
-            AppLogger.info(
-                TAG,
-                "full scan: ${scanned.rows.size} sessions in ${System.currentTimeMillis() - started}ms",
-            )
         }
     }
 
-    /** Called each time the list is shown; cheap unless something is stale. */
-    fun onListShown() {
-        if (!shellStale) return
-        shellStale = false
+    private fun invalidateCache() {
+        if (cacheOwner?.get() === repo) cached = null
+    }
+
+    private fun cacheCompleted() {
+        val st = state.value
+        if (rootfsOpened || pendingDetails > 0 || st.failed || st.refreshing || st.writing) return
+        if (!st.usage.complete || st.usage.measuredAt == null) return
+        cacheOwner = WeakReference(repo)
+        cached = st.usage
+    }
+
+    fun refresh() {
+        if (state.value.nextRefresh(now(), manual = true) != Refresh.All) return
+        invalidateCache()
+        _state.update { it.copy(refreshingSessions = true, retryAfter = null) }
+        refreshShell()
         viewModelScope.launch {
-            val size = withContext(Dispatchers.IO) {
-                SessionStorage.directorySize(File(appContext.filesDir, "alpine-rootfs"))
+            try {
+                sessionMutex.withLock { scanSessions() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportFailure(e)
+            } finally {
+                _state.update { it.copy(refreshingSessions = false) }
+                if (isActive) cacheCompleted()
             }
-            _state.update { it.copy(shellSize = size) }
         }
+    }
+
+    private suspend fun scanSessions() {
+        val started = now()
+        val (db, free) = withContext(storageIo) { databaseSize(appContext) to freeBytes() }
+        _state.update { it.copy(usage = it.usage.copy(dbSize = db, deviceFreeBytes = free)) }
+        val index = withContext(storageIo) { StorageSessionIndex(repo.dao.listSessions()) }
+        if (!state.value.usage.sessions.measured) {
+            val pending = withContext(storageIo) { StorageSessionList(index.members.keys.map { index.row(it) }) }
+            _state.update { it.copy(usage = it.usage.copy(sessions = pending)) }
+        }
+        val measured = withContext(storageIo) {
+            val sizes = scanSessionDisk(storage, index.byId.keys, includeOrphans = true) { ensureActive() }
+            val rows = SessionStorageRows.sorted(index.members.keys.map { index.row(it, sizes) })
+            StorageSessionList(rows, true, sizes.orphanBytes, sizes.orphanCount)
+        }
+        _state.update { it.copy(usage = it.usage.copy(sessions = measured)) }
+        val logs = withContext(storageIo) {
+            AppLogger.info(TAG, "${measured.rows.size} roots in ${now() - started}ms")
+            LogsAndCachesCleaner.size(appContext)
+        }
+        // Only a completed session pass advances the deadline. A shell-only refresh after
+        // rootfs navigation or a detail measurement must not keep old rows fresh forever.
+        _state.update { it.copy(usage = it.usage.copy(logsCachesSize = logs, measuredAt = now())) }
+    }
+
+    private fun refreshShell() {
+        _state.update { it.copy(refreshingShell = true) }
+        shellJob = viewModelScope.launch {
+            try {
+                val (size, free) = withContext(storageIo) {
+                    scanShellSize(File(appContext.filesDir, "alpine-rootfs")) { ensureActive() } to freeBytes()
+                }
+                _state.update { it.copy(usage = it.usage.copy(shellSize = size, deviceFreeBytes = free)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportFailure(e)
+            } finally {
+                _state.update { it.copy(refreshingShell = false) }
+                if (isActive) cacheCompleted()
+            }
+        }
+    }
+
+    private fun reportFailure(e: Exception) {
+        viewModelScope.launch(storageIo) {
+            AppLogger.warning(TAG, "Storage measurement or action failed: ${e.message}")
+        }
+        invalidateCache()
+        _state.update { it.copy(retryAfter = now() + 30_000L, usage = it.usage.copy(measuredAt = null)) }
     }
 
     fun onRootfsOpened() {
-        shellStale = true
+        invalidateCache()
+        rootfsOpened = true
+        shellJob?.cancel()
     }
 
-    /**
-     * A detail page measured [sessionId] (on open, after returning from its
-     * file browser, after a clear). Those are exactly the numbers the list
-     * row needs, so take them as they are instead of measuring again.
-     */
+    /** Queue behind a running measurement so a late initial scan cannot undo a detail clear. */
     fun onSessionMeasured(sessionId: String, minisSize: Long, mediaSize: Long) {
-        _state.update { st ->
-            val row = st.rows.firstOrNull { it.id == sessionId } ?: return@update st
-            if (row.minisSize == minisSize && row.mediaSize == mediaSize) return@update st
-            AppLogger.info(TAG, "incremental: ${sessionId.take(8)} ${row.totalSize}B -> ${minisSize + mediaSize}B (detail)")
-            st.copy(
-                rows = SessionStorageRows.applyMeasurements(
-                    st.rows,
-                    mapOf(sessionId to row.copy(minisSize = minisSize, mediaSize = mediaSize)),
-                ),
-            )
+        invalidateCache()
+        pendingDetails++
+        viewModelScope.launch {
+            try {
+                sessionMutex.withLock {
+                    val rows = state.value.usage.sessions
+                    val (next, free) = withContext(storageIo) {
+                        rows.withDetail(sessionId, minisSize, mediaSize) to freeBytes()
+                    }
+                    _state.update { it.copy(usage = it.usage.copy(sessions = next, deviceFreeBytes = free)) }
+                }
+            } finally {
+                pendingDetails--
+                if (isActive) cacheCompleted()
+            }
         }
     }
 
-    fun clearLogsAndCaches() {
-        if (_state.value.isClearingLogs) return
-        _state.update { it.copy(isClearingLogs = true) }
+    /** Serialize mutations with session scans. A concurrent shell result only patches its own fields. */
+    private fun mutate(busy: UiState, action: suspend () -> Unit) {
+        if (!state.value.canManage) return
+        invalidateCache()
+        _state.value = busy
         viewModelScope.launch {
-            val (size, freeBytes) = withContext(Dispatchers.IO) {
-                LogsAndCachesCleaner.clear(appContext)
-                LogsAndCachesCleaner.size(appContext) to
-                    com.openminis.app.data.db.DatabaseMaintenance.usableSpaceBytes(appContext.filesDir)
+            try {
+                sessionMutex.withLock { action() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportFailure(e)
+                _state.update { it.copy(selecting = false, selectedIds = emptySet()) }
+            } finally {
+                _state.update { it.copy(batchBusy = false, isClearingLogs = false, isOptimizing = false) }
+                if (isActive) cacheCompleted()
             }
-            _state.update { it.copy(isClearingLogs = false, logsCachesSize = size, deviceFreeBytes = freeBytes) }
         }
     }
 
-    /**
-     * Compact SQLite (`VACUUM` + WAL truncate) and sweep orphaned residual
-     * session/media directories whose database rows no longer exist.
-     */
-    fun optimizeStorage() {
-        if (_state.value.isOptimizing) return
-        _state.update { it.copy(isOptimizing = true) }
-        viewModelScope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                val knownIds = repo.dao.listSessions().mapTo(HashSet()) { it.id }
-                val orphanSweep = storage.sweepOrphanDiskEntries(knownIds)
-                val dbCompact = com.openminis.app.data.db.DatabaseMaintenance.compact(appContext)
-                val remainingOrphans = storage.findOrphanDiskEntries(knownIds)
-                val freeBytes = com.openminis.app.data.db.DatabaseMaintenance.usableSpaceBytes(appContext.filesDir)
-                Triple(dbCompact, orphanSweep, Triple(remainingOrphans, dbCompact.afterBytes, freeBytes))
-            }
-            val (dbCompact, orphanSweep, refreshed) = outcome
-            val (remainingOrphans, newDbSize, freeBytes) = refreshed
-            _state.update {
-                it.copy(
-                    isOptimizing = false,
-                    dbSize = newDbSize,
-                    orphanSize = remainingOrphans.totalBytes,
-                    orphanDirCount = remainingOrphans.dirCount,
-                    deviceFreeBytes = freeBytes,
-                )
-            }
-            _result.value = BatchResult.Optimized(
-                dbReclaimed = dbCompact.reclaimedBytes,
-                orphanFreed = orphanSweep.bytesFreed,
-                orphanDirsRemoved = orphanSweep.dirsRemoved,
-            )
+    fun clearLogsAndCaches() = mutate(state.value.copy(isClearingLogs = true)) {
+        val (size, free) = withContext(storageIo) {
+            LogsAndCachesCleaner.clear(appContext)
+            LogsAndCachesCleaner.size(appContext) to freeBytes()
         }
+        _state.update { it.copy(usage = it.usage.copy(logsCachesSize = size, deviceFreeBytes = free)) }
+    }
+
+    fun optimizeStorage() = mutate(state.value.copy(isOptimizing = true)) {
+        val (db, sweep, remaining) = withContext(storageIo) {
+            val ids = repo.dao.listSessions().mapTo(HashSet()) { it.id }
+            val sweep = storage.sweepOrphanDiskEntries(ids)
+            val compact = DatabaseMaintenance.compact(appContext)
+            Triple(compact, sweep, storage.findOrphanDiskEntries(ids))
+        }
+        val current = state.value.usage.sessions
+        val (next, free) = withContext(storageIo) {
+            StorageSessionList(current.rows, true, remaining.totalBytes, remaining.dirCount) to freeBytes()
+        }
+        _state.update {
+            it.copy(usage = it.usage.copy(dbSize = db.afterBytes, sessions = next, deviceFreeBytes = free))
+        }
+        _result.value = BatchResult.Optimized(db.reclaimedBytes, sweep.bytesFreed, sweep.dirsRemoved)
     }
 
     fun setSearchQuery(query: String) {
@@ -323,84 +359,69 @@ internal class StorageUsageViewModel(
     // ─── Multi-select ──────────────────────────────────────────────────────
 
     fun startSelecting(initial: String? = null) {
+        if (!state.value.canManage || (initial != null && initial !in state.value.usage.sessions.ids)) return
         _state.update { it.copy(selecting = true, selectedIds = setOfNotNull(initial)) }
     }
 
     fun stopSelecting() {
+        if (state.value.batchBusy) return
         _state.update { it.copy(selecting = false, selectedIds = emptySet()) }
     }
 
     fun toggle(id: String) {
+        if (state.value.batchBusy || id !in state.value.usage.sessions.ids) return
         _state.update { st ->
             st.copy(selectedIds = if (id in st.selectedIds) st.selectedIds - id else st.selectedIds + id)
         }
     }
 
     fun toggleSelectAll() {
+        if (state.value.batchBusy) return
         _state.update { st ->
-            val all = st.rows.map { it.id }.toSet()
-            st.copy(selectedIds = if (st.selectedIds.containsAll(all)) emptySet() else all)
+            val all = st.usage.sessions.ids
+            st.copy(selectedIds = if (st.selectedIds.size == all.size) emptySet() else all)
         }
     }
 
-    /** Clear the selected sessions' files (their hidden children's too); rows stay. */
-    fun clearSelectedFiles() {
-        val ids = _state.value.selectedIds.toList()
-        if (ids.isEmpty() || _state.value.batchBusy) return
-        _state.update { it.copy(batchBusy = true) }
-        viewModelScope.launch {
-            val before = _state.value.rows.filter { it.id in ids }.sumOf { it.totalSize }
-            val (failed, measured) = withContext(Dispatchers.IO) {
-                val sessions = repo.dao.listSessions()
-                val parentOf = sessions.associate { it.id to it.parentSessionId }
-                // Same cascade as the detail page's single clear: the root's
-                // files and every hidden child's.
-                val failed = ids.flatMap { root ->
-                    SessionTree.membersOf(root, parentOf).ifEmpty { listOf(root) }
-                        .flatMap { storage.deleteFilesDetailed(it).failedPaths }
+    fun clearSelectedFiles() = runBatch(delete = false)
+
+    fun deleteSelected() = runBatch(delete = true)
+
+    private fun runBatch(delete: Boolean) {
+        val ids = state.value.selectedIds
+        if (ids.isEmpty()) return
+        mutate(state.value.copy(batchBusy = true)) {
+            val rows = state.value.usage.sessions
+            val failed = mutableListOf<String>()
+            val (next, db, free) = withContext(storageIo) {
+                if (delete) {
+                    ids.forEach { SessionDeleter.deleteTree(appContext, repo, it, "storage-multi") }
                 }
-                failed to SessionStorageRows.measureRoots(ids, sessions, storage)
+                val index = StorageSessionIndex(repo.dao.listSessions())
+                if (!delete) {
+                    for (root in ids) {
+                        for (id in index.members[root].orEmpty()) {
+                            ensureActive()
+                            failed += storage.deleteFilesDetailed(id).failedPaths
+                        }
+                    }
+                }
+                val measured = SessionStorageRows.measureRoots(ids, index, storage) { ensureActive() }
+                Triple(rows.updated(measured), databaseSize(appContext), freeBytes())
             }
-            val after = measured.values.sumOf { it?.totalSize ?: 0L }
+            val freed = (rows.totalSize - next.totalSize).coerceAtLeast(0L)
             _state.update {
                 it.copy(
-                    rows = SessionStorageRows.applyMeasurements(it.rows, measured),
-                    batchBusy = false,
+                    usage = it.usage.copy(sessions = next, dbSize = db, deviceFreeBytes = free),
                     selecting = false,
                     selectedIds = emptySet(),
                 )
             }
-            AppLogger.info(TAG, "incremental: cleared ${ids.size} sessions, ${before - after}B freed, ${failed.size} failed")
-            _result.value = BatchResult.Cleared(ids.size, (before - after).coerceAtLeast(0L), failed)
-        }
-    }
-
-    /** Delete the selected sessions through the one delete funnel; rows go. */
-    fun deleteSelected() {
-        val ids = _state.value.selectedIds.toList()
-        if (ids.isEmpty() || _state.value.batchBusy) return
-        _state.update { it.copy(batchBusy = true) }
-        viewModelScope.launch {
-            val before = _state.value.rows.filter { it.id in ids }.sumOf { it.totalSize }
-            val (measured, db) = withContext(Dispatchers.IO) {
-                ids.forEach { SessionDeleter.deleteTree(appContext, repo, it, "storage-multi") }
-                // Re-measure the touched ids: deleted ones come back null and
-                // drop out. The database shrank too; its size is two stat calls.
-                SessionStorageRows.measureRoots(ids, repo.dao.listSessions(), storage) to databaseSize(appContext)
+            _result.value = if (delete) {
+                BatchResult.Deleted(rows.rows.size - next.rows.size, freed)
+            } else {
+                BatchResult.Cleared(ids.size, freed, failed)
             }
-            val remaining = measured.values.sumOf { it?.totalSize ?: 0L }
-            val deleted = measured.values.count { it == null }
-            _state.update {
-                it.copy(
-                    rows = SessionStorageRows.applyMeasurements(it.rows, measured),
-                    dbSize = db,
-                    batchBusy = false,
-                    selecting = false,
-                    selectedIds = emptySet(),
-                )
-            }
-            AppLogger.info(TAG, "incremental: deleted $deleted/${ids.size} sessions, ${before - remaining}B freed")
-            _result.value = BatchResult.Deleted(deleted, (before - remaining).coerceAtLeast(0L))
         }
     }
 
@@ -409,6 +430,8 @@ internal class StorageUsageViewModel(
     }
 
     companion object {
+        private var cacheOwner: WeakReference<ChatRepository>? = null
+        private var cached: StorageUsageSnapshot? = null
         private const val TAG = "StorageUsage"
 
         fun factory(context: Context, repo: ChatRepository): ViewModelProvider.Factory =
@@ -420,12 +443,5 @@ internal class StorageUsageViewModel(
     }
 }
 
-internal fun databaseSize(context: Context): Long {
-    val dbFile = context.getDatabasePath("minis.db")
-    var size = if (dbFile.exists()) dbFile.length() else 0L
-    val wal = File(dbFile.path + "-wal")
-    val shm = File(dbFile.path + "-shm")
-    if (wal.exists()) size += wal.length()
-    if (shm.exists()) size += shm.length()
-    return size
-}
+internal fun databaseSize(context: Context): Long =
+    DatabaseMaintenance.measureDatabaseBytes(context.getDatabasePath(DatabaseMaintenance.DB_NAME))

@@ -1236,6 +1236,11 @@
     <string name="backup_section_include">Include</string>
     <string name="backup_include_footer">Alege ce conține această copie de rezervă.</string>
     <string name="backup_category_chats">Conversații</string>
+    <string name="backup_choose_chats">Alege conversațiile pentru copie</string>
+    <string name="backup_all_chats">Toate conversațiile</string>
+    <string name="backup_selected_chats">Conversații selectate · %1$d</string>
+    <string name="backup_chat_scope_hint">Alege una sau mai multe conversații pentru a include mesajele, conversațiile subagenților și fișierele în limita de dimensiune. Fișierele partajate și celelalte categorii au comutatoare separate.</string>
+    <string name="backup_chats_unavailable">Unele conversații nu sunt disponibile. Verifică selecția și încearcă din nou.</string>
     <string name="backup_category_shared_files">Fișiere partajate</string>
     <string name="backup_category_skills">Abilități</string>
     <string name="backup_category_memory">Memorie și Soul</string>
@@ -1247,9 +1252,9 @@
     <string name="backup_max_file_no_files">Nu salva fișierele</string>
     <string name="backup_max_file_unlimited">Nelimitat</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">Conversațiile includ toate fișierele din fiecare discuție, nu doar mesajele. Conținutul fișierelor nu este salvat — copia doar consemnează ce fișiere existau, iar restaurarea nu le va aduce înapoi.</string>
-    <string name="backup_file_footer_limited">Conversațiile includ toate fișierele din fiecare discuție, nu doar mesajele. Fișierele mai mari de %1$d MB sunt consemnate în copie, dar nu sunt incluse.</string>
-    <string name="backup_file_footer_unlimited">Conversațiile includ toate fișierele din fiecare discuție, nu doar mesajele.</string>
+    <string name="backup_file_footer_no_files">Conținutul fișierelor nu este salvat — copia doar consemnează ce fișiere existau, iar restaurarea nu le va aduce înapoi.</string>
+    <string name="backup_file_footer_limited">Fișierele mai mari de %1$d MB sunt consemnate în copie, dar nu sunt incluse.</string>
+    <string name="backup_file_footer_unlimited">Copia include mesajele și fișierele conversațiilor alese și ale subagenților acestora.</string>
     <string name="backup_section_encryption">Criptare</string>
     <string name="backup_device_name">Nume dispozitiv</string>
     <string name="backup_device_name_footer">Folosit pentru a identifica acest dispozitiv în numele fișierelor de rezervă. Lasă gol pentru a folosi „%1$s”.</string>

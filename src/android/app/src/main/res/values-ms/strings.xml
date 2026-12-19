@@ -1234,6 +1234,11 @@
     <string name="backup_section_include">Sertakan</string>
     <string name="backup_include_footer">Pilih kandungan sandaran ini.</string>
     <string name="backup_category_chats">Sembang</string>
+    <string name="backup_choose_chats">Pilih sembang untuk disandarkan</string>
+    <string name="backup_all_chats">Semua sembang</string>
+    <string name="backup_selected_chats">Sembang dipilih · %1$d</string>
+    <string name="backup_chat_scope_hint">Pilih satu atau beberapa sembang untuk menyertakan mesej, sembang subejen dan fail dalam had saiz. Fail dikongsi dan kategori lain mempunyai suis berasingan.</string>
+    <string name="backup_chats_unavailable">Sesetengah sembang tidak tersedia. Semak pilihan anda dan cuba lagi.</string>
     <string name="backup_category_shared_files">Fail Dikongsi</string>
     <string name="backup_category_skills">Kemahiran</string>
     <string name="backup_category_memory">Memori &amp; Soul</string>
@@ -1245,9 +1250,9 @@
     <string name="backup_max_file_no_files">Jangan sandarkan fail</string>
     <string name="backup_max_file_unlimited">Tanpa had</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">Sembang merangkumi setiap fail dalam setiap perbualan, bukan hanya mesejnya. Kandungan fail tidak disandarkan — sandaran hanya menyenaraikan fail yang pernah wujud, dan pemulihan tidak akan mengembalikannya.</string>
-    <string name="backup_file_footer_limited">Sembang merangkumi setiap fail dalam setiap perbualan, bukan hanya mesejnya. Fail yang lebih besar daripada %1$d MB disenaraikan dalam sandaran tetapi tidak disertakan.</string>
-    <string name="backup_file_footer_unlimited">Sembang merangkumi setiap fail dalam setiap perbualan, bukan hanya mesejnya.</string>
+    <string name="backup_file_footer_no_files">Kandungan fail tidak disandarkan — sandaran hanya menyenaraikan fail yang pernah wujud, dan pemulihan tidak akan mengembalikannya.</string>
+    <string name="backup_file_footer_limited">Fail yang lebih besar daripada %1$d MB disenaraikan dalam sandaran tetapi tidak disertakan.</string>
+    <string name="backup_file_footer_unlimited">Sandaran merangkumi mesej dan fail sembang yang dipilih serta sembang subejennya.</string>
     <string name="backup_section_encryption">Penyulitan</string>
     <string name="backup_device_name">Nama Peranti</string>
     <string name="backup_device_name_footer">Digunakan untuk mengenal pasti peranti ini dalam nama fail sandaran. Biarkan kosong untuk menggunakan “%1$s”.</string>

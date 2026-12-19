@@ -38,7 +38,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.IconButton
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,9 +53,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,7 +69,8 @@ import androidx.compose.ui.res.stringResource
 import com.openminis.app.data.db.ChatDao
 import com.openminis.app.data.db.ChatSessionEntity
 import com.openminis.app.data.session.SessionStorage
-import com.openminis.app.data.session.SessionTree
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,21 +87,17 @@ internal fun aggregateSessionStorage(
     sessions: List<ChatSessionEntity>,
     storage: SessionStorage,
 ): List<Triple<ChatSessionEntity, Long, Long>> {
-    val parentOf: Map<String, String?> = sessions.associate { it.id to it.parentSessionId }
-    val minis = sessions.associate { it.id to storage.minisSize(it.id) }
-    val media = storage.mediaSizesBySession(sessions.map { it.id }.toSet())
-    val minisByRoot = SessionTree.aggregateToRoots(parentOf, minis)
-    val mediaByRoot = SessionTree.aggregateToRoots(parentOf, media)
-    return sessions
-        .filter { SessionTree.rootOf(it.id, parentOf) == it.id }
-        .map { Triple(it, minisByRoot[it.id] ?: 0L, mediaByRoot[it.id] ?: 0L) }
+    val index = StorageSessionIndex(sessions)
+    val sizes = scanSessionDisk(storage, index.byId.keys, includeOrphans = false)
+    return index.members.keys.map { root ->
+        val row = index.row(root, sizes)
+        Triple(index.byId.getValue(root), row.minisSize, row.mediaSize)
+    }
 }
 
 /**
- * Settings › Storage. [T-android-storage-usage-cache] Everything shown comes
- * from [StorageUsageViewModel], scoped to this destination's back-stack entry:
- * measured once per visit, then updated incrementally. Returning from a
- * session's detail page no longer re-measures anything.
+ * Settings › Storage. The destination owns the measurements across detail navigation.
+ * Show titles while sizing files, and publish the overview categories independently.
  *
  * Multi-select (like a mail list): the "Select" action in the top bar, or a
  * long-press on a session row, enters it; rows then toggle on tap, the top
@@ -117,9 +119,26 @@ internal fun StorageManagementScreen(
     var showBatchClearDialog by remember { mutableStateOf(false) }
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
 
-    // Runs each time the list comes back on screen; a no-op unless the rootfs
-    // screen was opened in between.
-    LaunchedEffect(Unit) { vm.onListShown() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(vm, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.onListShown() }
+    }
+
+    val usage = state.usage
+    val sessions = usage.sessions
+    val query = state.searchQuery
+    val bySize = state.sortBySize
+    // Default ordering is already materialized. Keep search/sort out of composition, including
+    // selection changes. Do not leave deleted rows clickable while a new snapshot is filtered.
+    var filtered by remember(sessions) {
+        mutableStateOf(emptyList<SessionStorageInfo>(), referentialEqualityPolicy())
+    }
+    val useDefault = query.isBlank() && bySize
+    LaunchedEffect(sessions, query, bySize) {
+        if (!useDefault) filtered = withContext(Dispatchers.Default) { sessions.visible(query, bySize) }
+    }
+    val visibleRows = if (useDefault) sessions.rows else filtered
+    fun sizeLabel(bytes: Long?): String = bytes?.let { Formatter.formatFileSize(context, it) } ?: "…"
 
     // System back leaves selection first, like the home list.
     BackHandler(enabled = state.selecting) { vm.stopSelecting() }
@@ -152,7 +171,7 @@ internal fun StorageManagementScreen(
         vm.consumeResult()
     }
 
-    val allSelected = state.rows.isNotEmpty() && state.selectedIds.containsAll(state.rows.map { it.id })
+    val allSelected = state.rows.isNotEmpty() && state.selectedIds.size == state.rows.size
 
     SettingsScaffold(
         title = when {
@@ -173,9 +192,20 @@ internal fun StorageManagementScreen(
                         ),
                     )
                 }
-            } else if (!state.isLoading && state.rows.isNotEmpty()) {
-                MinisTextButton(onClick = { vm.startSelecting() }) {
-                    Text(stringResource(R.string.sessionlist_select_action))
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (state.refreshing) {
+                        com.openminis.app.ui.theme.ExpressiveLoadingIndicator(modifier = Modifier.size(20.dp))
+                    } else {
+                        IconButton(onClick = vm::refresh, enabled = !state.writing) {
+                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.browser_reload))
+                        }
+                    }
+                    if (state.canManage && state.rows.isNotEmpty()) {
+                        MinisTextButton(onClick = { vm.startSelecting() }) {
+                            Text(stringResource(R.string.sessionlist_select_action))
+                        }
+                    }
                 }
             }
         },
@@ -201,18 +231,16 @@ internal fun StorageManagementScreen(
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             item(key = "overview") {
                 SettingsSection(header = stringResource(R.string.storage_section_overview)) {
-                    StorageBreakdownBarCard(
-                        shellSize = state.shellSize,
-                        dbSize = state.dbSize,
-                        sessionsSize = state.totalSessionSize,
-                        logsSize = state.logsCachesSize,
-                        orphanSize = state.orphanSize,
-                        deviceFreeBytes = state.deviceFreeBytes,
-                    )
+                    StorageBreakdownBarCard(usage)
+                    if (state.failed && !state.refreshing) {
+                        MinisTextButton(onClick = vm::refresh, enabled = !state.writing && !state.selecting) {
+                            Text(stringResource(R.string.overlay_completion_failed) + " · " + stringResource(R.string.chat_longpress_retry))
+                        }
+                    }
                     StorageOverviewRow(
                         color = MaterialTheme.colorScheme.secondary,
                         label = stringResource(R.string.storage_overview_shell),
-                        value = Formatter.formatFileSize(context, state.shellSize),
+                        value = sizeLabel(usage.shellSize),
                         onClick = {
                             vm.onRootfsOpened()
                             onRootfsClick()
@@ -222,27 +250,27 @@ internal fun StorageManagementScreen(
                     StorageOverviewRow(
                         color = MaterialTheme.colorScheme.primary,
                         label = stringResource(R.string.storage_overview_database),
-                        value = Formatter.formatFileSize(context, state.dbSize),
+                        value = sizeLabel(usage.dbSize),
                         showDivider = true,
                     )
                     StorageOverviewRow(
                         color = MaterialTheme.colorScheme.tertiary,
                         label = stringResource(R.string.storage_overview_sessions),
-                        value = Formatter.formatFileSize(context, state.totalSessionSize),
+                        value = sizeLabel(if (sessions.measured) sessions.totalSize else null),
                         showDivider = true,
                     )
-                    if (state.orphanSize > 0L || state.orphanDirCount > 0) {
+                    if (sessions.orphanSize > 0L || sessions.orphanDirCount > 0) {
                         StorageOverviewRow(
                             color = Color(0xFF8B5CF6),
-                            label = stringResource(R.string.storage_overview_orphans, state.orphanDirCount),
-                            value = Formatter.formatFileSize(context, state.orphanSize),
+                            label = stringResource(R.string.storage_overview_orphans, sessions.orphanDirCount),
+                            value = Formatter.formatFileSize(context, sessions.orphanSize),
                             showDivider = true,
                         )
                     }
                     StorageOverviewRow(
                         color = Color(0xFFD97706),
                         label = stringResource(R.string.storage_overview_logs_caches),
-                        value = Formatter.formatFileSize(context, state.logsCachesSize),
+                        value = sizeLabel(usage.logsCachesSize),
                         showDivider = false,
                     )
                 }
@@ -253,7 +281,7 @@ internal fun StorageManagementScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !state.isOptimizing && !state.isLoading) { vm.optimizeStorage() }
+                            .clickable(enabled = state.canManage && !state.selecting) { vm.optimizeStorage() }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -289,7 +317,7 @@ internal fun StorageManagementScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !state.isClearingLogs) { showClearLogsDialog = true }
+                            .clickable(enabled = state.canManage && !state.selecting) { showClearLogsDialog = true }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -316,7 +344,8 @@ internal fun StorageManagementScreen(
             item(key = "sessions-header") {
                 SettingsSection(header = stringResource(R.string.storage_section_sessions)) {
                     when {
-                        state.isLoading -> Row(
+                        state.rows.isEmpty() && !sessions.measured && state.failed -> Unit
+                        state.rows.isEmpty() && !sessions.measured -> Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(16.dp),
@@ -339,9 +368,8 @@ internal fun StorageManagementScreen(
                     }
                 }
             }
-            if (!state.isLoading) {
-                val visibleRows = state.filteredRows
-                itemsIndexed(visibleRows, key = { _, row -> row.id }) { index, session ->
+            if (visibleRows.isNotEmpty()) {
+                itemsIndexed(visibleRows, key = { _, row -> "session-${row.id}" }) { index, session ->
                     val last = visibleRows.size - 1
                     val shape = RoundedCornerShape(
                         topStart = if (index == 0) 14.dp else 0.dp,
@@ -380,11 +408,11 @@ internal fun StorageManagementScreen(
                         StorageSessionRow(
                             title = session.title ?: "Untitled",
                             subtitle = subtitleParts.joinToString(" · ").takeIf { it.isNotEmpty() },
-                            size = Formatter.formatFileSize(context, session.totalSize),
+                            size = sizeLabel(if (sessions.measured) session.totalSize else null),
                             selecting = state.selecting,
                             selected = session.id in state.selectedIds,
                             onClick = {
-                                if (state.selecting) vm.toggle(session.id) else onSessionClick(session.id)
+                                if (state.selecting) vm.toggle(session.id) else if (!state.writing) onSessionClick(session.id)
                             },
                             onLongClick = {
                                 if (state.selecting) vm.toggle(session.id) else vm.startSelecting(session.id)
@@ -607,45 +635,58 @@ fun SessionStorageDetailScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var session by remember { mutableStateOf<ChatSessionEntity?>(null) }
-    var minisSize by remember { mutableLongStateOf(0L) }
-    var mediaSize by remember { mutableLongStateOf(0L) }
-    var isClearing by remember { mutableStateOf(false) }
-    var showClearDialog by remember { mutableStateOf(false) }
-    // [T-android-child-session-delete-storage] This session plus every hidden
-    // child under it: sizes are the subtree's, and "clear" clears them all.
-    var memberIds by remember { mutableStateOf(listOf(sessionId)) }
+    var session by remember(sessionId) { mutableStateOf<SessionStorageInfo?>(null) }
+    var isClearing by remember(sessionId) { mutableStateOf(false) }
+    var showClearDialog by remember(sessionId) { mutableStateOf(false) }
+    var failedLoad by remember(sessionId) { mutableStateOf(false) }
+    var attempt by remember(sessionId) { mutableStateOf(0) }
+    var memberIds by remember(sessionId) { mutableStateOf(emptyList<String>()) }
 
-    val storage = remember { SessionStorage(context.filesDir) }
-    val sessionsDir = storage.sessionsRoot
-
-    fun reload() {
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                session = chatDao.getSession(sessionId)
-                val parentOf = chatDao.listSessions().associate { it.id to it.parentSessionId }
-                val members = SessionTree.membersOf(sessionId, parentOf).ifEmpty { listOf(sessionId) }
-                memberIds = members
-                minisSize = members.sumOf { storage.minisSize(it) }
-                mediaSize = storage.mediaSizesBySession(members.toSet()).values.sum()
+    LaunchedEffect(sessionId, chatDao, attempt) {
+        failedLoad = false
+        try {
+            val (members, row) = withContext(storageIo) {
+                val index = StorageSessionIndex(chatDao.listSessions())
+                val members = index.members[sessionId].orEmpty()
+                val sizes = scanSessionDisk(SessionStorage(context.filesDir), members.toSet(), false) { ensureActive() }
+                members to if (members.isEmpty()) null else index.row(sessionId, sizes)
             }
-            onMeasured(sessionId, minisSize, mediaSize)
+            memberIds = members
+            session = row
+            if (row != null) onMeasured(sessionId, row.minisSize, row.mediaSize) else failedLoad = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failedLoad = true
         }
     }
 
-    LaunchedEffect(Unit) { reload() }
-
+    val minisSize = session?.minisSize ?: 0L
+    val mediaSize = session?.mediaSize ?: 0L
     val totalSize = minisSize + mediaSize
     val hasFiles = totalSize > 0
 
     SettingsScaffold(title = session?.title ?: "Session", onBack = onBack) {
+        if (failedLoad) {
+            MinisTextButton(onClick = { attempt++ }) { Text(stringResource(R.string.chat_longpress_retry)) }
+            return@SettingsScaffold
+        }
+        if (session == null) {
+            com.openminis.app.ui.theme.ExpressiveLoadingIndicator(modifier = Modifier.size(22.dp))
+            return@SettingsScaffold
+        }
         SettingsSection(header = stringResource(R.string.storage_section_minis_files)) {
             if (minisSize > 0) {
                 SettingsValueRow(
                     title = stringResource(R.string.storage_browse_files),
                     value = Formatter.formatFileSize(context, minisSize),
                     onClick = {
-                        onBrowseFiles(File(sessionsDir, sessionId).absolutePath)
+                        if (!isClearing) scope.launch {
+                            val path = withContext(storageIo) {
+                                SessionStorage(context.filesDir).sessionDir(sessionId).absolutePath
+                            }
+                            onBrowseFiles(path)
+                        }
                     },
                     valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     showDivider = false,
@@ -736,18 +777,24 @@ fun SessionStorageDetailScreen(
                         // unconditionally, so a delete that removed nothing
                         // still looked like it worked. Report what survived,
                         // and re-measure rather than assuming zero.
-                        val failed = withContext(Dispatchers.IO) {
-                            // Cascade: the root's files and every child's.
-                            memberIds.flatMap { storage.deleteFilesDetailed(it).failedPaths }
+                        val failed = try {
+                            val (failures, remaining) = withContext(storageIo) {
+                                val storage = SessionStorage(context.filesDir)
+                                val failures = memberIds.flatMap { storage.deleteFilesDetailed(it).failedPaths }
+                                val sizes = scanSessionDisk(storage, memberIds.toSet(), false) { ensureActive() }
+                                failures to (sizes.workspaces.values.sum() to sizes.media.values.sum())
+                            }
+                            session = session?.copy(minisSize = remaining.first, mediaSize = remaining.second)
+                            onMeasured(sessionId, remaining.first, remaining.second)
+                            failures
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            failedLoad = true
+                            return@launch
+                        } finally {
+                            isClearing = false
                         }
-                        val remaining = withContext(Dispatchers.IO) {
-                            memberIds.sumOf { storage.minisSize(it) } to
-                                memberIds.sumOf { storage.mediaSize(it) }
-                        }
-                        minisSize = remaining.first
-                        mediaSize = remaining.second
-                        onMeasured(sessionId, remaining.first, remaining.second)
-                        isClearing = false
                         if (failed.isNotEmpty()) {
                             Toast.makeText(
                                 context,
@@ -775,14 +822,13 @@ fun SessionStorageDetailScreen(
 }
 
 @Composable
-private fun StorageBreakdownBarCard(
-    shellSize: Long,
-    dbSize: Long,
-    sessionsSize: Long,
-    logsSize: Long,
-    orphanSize: Long,
-    deviceFreeBytes: Long,
-) {
+private fun StorageBreakdownBarCard(usage: StorageUsageSnapshot) {
+    val shellSize = usage.shellSize ?: 0L
+    val dbSize = usage.dbSize ?: 0L
+    val logsSize = usage.logsCachesSize ?: 0L
+    val sessionsSize = usage.sessions.totalSize
+    val orphanSize = usage.sessions.orphanSize
+    val deviceFreeBytes = usage.deviceFreeBytes
     val context = LocalContext.current
     val total = (shellSize + dbSize + sessionsSize + logsSize + orphanSize).coerceAtLeast(1L)
     val segments = listOf(
@@ -805,7 +851,9 @@ private fun StorageBreakdownBarCard(
             Text(
                 text = stringResource(
                     R.string.storage_total_used_label,
-                    Formatter.formatFileSize(context, shellSize + dbSize + sessionsSize + logsSize + orphanSize),
+                    if (usage.complete) {
+                        Formatter.formatFileSize(context, shellSize + dbSize + sessionsSize + logsSize + orphanSize)
+                    } else "…",
                 ),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -831,7 +879,7 @@ private fun StorageBreakdownBarCard(
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            for ((color, bytes) in segments) {
+            if (usage.complete) for ((color, bytes) in segments) {
                 val frac = (bytes.toFloat() / total.toFloat()).coerceAtLeast(0.03f)
                 Box(
                     modifier = Modifier

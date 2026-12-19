@@ -1234,6 +1234,11 @@
     <string name="backup_section_include">Incluir</string>
     <string name="backup_include_footer">Escolha o que este backup vai conter.</string>
     <string name="backup_category_chats">Conversas</string>
+    <string name="backup_choose_chats">Escolher conversas para o backup</string>
+    <string name="backup_all_chats">Todas as conversas</string>
+    <string name="backup_selected_chats">Conversas selecionadas · %1$d</string>
+    <string name="backup_chat_scope_hint">Escolha uma ou mais conversas para incluir as mensagens, as conversas dos subagentes e os arquivos dentro do limite de tamanho. Arquivos compartilhados e outras categorias têm opções separadas.</string>
+    <string name="backup_chats_unavailable">Algumas conversas estão indisponíveis. Confira a seleção e tente de novo.</string>
     <string name="backup_category_shared_files">Arquivos compartilhados</string>
     <string name="backup_category_skills">Habilidades</string>
     <string name="backup_category_memory">Memória e Soul</string>
@@ -1245,9 +1250,9 @@
     <string name="backup_max_file_no_files">Não incluir arquivos</string>
     <string name="backup_max_file_unlimited">Sem limite</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">As conversas incluem todos os arquivos de cada uma, não só as mensagens. O conteúdo dos arquivos não entra no backup — ele só registra quais arquivos existiam, e a restauração não os traz de volta.</string>
-    <string name="backup_file_footer_limited">As conversas incluem todos os arquivos de cada uma, não só as mensagens. Arquivos maiores que %1$d MB ficam registrados no backup, mas não são incluídos.</string>
-    <string name="backup_file_footer_unlimited">As conversas incluem todos os arquivos de cada uma, não só as mensagens.</string>
+    <string name="backup_file_footer_no_files">O conteúdo dos arquivos não entra no backup — ele só registra quais arquivos existiam, e a restauração não os traz de volta.</string>
+    <string name="backup_file_footer_limited">Arquivos maiores que %1$d MB ficam registrados no backup, mas não são incluídos.</string>
+    <string name="backup_file_footer_unlimited">O backup inclui as mensagens e os arquivos das conversas escolhidas e dos respectivos subagentes.</string>
     <string name="backup_section_encryption">Criptografia</string>
     <string name="backup_device_name">Nome do dispositivo</string>
     <string name="backup_device_name_footer">Usado para identificar este dispositivo nos nomes dos arquivos de backup. Deixe vazio para usar “%1$s”.</string>

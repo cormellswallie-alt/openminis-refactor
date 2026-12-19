@@ -1291,6 +1291,11 @@
     <string name="backup_section_include">包含內容</string>
     <string name="backup_include_footer">選擇這份備份要包含哪些內容。</string>
     <string name="backup_category_chats">對話</string>
+    <string name="backup_choose_chats">選擇要備份的對話</string>
+    <string name="backup_all_chats">全部對話</string>
+    <string name="backup_selected_chats">已選 %1$d 個對話</string>
+    <string name="backup_chat_scope_hint">點選一或多個對話，備份其訊息、子代理對話及大小限制內的檔案。共享檔案等其他類別由各自的開關控制。</string>
+    <string name="backup_chats_unavailable">部分對話無法使用，請檢查選取項目後再試一次。</string>
     <string name="backup_category_shared_files">共用檔案</string>
     <string name="backup_category_skills">技能</string>
     <string name="backup_category_memory">記憶與 Soul</string>
@@ -1302,9 +1307,9 @@
     <string name="backup_max_file_no_files">不備份檔案</string>
     <string name="backup_max_file_unlimited">無限制</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">「對話」包含每段對話中的所有檔案，而不只是訊息。目前不會備份檔案內容——備份只會列出當時存在哪些檔案，復原時無法把它們找回來。</string>
-    <string name="backup_file_footer_limited">「對話」包含每段對話中的所有檔案，而不只是訊息。超過 %1$d MB 的檔案只會列在備份中，不會實際包含進去。</string>
-    <string name="backup_file_footer_unlimited">「對話」包含每段對話中的所有檔案，而不只是訊息。</string>
+    <string name="backup_file_footer_no_files">目前不會備份檔案內容——備份只會列出當時存在哪些檔案，復原時無法把它們找回來。</string>
+    <string name="backup_file_footer_limited">超過 %1$d MB 的檔案只會列在備份中，不會實際包含進去。</string>
+    <string name="backup_file_footer_unlimited">對話備份包含所選對話及其子代理對話的訊息和檔案。</string>
     <string name="backup_section_encryption">加密</string>
     <string name="backup_device_name">裝置名稱</string>
     <string name="backup_device_name_footer">用於在備份檔案名稱中識別本裝置。留空則使用「%1$s」。</string>

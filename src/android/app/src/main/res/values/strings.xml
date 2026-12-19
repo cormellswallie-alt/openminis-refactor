@@ -1433,6 +1433,11 @@
     <string name="backup_section_include">Include</string>
     <string name="backup_include_footer">Choose what this backup contains.</string>
     <string name="backup_category_chats">Chats</string>
+    <string name="backup_choose_chats">Choose chats to back up</string>
+    <string name="backup_all_chats">All chats</string>
+    <string name="backup_selected_chats">Selected chats · %1$d</string>
+    <string name="backup_chat_scope_hint">Tap one or more chats to include their messages, subagent chats and files within the size limit. Shared files and other categories have separate switches.</string>
+    <string name="backup_chats_unavailable">Some chats are unavailable. Check your selection and try again.</string>
     <string name="backup_category_shared_files">Shared Files</string>
     <string name="backup_category_skills">Skills</string>
     <string name="backup_category_memory">Memory &amp; Soul</string>
@@ -1445,9 +1450,9 @@
     <string name="backup_max_file_no_files">Don\'t back up files</string>
     <string name="backup_max_file_unlimited">Unlimited</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">Chats includes every file in each conversation, not just the messages. File contents are not being backed up — the backup lists which files existed, but restoring won\'t bring them back.</string>
-    <string name="backup_file_footer_limited">Chats includes every file in each conversation, not just the messages. Files larger than %1$d MB are listed in the backup but not included.</string>
-    <string name="backup_file_footer_unlimited">Chats includes every file in each conversation, not just the messages.</string>
+    <string name="backup_file_footer_no_files">File contents are not being backed up — the backup lists which files existed, but restoring won\'t bring them back.</string>
+    <string name="backup_file_footer_limited">Files larger than %1$d MB are listed in the backup but not included.</string>
+    <string name="backup_file_footer_unlimited">Chat backups include messages and files from the chosen chats and their subagent chats.</string>
     <!-- Encryption -->
     <string name="backup_section_encryption">Encryption</string>
     <string name="backup_device_name">Device Name</string>

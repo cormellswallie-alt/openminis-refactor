@@ -248,6 +248,8 @@ data class BackupManifest(
          * saw "9 providers". Counted separately so the UI can name them.
          */
         @SerialName("thinking_rules") val thinkingRules: Int? = null,
+        /** Explicitly selected top-level chats. Omitted for full backups and older packages. */
+        @SerialName("selected_chats") val selectedChats: Int? = null,
     )
 
     /** §3.4. `maxFileBytes == null` means unlimited — the default. */

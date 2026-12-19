@@ -10,11 +10,7 @@ import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/**
- * The archive has to stay readable by iOS's hand-rolled parser, which is
- * stricter than any ZIP library: STORED only, classic 32-bit central directory,
- * no ZIP64. These tests pin the properties that parser depends on.
- */
+/** Exercise streaming archives including ZIP64 and the iOS member size constraint. */
 class BackupZipTest {
 
     private lateinit var tmp: File
@@ -92,28 +88,14 @@ class BackupZipTest {
         assertTrue(File(dest, "blobs/ab/abcdef").readBytes().contentEquals(ByteArray(4096) { it.toByte() }))
     }
 
-    /**
-     * The ZIP64 guard. Without it, ZipOutputStream promotes the archive on its
-     * own and iOS reads the saturated 0xFFFF entry count as 65 535 — extracting
-     * a subset and calling the restore a success. Refusing up front is the only
-     * safe behaviour, because the damage is invisible on the writing side.
-     */
     @Test
-    fun `refuses an archive with more entries than the classic EOCD can count`() {
+    fun `zip64 keeps all entries beyond the classic count`() {
         val dir = File(tmp, "many").apply { mkdirs() }
-        // Build the file list cheaply — 65 536 empty files, one over the limit.
-        for (i in 0..65_535) File(dir, "f$i").writeBytes(ByteArray(0))
-
-        var message: String? = null
-        try {
-            BackupZip.archive(dir, File(tmp, "too-many.minisbak"))
-        } catch (e: BackupZip.ZipException) {
-            message = e.message
-        }
-        assertTrue(
-            "an over-large entry count must be refused before writing, got: $message",
-            message?.contains("65535") == true,
-        )
+        for (i in 0..65_535) File(dir, "f$i").createNewFile()
+        val out = File(tmp, "many.minisbak")
+        BackupZip.archive(dir, out)
+        java.util.zip.ZipFile(out).use { assertEquals(65_536, it.size()) }
+        assertEquals(65_536, BackupZip.listEntries(out).size)
     }
 
     /** §5.5: a malicious package must not write outside the destination. */

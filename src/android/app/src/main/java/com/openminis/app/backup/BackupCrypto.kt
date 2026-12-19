@@ -1,5 +1,6 @@
 package com.openminis.app.backup
 
+import com.openminis.app.backup.BackupBlobStore.Companion.toHex
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -179,26 +180,42 @@ object BackupCrypto {
      * `nonce ‖ ciphertext ‖ tag`. A zero-length file writes zero segments; the
      * magic alone marks it as encrypted.
      */
-    fun encryptFile(source: File, destination: File, key: ByteArray, path: String) {
-        source.inputStream().buffered().use { input ->
-            destination.outputStream().buffered().use { output ->
+    private val random = SecureRandom()
+
+    fun encryptFile(
+        source: File, destination: File, key: ByteArray, path: String,
+        expectedDigest: String? = null, checkActive: () -> Unit = {},
+    ) {
+        val digest = expectedDigest?.let { MessageDigest.getInstance("SHA-256") }
+        checkActive()
+        val chunk = ByteArray(source.length().coerceIn(1L, SEGMENT_SIZE.toLong()).toInt())
+        source.inputStream().use { input ->
+            java.io.DataOutputStream(destination.outputStream().buffered()).use { output ->
                 output.write(MAGIC)
                 var index = 0
                 while (true) {
-                    val chunk = readUpTo(input, SEGMENT_SIZE) ?: break
-                    val nonce = ByteArray(NONCE_BYTES).also { SecureRandom().nextBytes(it) }
+                    checkActive()
+                    var count = 0
+                    while (count < chunk.size) {
+                        val n = input.read(chunk, count, chunk.size - count)
+                        if (n < 0) break
+                        count += n
+                    }
+                    if (count == 0) break
+                    digest?.update(chunk, 0, count)
+                    val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
                     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                    cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"),
-                        GCMParameterSpec(TAG_BITS, nonce))
-                    cipher.updateAAD(aad(path, index))
-                    val sealed = cipher.doFinal(chunk)
-                    val combined = nonce + sealed
-                    output.write(ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN)
-                        .putInt(combined.size).array())
-                    output.write(combined)
-                    index += 1
+                    cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
+                    cipher.updateAAD(aad(path, index++))
+                    val sealed = cipher.doFinal(chunk, 0, count)
+                    output.writeInt(nonce.size + sealed.size)
+                    output.write(nonce)
+                    output.write(sealed)
                 }
             }
+        }
+        if (digest != null && digest.digest().toHex() != expectedDigest) {
+            throw BackupException("File changed during backup: ${source.name}")
         }
     }
 
@@ -284,19 +301,6 @@ object BackupCrypto {
     }
 
     // MARK: - Stream helpers
-
-    /** Read up to [max] bytes; null at clean EOF, never a zero-length array. */
-    private fun readUpTo(input: InputStream, max: Int): ByteArray? {
-        val buf = ByteArray(max)
-        var read = 0
-        while (read < max) {
-            val n = input.read(buf, read, max - read)
-            if (n < 0) break
-            read += n
-        }
-        if (read == 0) return null
-        return if (read == max) buf else buf.copyOf(read)
-    }
 
     private fun readFully(input: InputStream, buf: ByteArray, offset: Int = 0): Boolean {
         var read = offset

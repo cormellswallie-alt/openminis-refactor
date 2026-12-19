@@ -1234,6 +1234,11 @@
     <string name="backup_section_include">Dahil Et</string>
     <string name="backup_include_footer">Bu yedeğin neleri içereceğini seçin.</string>
     <string name="backup_category_chats">Sohbetler</string>
+    <string name="backup_choose_chats">Yedeklenecek sohbetleri seç</string>
+    <string name="backup_all_chats">Tüm sohbetler</string>
+    <string name="backup_selected_chats">Seçilen sohbetler · %1$d</string>
+    <string name="backup_chat_scope_hint">Mesajları, alt aracı sohbetlerini ve boyut sınırına uyan dosyaları eklemek için bir veya daha fazla sohbet seçin. Paylaşılan dosyalar ve diğer kategoriler ayrı ayrı açılıp kapatılır.</string>
+    <string name="backup_chats_unavailable">Bazı sohbetler kullanılamıyor. Seçiminizi kontrol edip tekrar deneyin.</string>
     <string name="backup_category_shared_files">Paylaşılan Dosyalar</string>
     <string name="backup_category_skills">Beceriler</string>
     <string name="backup_category_memory">Hafıza ve Soul</string>
@@ -1245,9 +1250,9 @@
     <string name="backup_max_file_no_files">Dosyaları yedekleme</string>
     <string name="backup_max_file_unlimited">Sınırsız</string>
     <string name="backup_max_file_mb">%1$d MB</string>
-    <string name="backup_file_footer_no_files">Sohbetler, yalnızca mesajları değil her sohbetteki tüm dosyaları kapsar. Dosya içerikleri yedeklenmiyor — yedek yalnızca hangi dosyaların bulunduğunu listeler ve geri yükleme onları geri getirmez.</string>
-    <string name="backup_file_footer_limited">Sohbetler, yalnızca mesajları değil her sohbetteki tüm dosyaları kapsar. %1$d MB üzerindeki dosyalar yedekte listelenir ancak içerilmez.</string>
-    <string name="backup_file_footer_unlimited">Sohbetler, yalnızca mesajları değil her sohbetteki tüm dosyaları kapsar.</string>
+    <string name="backup_file_footer_no_files">Dosya içerikleri yedeklenmiyor — yedek yalnızca hangi dosyaların bulunduğunu listeler ve geri yükleme onları geri getirmez.</string>
+    <string name="backup_file_footer_limited">%1$d MB üzerindeki dosyalar yedekte listelenir ancak içerilmez.</string>
+    <string name="backup_file_footer_unlimited">Yedek, seçilen sohbetlerin ve alt aracı sohbetlerinin mesajlarını ve dosyalarını içerir.</string>
     <string name="backup_section_encryption">Şifreleme</string>
     <string name="backup_device_name">Aygıt Adı</string>
     <string name="backup_device_name_footer">Bu aygıtı yedek dosya adlarında tanımlamak için kullanılır. “%1$s” kullanmak için boş bırakın.</string>

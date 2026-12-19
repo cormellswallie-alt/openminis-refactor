@@ -21,7 +21,20 @@ import java.security.MessageDigest
  *
  * @param maxFileBytes null = unlimited (the §3.4 default).
  */
-class BackupBlobStore(stagingRoot: File, private val maxFileBytes: Long?) {
+class BackupBlobStore(
+    stagingRoot: File,
+    private val maxFileBytes: Long?,
+    private val deferCopy: Boolean = false,
+    private val checkActive: () -> Unit = {},
+    private val onScannedMiB: ((Long) -> Unit)? = null,
+) {
+    /** The source stays owned by the user. Verify it again as it enters the archive. */
+    internal data class Source(val file: File, val size: Long, val crc: Long)
+    internal val sources = linkedMapOf<String, Source>()
+    private val buffer = ByteArray(256 * 1024)
+    private var scanned = 0L
+    private var nextUpdate = 64L shl 20
+
 
     /**
      * `blobs/<first 2 hex>/<sha256>` — the two-level fan-out keeps any single
@@ -52,7 +65,7 @@ class BackupBlobStore(stagingRoot: File, private val maxFileBytes: Long?) {
     /** Paths dropped by the cap, surfaced on the completion screen (§3.4). */
     val skippedPaths = mutableListOf<SkippedPath>()
 
-    data class SkippedPath(val path: String, val size: Long)
+    data class SkippedPath(val path: String, val size: Long, val reason: String = "size")
 
     sealed interface Outcome {
         data class Stored(val sha256: String, val size: Long) : Outcome
@@ -117,26 +130,50 @@ class BackupBlobStore(stagingRoot: File, private val maxFileBytes: Long?) {
         if (maxFileBytes != null && size > maxFileBytes) {
             skippedFiles += 1
             skippedBytes += size
-            skippedPaths.add(SkippedPath(logicalPath, size))
-            AppLogger.info(TAG, "[Backup] skip (size cap) $logicalPath size=$size > $maxFileBytes")
+            if (skippedPaths.size < 256) skippedPaths.add(SkippedPath(logicalPath, size))
             return Outcome.SkippedTooLarge(size)
         }
 
-        val digest = file.inputStream().use { sha256(it) }
+        val crc = java.util.zip.CRC32()
+        val hash = MessageDigest.getInstance("SHA-256")
+        var bytes = 0L
+        file.inputStream().use { input ->
+            while (true) {
+                checkActive()
+                val n = input.read(buffer)
+                if (n < 0) break
+                hash.update(buffer, 0, n)
+                crc.update(buffer, 0, n)
+                bytes += n
+                scanned += n
+                if (scanned >= nextUpdate) {
+                    nextUpdate = scanned + (64L shl 20)
+                    onScannedMiB?.invoke(scanned shr 20)
+                }
+            }
+        }
+        if (bytes != size) throw BackupException("File changed during backup: $logicalPath")
+        val digest = hash.digest().toHex()
         if (digest in seen) return Outcome.Duplicate(digest, size)
 
-        val dest = blobFile(digest)
-        dest.parentFile?.mkdirs()
-        // An identical digest means identical content, so an existing file is
-        // already correct — but `seen` missing it means a prior interrupted run
-        // left it. Replace to be safe.
-        if (dest.exists()) dest.delete()
-        file.copyTo(dest, overwrite = true)
+        if (deferCopy) {
+            sources["blobs/${digest.take(2)}/$digest"] = Source(file, size, crc.value)
+        } else {
+            val dest = blobFile(digest)
+            dest.parentFile?.mkdirs()
+            file.copyTo(dest, overwrite = true, bufferSize = buffer.size)
+        }
 
         seen.add(digest)
         totalBytesStored += size
         _blobIndex.add(BackupBlobIndexEntry(digest, size, logicalPath, sessionId, mimeType(logicalPath)))
         return Outcome.Stored(digest, size)
+    }
+
+    internal fun recordUnreadable(path: String, size: Long) {
+        skippedFiles++
+        skippedBytes += size
+        if (skippedPaths.size < 256) skippedPaths.add(SkippedPath(path, size, "unreadable"))
     }
 
     /** Offer in-memory bytes (generated content that never hits disk). */
@@ -145,7 +182,7 @@ class BackupBlobStore(stagingRoot: File, private val maxFileBytes: Long?) {
         if (maxFileBytes != null && size > maxFileBytes) {
             skippedFiles += 1
             skippedBytes += size
-            skippedPaths.add(SkippedPath(logicalPath, size))
+            if (skippedPaths.size < 256) skippedPaths.add(SkippedPath(logicalPath, size))
             return Outcome.SkippedTooLarge(size)
         }
         val digest = MessageDigest.getInstance("SHA-256").digest(data).toHex()
@@ -168,11 +205,11 @@ class BackupBlobStore(stagingRoot: File, private val maxFileBytes: Long?) {
 
         /**
          * Streaming SHA-256 — never loads the file into memory. Media offloads
-         * run to hundreds of MB, so this reads in 1MB chunks regardless of size.
+         * run to hundreds of MB. Reuse a bounded scratch buffer on each worker.
          */
         fun sha256(input: InputStream): String {
             val digest = MessageDigest.getInstance("SHA-256")
-            val buf = ByteArray(1024 * 1024)
+            val buf = hashBuffer.get()!!
             while (true) {
                 val n = input.read(buf)
                 if (n < 0) break
@@ -183,8 +220,14 @@ class BackupBlobStore(stagingRoot: File, private val maxFileBytes: Long?) {
 
         fun sha256OfFile(file: File): String = file.inputStream().buffered().use { sha256(it) }
 
-        private fun ByteArray.toHex(): String =
-            joinToString("") { "%02x".format(it) }
+        private val hashBuffer = ThreadLocal.withInitial { ByteArray(128 * 1024) }
+        internal fun ByteArray.toHex(): String = buildString(size * 2) {
+            val hex = "0123456789abcdef"
+            for (b in this@toHex) {
+                append(hex[(b.toInt() ushr 4) and 15])
+                append(hex[b.toInt() and 15])
+            }
+        }
 
         fun mimeType(path: String): String? =
             when (path.substringAfterLast('.', "").lowercase()) {
