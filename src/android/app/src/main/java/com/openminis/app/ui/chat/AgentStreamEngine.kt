@@ -31,6 +31,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -455,6 +456,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                             withContext(host.uiDispatcher) {
                                 host.appendSystemInfo(host.stringOverflowSelfHealNotice(), "compact")
                             }
+                            discardFailedBlocks(state, acc)
                             acc.resetForRetry(resetThrottle = false)
                             continue
                         }
@@ -521,13 +523,15 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                 val outboundHistory = host.prepareOutboundRequestHistory(state.lastContextTokens)
                 val dispatchInputTokens = host.recordOutboundDispatch(outboundHistory, state.loopProvider.model)
                 val maxTokens = host.dynamicMaxTokens(state.loopProvider, dispatchInputTokens)
-                state.loopProvider.streamMessage(
+                val responseStream = state.loopProvider.streamMessage(
                     messages = outboundHistory,
                     systemPrompt = state.loopSystemPrompt,
                     maxTokens = maxTokens,
                     tools = if (state.helperWrapUpInjected) emptyList() else host.agentTools,
                     thinkingLevel = if (state.loopProvider.model.supportsReasoning == true) host.thinkingLevel else ThinkingLevel.OFF,
                 )
+                if (state.helperWrapUpInjected) responseStream
+                else responseStream.flowOn(com.openminis.app.provider.ChatSearchScope())
             }
 
             turnChunks.collect { chunk ->
@@ -883,7 +887,11 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         acc: TurnStreamAccumulator,
         chunk: LLMStreamChunk.Usage,
     ) {
+        val previous = acc.lastUsage
         acc.lastUsage = chunk.usage
+        if (previous != null && previous.latestContextTokens == chunk.usage.latestContextTokens &&
+            previous.inputTokens == chunk.usage.inputTokens && previous.cacheReadInputTokens == chunk.usage.cacheReadInputTokens &&
+            previous.cacheCreationInputTokens == chunk.usage.cacheCreationInputTokens) return
         if (chunk.usage.latestContextTokens > 0) {
             state.lastContextTokens = chunk.usage.latestContextTokens
         } else if (chunk.usage.inputTokens > 0) {
@@ -931,6 +939,13 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         acc.hasUnflushedThinking = false
     }
 
+    private fun discardFailedBlocks(state: RunState, acc: TurnStreamAccumulator) {
+        synchronized(state.allToolBlocks) {
+            while (state.allToolBlocks.size > acc.turnStartBlockIndex) state.allToolBlocks.removeAt(state.allToolBlocks.lastIndex)
+        }
+        state.latestToolInputs.clear()
+    }
+
     private suspend fun runRetryCountdownAndRollback(
         state: RunState,
         acc: TurnStreamAccumulator,
@@ -968,7 +983,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
             }
         }
         if (rolledBackSnapshot != null) {
-            publishUi(state, content = acc.withPrefix(state.accumulatedText), blocks = rolledBackSnapshot)
+            publishUi(state, content = state.accumulatedText, blocks = rolledBackSnapshot)
         }
         acc.resetForRetry(resetThrottle = true)
     }
@@ -987,6 +1002,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
             )
         } ?: return false
 
+        discardFailedBlocks(state, acc)
         val next = nextCandidate.provider
         val isRealModelChange = next.model.id != state.loopProvider.model.id
         state.fallbackReasons.add("⚠️ ${state.loopProvider.model.displayName}: $reason")
@@ -1017,7 +1033,8 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
             )
             ArrayList(state.allToolBlocks)
         }
-        publishUi(state, content = acc.withPrefix(state.accumulatedText), blocks = fallbackSnapshot)
+        acc.turnStartBlockIndex = fallbackSnapshot.size
+        publishUi(state, content = state.accumulatedText, blocks = fallbackSnapshot)
         acc.resetForRetry(resetThrottle = false)
         return true
     }

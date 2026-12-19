@@ -123,7 +123,7 @@ internal class CompactionHistory {
             for (msg in preAnchorRaw) {
                 for (part in msg.contentParts) {
                     if (part is AgentContentPart.ToolResult && part.content.length > 1000) {
-                        droppedToolIds.add(part.id)
+                        droppedToolIds.add(ToolPairing.key(part.id))
                         droppedToolResultCount += 1
                     }
                 }
@@ -138,12 +138,12 @@ internal class CompactionHistory {
                 }
                 val kept = msg.contentParts.filter { part ->
                     when (part) {
-                        is AgentContentPart.ToolUse -> !droppedToolIds.contains(part.id)
-                        is AgentContentPart.ToolResult -> !droppedToolIds.contains(part.id)
+                        is AgentContentPart.ToolUse -> !droppedToolIds.contains(ToolPairing.key(part.id))
+                        is AgentContentPart.ToolResult -> !droppedToolIds.contains(ToolPairing.key(part.id))
                         else -> true
                     }
                 }
-                if (kept.isEmpty()) continue // skip empty shells
+                if (kept.isEmpty() && msg.content.isBlank() && msg.imageParts.isEmpty() && msg.audioParts.isEmpty()) continue
                 preAnchorPruned.add(msg.copy(contentParts = kept))
             }
 

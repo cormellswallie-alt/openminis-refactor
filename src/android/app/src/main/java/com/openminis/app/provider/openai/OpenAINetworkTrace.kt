@@ -2,7 +2,9 @@ package com.openminis.app.provider.openai
 
 import com.openminis.app.data.model.LLMError
 import com.openminis.app.data.model.LLMStreamChunk
+import com.openminis.app.provider.cancelCallOnStop
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.Call
@@ -72,6 +74,7 @@ internal object OpenAINetworkTransport {
         val call = client.newCall(
             request.newBuilder().tag(CallWatchState::class.java, watchState).build(),
         )
+        watchdogScope.cancelCallOnStop(call)
         val ttfbTimedOut = java.util.concurrent.atomic.AtomicBoolean(false)
         val headersArrived = java.util.concurrent.atomic.AtomicBoolean(false)
         val callStartNanos = System.nanoTime()
@@ -114,6 +117,7 @@ internal object OpenAINetworkTransport {
         val response = try {
             call.execute()
         } catch (e: IOException) {
+            watchdogScope.ensureActive()
             if (ttfbTimedOut.get()) {
                 throw LLMError.TransientError(
                     "no response from server (${ttfbTimeoutMs / 1000}s TTFB) — check network/proxy",

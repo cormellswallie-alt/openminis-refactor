@@ -216,17 +216,15 @@ class ToolCallDeltaAccumulationTest {
      * it did.
      */
     @Test
-    fun `a stream cut mid-arguments surfaces empty args plus the raw tail, never a fabricated object`() {
+    fun `a stream cut mid-arguments preserves raw tail but cannot complete a tool`() {
         val chunks = stream(
             sse(
                 toolDelta(0, id = "call_t", name = "file_write", args = """{"path":"/tmp/x.txt","content":"partial te"""),
                 done = false,
             ),
         )
-        val done = completes(chunks).single()
-        assertEquals("call_t", done.id)
-        assertEquals("file_write", done.name)
-        assertEquals("the reducer must not invent fields from a cut stream", 0, done.args.length())
+        assertTrue("cut arguments are not an executable call", completes(chunks).isEmpty())
+        val done = LLMStreamChunk.ToolCallComplete("call_t", "file_write", JSONObject())
         val rawTail = chunks.filterIsInstance<LLMStreamChunk.ToolInputDelta>().last().accumulated
         assertEquals("""{"path":"/tmp/x.txt","content":"partial te""", rawTail)
         assertTrue("the tail is genuinely unparseable", runCatching { JSONObject(rawTail) }.isFailure)
@@ -318,7 +316,7 @@ class ToolCallDeltaAccumulationTest {
 
     /** Responses stream cut before `output_item.done`: flushed with empty args, never fabricated. */
     @Test
-    fun `responses stream cut mid-arguments flushes the call with empty args`() {
+    fun `responses stream cut mid-arguments cannot complete a tool`() {
         val chunks = stream(
             sse(
                 """{"type":"response.output_item.added","item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"file_write"}}""",
@@ -327,13 +325,24 @@ class ToolCallDeltaAccumulationTest {
             ),
             responses = true,
         )
-        val done = completes(chunks).single()
-        assertEquals("call_1|fc_1", done.id)
-        assertEquals(0, done.args.length())
+        assertTrue("cut arguments are not an executable call", completes(chunks).isEmpty())
         assertEquals(
             """{"path":"/x","content":"partia""",
             chunks.filterIsInstance<LLMStreamChunk.ToolInputDelta>().last().accumulated,
         )
         assertNull(chunks.filterIsInstance<LLMStreamChunk.Finished>().firstOrNull()?.stopReason)
+    }
+
+    @Test fun `arguments done beats a truncated delta and output replay never doubles a call`() {
+        val item = """{"type":"function_call","id":"fc1","name":"read","call_id":"c1"}"""
+        val chunks = stream(sse(
+            """{"type":"response.output_item.added","item":$item}""",
+            """{"type":"response.function_call_arguments.delta","item_id":"fc1","delta":"{"}""",
+            JSONObject().put("type","response.function_call_arguments.done").put("item_id","fc1").put("arguments","{\"x\":123}").toString(),
+            """{"type":"response.output_item.done","item":$item}""",
+            """{"type":"response.completed","response":{"status":"completed","output":[$item]}}""",
+        ), responses = true)
+        assertEquals(123, completes(chunks).single().args.getInt("x"))
+        assertEquals(1, chunks.filterIsInstance<LLMStreamChunk.Finished>().size)
     }
 }

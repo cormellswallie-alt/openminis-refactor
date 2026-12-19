@@ -423,6 +423,7 @@ data class ModelOverrides(
     val customHeaders: Map<String, String>? = null,
     /** Raw JSON merged into the request body for provider-specific knobs. */
     val extraBodyParams: JsonObject? = null,
+    val nativeWebSearch: Boolean = false,
 ) {
     val isEmpty: Boolean
         get() = displayName == null
@@ -441,6 +442,7 @@ data class ModelOverrides(
             && topP == null
             && customHeaders == null
             && extraBodyParams == null
+            && !nativeWebSearch
 }
 
 @Serializable

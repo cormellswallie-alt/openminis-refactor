@@ -32,6 +32,10 @@ import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import com.openminis.app.provider.failOnSilentEmptyCompletion
+import com.openminis.app.provider.cancelCallOnStop
+import com.openminis.app.provider.StreamEvents
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.ensureActive
 import com.openminis.app.provider.thinking.ThinkingRuleResolver
 
 class GeminiProvider(
@@ -41,6 +45,7 @@ class GeminiProvider(
     val isOAuth: Boolean = false,
     private val customUserAgent: String? = null,
 ) : LLMProvider {
+    internal var nativeSearch: com.openminis.app.provider.NativeWebSearch? = null
     override val name = "Google"
 
     private val resolvedBasePath: String = normalizeGeminiBasePath(basePath)
@@ -105,7 +110,7 @@ class GeminiProvider(
         thinkingLevel: ThinkingLevel,
     ): Flow<LLMStreamChunk> = rawStreamMessage(
         messages, systemPrompt, maxTokens, temperature, imageParts, tools, thinkingLevel,
-    ).failOnSilentEmptyCompletion(name)
+    ).flowOn(kotlinx.coroutines.Dispatchers.IO).failOnSilentEmptyCompletion(name)
 
     /**
      * [T-android-image-upload-format] One inline image as a Gemini part. Goes
@@ -134,6 +139,9 @@ class GeminiProvider(
         thinkingLevel: ThinkingLevel,
     ): Flow<LLMStreamChunk> = callbackFlow {
         val body = buildRequestBody(messages, systemPrompt, maxTokens, temperature, imageParts, tools, thinkingLevel)
+        val search = nativeSearch?.takeIf { coroutineContext[com.openminis.app.provider.ChatSearchScope.Key] != null }
+        search?.applyTo(body)
+        val citations = search?.let { com.openminis.app.provider.WebCitations() }
         val url = buildGenerateUrl(stream = true)
         val request = Request.Builder()
             .url(url)
@@ -144,26 +152,34 @@ class GeminiProvider(
             .applyUserAgentOverride(if (isCustomEndpoint) customUserAgent else null)
             .build()
 
-        val response = client.newCall(request).execute()
+        val streamingCall = client.newCall(request)
+        cancelCallOnStop(streamingCall)
+        val response = try { streamingCall.execute() } catch (e: java.io.IOException) {
+            coroutineContext.ensureActive()
+            throw e
+        }
         if (!response.isSuccessful) {
             val errorBody = response.body?.string() ?: ""
             response.close()
             throw mapHttpError(response.code, errorBody)
         }
 
-        val reader = BufferedReader(InputStreamReader(response.body!!.byteStream()))
+        val reader = BufferedReader(InputStreamReader(response.body!!.byteStream(), Charsets.UTF_8))
         try {
             var started = false
             var lastFinishReason: String? = null
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                val l = line ?: continue
-                if (!l.startsWith("data:")) continue
-                val payload = l.removePrefix("data:").trimStart()
-                if (payload.isEmpty() || payload == "[DONE]") continue
-
+            var sawDone = false
+            val events = StreamEvents(reader)
+            while (true) {
+                val payload = events.next() ?: break
+                if (payload == "[DONE]") { sawDone = true; break }
+                if (payload.isBlank()) continue
                 val json = try { JSONObject(payload) } catch (_: Exception) { continue }
+                citations?.read(json)
                 parseSseError(json, payload)?.let { throw it }
+                json.optJSONObject("promptFeedback")?.optString("blockReason")?.takeIf {
+                    it.isNotBlank() && it != "BLOCK_REASON_UNSPECIFIED"
+                }?.let { throw LLMError.ProviderError("Gemini blocked the prompt ($it)") }
 
                 if (!started) {
                     send(LLMStreamChunk.Started)
@@ -198,9 +214,17 @@ class GeminiProvider(
                     lastFinishReason = reason
                 }
             }
-            send(LLMStreamChunk.Finished(lastFinishReason ?: "end_turn"))
+            if (lastFinishReason in setOf("safety", "blocklist", "prohibited_content", "malformed_function_call", "unexpected_tool_call")) {
+                throw LLMError.ProviderError("Gemini stopped ($lastFinishReason)")
+            }
+            citations?.markdown()?.takeIf { it.isNotEmpty() }?.let { send(LLMStreamChunk.Text(it)) }
+            if (started && (lastFinishReason != null || sawDone)) {
+                send(LLMStreamChunk.Finished(lastFinishReason ?: "end_turn"))
+            }
         } catch (e: Exception) {
-            cancel("Stream error", mapError(e))
+            coroutineContext.ensureActive()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            throw mapError(e)
         } finally {
             reader.close()
             response.close()

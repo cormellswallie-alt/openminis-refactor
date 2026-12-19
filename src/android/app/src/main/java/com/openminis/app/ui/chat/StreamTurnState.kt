@@ -332,7 +332,7 @@ internal object AgentTurnBudget {
  */
 internal class TurnStreamAccumulator(
     val turn: Int,
-    val turnStartBlockIndex: Int,
+    var turnStartBlockIndex: Int,
 ) {
     // The turn and its current text block share one append-only buffer. A
     // block that follows a tool starts at a UTF-16 offset within this turn.

@@ -409,18 +409,8 @@ internal class ChatCompletionsStreamSession(
     private var sentFinished: Boolean = false
 
     override suspend fun onDoneSentinel(emit: suspend (LLMStreamChunk) -> Unit) {
-        thinkParser.finishTurn().let { fin ->
-            if (fin.thinking.isNotEmpty()) {
-                reasoningAccum.append(fin.thinking)
-                emit(LLMStreamChunk.ThinkingDelta(fin.thinking))
-            }
-            if (fin.visible.isNotEmpty()) emit(LLMStreamChunk.Text(fin.visible))
-        }
-        if (sawReasoningField || reasoningAccum.isNotEmpty()) {
-            emit(LLMStreamChunk.ReasoningContent(reasoningAccum.toString()))
-        }
-        emit(LLMStreamChunk.Finished(finishReason))
-        sentFinished = true
+        // Emit pending calls before Finished, including a bare [DONE].
+        sawFinishReason = true
     }
 
     override suspend fun processEvent(
@@ -571,6 +561,10 @@ internal class ChatCompletionsStreamSession(
             if (fin.visible.isNotEmpty()) emit(LLMStreamChunk.Text(fin.visible))
         }
 
+        if (!sawFinishReason) toolCallAccumulators.clear()
+        if (toolCallAccumulators.isNotEmpty() && finishReason == "length") {
+            throw LLMError.ProviderError("Stream ended with unfinished tool arguments")
+        }
         for ((idx, acc) in toolCallAccumulators) {
             if (acc.name.isNotEmpty()) {
                 val effectiveId = acc.id.ifEmpty { "call_idx_$idx" }
@@ -579,20 +573,14 @@ internal class ChatCompletionsStreamSession(
                     android.util.Log.d("ToolChain[Provider]", "→ ToolUseStart (synthesized) id=$effectiveId name=${acc.name}")
                     emit(LLMStreamChunk.ToolUseStart(effectiveId, acc.name))
                 }
-                val args = try { JSONObject(acc.args.toString()) } catch (_: Exception) { JSONObject() }
-                android.util.Log.d("ToolChain[Provider]", "→ ToolCallComplete id=$effectiveId name=${acc.name} args=${args.toString().take(300)}")
+                val args = if (acc.args.isBlank()) JSONObject() else try { JSONObject(acc.args.toString()) }
+                    catch (_: org.json.JSONException) { throw LLMError.ProviderError("Invalid function arguments (${acc.name})") }
+                android.util.Log.d("ToolChain[Provider]", "→ ToolCallComplete id=$effectiveId name=${acc.name}")
                 emit(LLMStreamChunk.ToolCallComplete(effectiveId, acc.name, args))
             }
         }
 
         if (sawFinishReason && !sentFinished) {
-            thinkParser.finishTurn().let { fin ->
-                if (fin.thinking.isNotEmpty()) {
-                    reasoningAccum.append(fin.thinking)
-                    emit(LLMStreamChunk.ThinkingDelta(fin.thinking))
-                }
-                if (fin.visible.isNotEmpty()) emit(LLMStreamChunk.Text(fin.visible))
-            }
             if (sawReasoningField || reasoningAccum.isNotEmpty()) {
                 emit(LLMStreamChunk.ReasoningContent(reasoningAccum.toString()))
             }

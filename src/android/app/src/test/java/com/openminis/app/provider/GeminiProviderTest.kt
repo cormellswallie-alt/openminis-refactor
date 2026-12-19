@@ -256,7 +256,7 @@ class GeminiProviderTest {
         val sseBody = buildString {
             appendLine("""data: {"candidates":[{"content":{"parts":[{"text":"Hello"}]}}]}""")
             appendLine()
-            appendLine("""data: {"candidates":[{"content":{"parts":[{"text":" world"}]}}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":2}}""")
+            appendLine("""data: {"candidates":[{"content":{"parts":[{"text":" world"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":2}}""")
             appendLine()
         }
 
@@ -311,9 +311,11 @@ class GeminiProviderTest {
     }
 
     @Test
-    fun `streamMessage defaults to end_turn when no finishReason in SSE`() = runBlocking {
+    fun `streamMessage defaults to end_turn for an explicit DONE sentinel without finishReason`() = runBlocking {
         val sseBody = buildString {
             appendLine("""data: {"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}""")
+            appendLine()
+            appendLine("data: [DONE]")
             appendLine()
         }
 

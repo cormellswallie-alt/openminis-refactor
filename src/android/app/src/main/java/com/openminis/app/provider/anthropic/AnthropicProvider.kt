@@ -30,6 +30,10 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 import com.openminis.app.provider.failOnSilentEmptyCompletion
+import com.openminis.app.provider.cancelCallOnStop
+import com.openminis.app.provider.StreamEvents
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.ensureActive
 import com.openminis.app.provider.thinking.ThinkingRuleResolver
 
 class AnthropicProvider(
@@ -45,6 +49,7 @@ class AnthropicProvider(
      */
     private val customUserAgent: String? = null,
 ) : LLMProvider {
+    internal var nativeSearch: com.openminis.app.provider.NativeWebSearch? = null
     override val name = "Anthropic"
     override val defaultMaxOutputTokens: Int get() = 64_000
 
@@ -113,7 +118,7 @@ class AnthropicProvider(
         thinkingLevel: ThinkingLevel,
     ): Flow<LLMStreamChunk> = rawStreamMessage(
         messages, systemPrompt, maxTokens, temperature, imageParts, tools, thinkingLevel,
-    ).failOnSilentEmptyCompletion(name)
+    ).flowOn(kotlinx.coroutines.Dispatchers.IO).failOnSilentEmptyCompletion(name)
 
     private fun rawStreamMessage(
         messages: List<LLMMessage>,
@@ -125,6 +130,9 @@ class AnthropicProvider(
         thinkingLevel: ThinkingLevel,
     ): Flow<LLMStreamChunk> = callbackFlow {
         val body = buildRequestBody(messages, systemPrompt, maxTokens, stream = true, temperature = temperature, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel)
+        val search = nativeSearch?.takeIf { coroutineContext[com.openminis.app.provider.ChatSearchScope.Key] != null }
+        search?.applyTo(body)
+        val citations = search?.let { com.openminis.app.provider.WebCitations() }
         // T302: serialize the body exactly once and pass the string to
         // buildRequest. Pre-T302 body.toString() ran twice per call (once
         // here, once inside buildRequest); each emitted string was tens of
@@ -140,7 +148,12 @@ class AnthropicProvider(
             headerMap[name] = request.headers[name] ?: ""
         }
 
-        val response = client.newCall(request).execute()
+        val streamingCall = client.newCall(request)
+        cancelCallOnStop(streamingCall)
+        val response = try { streamingCall.execute() } catch (e: java.io.IOException) {
+            coroutineContext.ensureActive()
+            throw e
+        }
         val durationMs = System.currentTimeMillis() - startTime
 
         if (!response.isSuccessful) {
@@ -181,46 +194,38 @@ class AnthropicProvider(
             )
         }
 
-        val reader = BufferedReader(InputStreamReader(response.body!!.byteStream()))
+        val reader = BufferedReader(InputStreamReader(response.body!!.byteStream(), Charsets.UTF_8))
         // Track current tool_use block being streamed
         var currentToolId: String? = null
         var currentToolName: String? = null
         val toolInputBuffer = StringBuilder()
 
         try {
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                val l = line ?: continue
-                if (!l.startsWith("data:")) continue
-                val payload = l.removePrefix("data:").trimStart()
-                if (payload.isEmpty()) continue
+            var runningUsage: LLMUsage? = null
+            var initialInput: JSONObject? = null
+            val events = StreamEvents(reader)
+            while (true) {
+                val payload = events.next() ?: break
+                if (payload.isBlank()) continue
                 if (payload == "[DONE]") break
-
-                val event = try { JSONObject(payload) } catch (_: Exception) { continue }
-                // [T-android-vm-store-leak] Gated on DEBUG. This dumps the ENTIRE
-                // raw SSE payload for every event — ~8.5k lines and 1.4 MB in a
-                // 3-hour device log, 20% of the whole file. The `$payload`
-                // interpolation builds that string BEFORE logcat decides whether
-                // anything is listening, so a release build paid the allocation
-                // and the I/O in full. Note the T321 summary right below this
-                // deliberately logs only counts and lengths "never the actual
-                // delta text — keeps log volume bounded"; this line was quietly
-                // undoing that.
-                //
-                // NOT the cause of the stutter this was filed under (the log
-                // shows the heaviest SSE hour had ZERO of the blocking GCs), but
-                // it is real per-token overhead on the hot streaming path and
-                // does not belong in a shipped build.
-                if (com.openminis.app.BuildConfig.DEBUG) {
-                    android.util.Log.d("ToolChain[Provider]", "RAW SSE: $payload")
+                val event = try {
+                    JSONObject(payload)
+                } catch (_: org.json.JSONException) {
+                    if (events.event == "error") throw LLMError.ProviderError("Invalid stream error frame")
+                    continue
                 }
+                citations?.read(event)
+                if (!event.has("type") && events.event != null) event.put("type", events.event)
                 val eventType = event.safeOptString("type", "")
 
                 when (eventType) {
+                    "message_stop" -> break
                     "message_start" -> {
                         send(LLMStreamChunk.Started)
                         event.optJSONObject("message")?.optJSONObject("usage")?.let { usage ->
-                            send(LLMStreamChunk.Usage(parseUsage(usage)))
+                            val snapshot = parseUsage(usage, runningUsage)
+                            runningUsage = snapshot
+                            send(LLMStreamChunk.Usage(snapshot))
                         }
                     }
                     "content_block_start" -> {
@@ -228,6 +233,7 @@ class AnthropicProvider(
                         if (contentBlock?.safeOptString("type", "") == "tool_use") {
                             currentToolId = contentBlock.safeOptString("id", "")
                             currentToolName = contentBlock.safeOptString("name", "")
+                            initialInput = contentBlock.optJSONObject("input")
                             toolInputBuffer.clear()
                             android.util.Log.d("ToolChain[Provider]", "→ ToolUseStart id=$currentToolId name=$currentToolName")
                             send(LLMStreamChunk.ToolUseStart(currentToolId!!, currentToolName!!))
@@ -260,11 +266,11 @@ class AnthropicProvider(
                     "content_block_stop" -> {
                         if (currentToolId != null && currentToolName != null) {
                             val args = try {
-                                JSONObject(toolInputBuffer.toString())
-                            } catch (_: Exception) {
-                                JSONObject()
+                                if (toolInputBuffer.isEmpty()) initialInput ?: JSONObject() else JSONObject(toolInputBuffer.toString())
+                            } catch (_: org.json.JSONException) {
+                                throw LLMError.ProviderError("Invalid function arguments ($currentToolName)")
                             }
-                            android.util.Log.d("ToolChain[Provider]", "→ ToolCallComplete id=$currentToolId name=$currentToolName args=${args.toString().take(300)}")
+                            android.util.Log.d("ToolChain[Provider]", "→ ToolCallComplete id=$currentToolId name=$currentToolName")
                             send(LLMStreamChunk.ToolCallComplete(currentToolId!!, currentToolName!!, args))
                             currentToolId = null
                             currentToolName = null
@@ -273,10 +279,15 @@ class AnthropicProvider(
                     }
                     "message_delta" -> {
                         event.optJSONObject("usage")?.let { usage ->
-                            send(LLMStreamChunk.Usage(parseUsage(usage)))
+                            val snapshot = parseUsage(usage, runningUsage)
+                            runningUsage = snapshot
+                            send(LLMStreamChunk.Usage(snapshot))
                         }
                         val stopReason = event.optJSONObject("delta")
                             ?.safeOptString("stop_reason", "")?.ifEmpty { null }
+                        if (stopReason == null) continue
+                        if (stopReason == "pause_turn") throw LLMError.ProviderError("Claude paused server-side tool execution (pause_turn)")
+                        citations?.markdown()?.takeIf { it.isNotEmpty() }?.let { send(LLMStreamChunk.Text(it)) }
                         send(LLMStreamChunk.Finished(stopReason))
                     }
                     // [T-android-fallback-providererror] Anthropic can emit an
@@ -316,7 +327,9 @@ class AnthropicProvider(
                 }
             }
         } catch (e: Exception) {
-            cancel("Stream error", mapError(e))
+            coroutineContext.ensureActive()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            throw mapError(e)
         } finally {
             reader.close()
             response.close()
@@ -1161,15 +1174,12 @@ class AnthropicProvider(
         return LLMResponse(text, stopReason, usage)
     }
 
-    private fun parseUsage(json: JSONObject): LLMUsage {
-        val inputTokens = json.optInt("input_tokens", 0)
-        return LLMUsage(
-            inputTokens = inputTokens,
-            outputTokens = json.optInt("output_tokens", 0),
-            cacheCreationInputTokens = json.optInt("cache_creation_input_tokens").takeIf { it > 0 },
-            cacheReadInputTokens = json.optInt("cache_read_input_tokens").takeIf { it > 0 },
-            latestContextTokens = inputTokens,
-        )
+    private fun parseUsage(json: JSONObject, previous: LLMUsage? = null): LLMUsage {
+        val fresh = json.optInt("input_tokens", previous?.inputTokens ?: 0)
+        val write = json.optInt("cache_creation_input_tokens", previous?.cacheCreationInputTokens ?: 0).takeIf { it > 0 }
+        val read = json.optInt("cache_read_input_tokens", previous?.cacheReadInputTokens ?: 0).takeIf { it > 0 }
+        return LLMUsage(fresh, json.optInt("output_tokens", previous?.outputTokens ?: 0), write, read,
+            latestContextTokens = fresh + (write ?: 0) + (read ?: 0))
     }
 
     private fun mapHttpError(statusCode: Int, body: String): LLMError {

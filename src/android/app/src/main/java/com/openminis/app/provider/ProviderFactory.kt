@@ -57,6 +57,7 @@ object ProviderFactory {
         // completions endpoint suffix at OpenAIProvider.kt:710 then
         // produces a single-slash join.
         val basePath = instance.effectiveBaseURL
+        val search = if (overrides?.nativeWebSearch == true) NativeWebSearch.resolve(instance, model.id) else null
         val provider: LLMProvider = when (instance.providerType) {
             ProviderType.anthropic -> {
                 val isOAuth = instance.credentialType == ProviderCredential.oauth
@@ -191,6 +192,7 @@ object ProviderFactory {
                         apiKey = effectiveKey,
                         model = model,
                         basePath = base,
+                        useResponsesAPI = search == NativeWebSearch.XAI,
                     ).also { it.supportsPriorityProcessing = true }
                 }
             }
@@ -296,6 +298,11 @@ object ProviderFactory {
         // merge helpers early-return and the built body stays byte-identical to
         // before this change.
         (provider as? OpenAIProvider)?.modelOverrides = overrides?.takeIf { !it.isEmpty }
+        when (provider) {
+            is OpenAIProvider -> provider.nativeSearch = search
+            is AnthropicProvider -> provider.nativeSearch = search
+            is GeminiProvider -> provider.nativeSearch = search
+        }
         return provider
     }
 }

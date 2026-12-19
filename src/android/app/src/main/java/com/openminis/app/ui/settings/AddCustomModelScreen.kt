@@ -50,6 +50,7 @@ fun AddCustomModelScreen(
     var modelId by remember(instanceId) { mutableStateOf("") }
     var displayName by remember(instanceId) { mutableStateOf("") }
     var supportsThinking by remember(instanceId) { mutableStateOf(false) }
+    var webSearch by remember(instanceId) { mutableStateOf(false) }
     var supportsVision by remember(instanceId) { mutableStateOf(false) }
 
     val trimmedId = modelId.trim()
@@ -63,7 +64,6 @@ fun AddCustomModelScreen(
     ) {
         SettingsSection(
             header = stringResource(R.string.add_provider_identity),
-            footer = stringResource(R.string.add_custom_model_id_footer, instance.providerType.displayName),
         ) {
             SettingsCardBlock {
                 RowLabel(text = stringResource(R.string.add_custom_model_model_id))
@@ -104,8 +104,8 @@ fun AddCustomModelScreen(
                 title = stringResource(R.string.modeldetail_image_input),
                 checked = supportsVision,
                 onCheckedChange = { supportsVision = it },
-                showDivider = false,
             )
+            NativeSearchSetting(instance, trimmedId, webSearch) { webSearch = it }
         }
 
         Spacer(Modifier.height(20.dp))
@@ -120,6 +120,7 @@ fun AddCustomModelScreen(
                     inputModalities = if (supportsVision) listOf("image") else null,
                 )
                 val overrides = ModelOverrides(
+                    nativeWebSearch = webSearch && com.openminis.app.provider.NativeWebSearch.resolve(instance, trimmedId) != null,
                     supportsReasoning = if (supportsThinking) true else null,
                     inputModalities = if (supportsVision) listOf("image") else null,
                 )

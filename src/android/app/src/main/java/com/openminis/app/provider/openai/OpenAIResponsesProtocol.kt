@@ -403,6 +403,7 @@ internal class ResponsesStreamSession(
     )
 
     private val responsesToolCalls = mutableMapOf<String, ResponsesToolCallAccumulator>()
+    private val completedIds = hashSetOf<String>()
     private var sawReasoningDelta = false
 
     override var sseEventCount: Int = 0
@@ -418,8 +419,8 @@ internal class ResponsesStreamSession(
     private var sentFinished: Boolean = false
 
     override suspend fun onDoneSentinel(emit: suspend (LLMStreamChunk) -> Unit) {
-        emit(LLMStreamChunk.Finished(finishReason))
-        sentFinished = true
+        if (!sawFinishReason) finishReason = if (responsesToolCalls.isNotEmpty() || completedIds.isNotEmpty()) "tool_use" else "stop"
+        sawFinishReason = true
     }
 
     override suspend fun processEvent(
@@ -495,19 +496,17 @@ internal class ResponsesStreamSession(
                     )
                 }
             }
-            type == "response.output_item.done" -> {
-                val item = event.optJSONObject("item") ?: return false
-                val itemType = item.optString("type", "")
-                if (itemType == "function_call") {
-                    val itemId = item.optString("id", "")
-                    val acc = responsesToolCalls.remove(itemId) ?: return false
-                    val argsStr = item.optString("arguments", acc.args.toString())
-                    val args = try { JSONObject(argsStr) } catch (_: Exception) { JSONObject() }
-                    val combined = OpenAIResponsesProtocol.combineResponsesAPIIds(acc.callId, itemId)
-                    android.util.Log.d("ToolChain[Provider]", "→ ToolCallComplete (Responses) id=$combined name=${acc.name} args=${args.toString().take(300)}")
-                    emit(LLMStreamChunk.ToolCallComplete(combined, acc.name, args))
+            type == "response.function_call_arguments.done" -> {
+                val value = event.optString("arguments", "")
+                if (value.isNotBlank()) responsesToolCalls[event.optString("item_id")]?.let {
+                    it.args.setLength(0)
+                    it.args.append(value)
                 }
             }
+            type == "response.output_item.done" -> {
+                event.optJSONObject("item")?.let { completeItem(it, emit) }
+            }
+            type == "error" -> throw LLMError.ProviderError(event.optString("message", "Responses stream error"))
             type == "response.failed" -> {
                 val resp = event.optJSONObject("response")
                 val err = resp?.optJSONObject("error")
@@ -559,7 +558,26 @@ internal class ResponsesStreamSession(
             type == "response.completed" -> {
                 val resp = event.optJSONObject("response")
                 val status = resp?.optString("status", "")
-                val sawToolCalls = responsesToolCalls.isNotEmpty() ||
+                resp?.optJSONArray("output")?.let { output ->
+                    val text = StringBuilder()
+                    for (i in 0 until output.length()) {
+                        val item = output.optJSONObject(i) ?: continue
+                        completeItem(item, emit)
+                        if (!sawNonBlankText && item.optString("type") == "message") {
+                            val parts = item.optJSONArray("content") ?: continue
+                            for (j in 0 until parts.length()) {
+                                val part = parts.optJSONObject(j) ?: continue
+                                if (part.optString("type") == "output_text") text.append(part.optString("text", ""))
+                            }
+                        }
+                    }
+                    if (text.isNotBlank()) {
+                        sawNonBlankText = true
+                        contentLen += text.length
+                        emit(LLMStreamChunk.Text(text.toString()))
+                    }
+                }
+                val sawToolCalls = completedIds.isNotEmpty() || responsesToolCalls.isNotEmpty() ||
                     (resp?.optJSONArray("output")?.let { out ->
                         var found = false
                         for (i in 0 until out.length()) {
@@ -600,16 +618,28 @@ internal class ResponsesStreamSession(
         return false
     }
 
+    private suspend fun completeItem(item: JSONObject, emit: suspend (LLMStreamChunk) -> Unit) {
+        if (item.optString("type") != "function_call" || item.optString("status") == "incomplete") return
+        val itemId = item.optString("id", "")
+        val acc = responsesToolCalls.remove(itemId)
+        val callId = item.optString("call_id", "").ifBlank { acc?.callId.orEmpty() }
+        val name = item.optString("name", "").ifBlank { acc?.name.orEmpty() }
+        if (callId.isBlank() || name.isBlank() || !completedIds.add(callId)) return
+        val raw = item.optString("arguments", "").ifBlank { acc?.args?.toString().orEmpty() }
+        val args = if (raw.isBlank()) JSONObject() else try { JSONObject(raw) } catch (_: org.json.JSONException) {
+            throw LLMError.ProviderError("Invalid function arguments ($name)")
+        }
+        val id = OpenAIResponsesProtocol.combineResponsesAPIIds(callId, itemId)
+        if (acc?.started != true) emit(LLMStreamChunk.ToolUseStart(id, name))
+        emit(LLMStreamChunk.ToolCallComplete(id, name, args))
+    }
+
     override suspend fun onStreamEnd(emit: suspend (LLMStreamChunk) -> Unit) {
-        for ((itemId, acc) in responsesToolCalls) {
-            if (acc.callId.isNotEmpty() && acc.name.isNotEmpty()) {
-                val args = try { JSONObject(acc.args.toString()) } catch (_: Exception) { JSONObject() }
-                val combined = OpenAIResponsesProtocol.combineResponsesAPIIds(acc.callId, itemId)
-                com.openminis.app.logging.AppLogger.warning(
-                    "OpenAIProvider",
-                    "Stream ended mid-tool-call id=$combined name=${acc.name} argsLen=${acc.args.length} — flushing as ToolCallComplete (T248)",
-                )
-                emit(LLMStreamChunk.ToolCallComplete(combined, acc.name, args))
+        if ((sawFinishReason || sentFinished) && finishReason != "length") {
+            for (id in responsesToolCalls.keys.toList()) {
+                if (responsesToolCalls[id]?.args?.isNotBlank() == true) {
+                    completeItem(JSONObject().put("id", id).put("type", "function_call"), emit)
+                }
             }
         }
         responsesToolCalls.clear()

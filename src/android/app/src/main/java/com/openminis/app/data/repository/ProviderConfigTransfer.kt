@@ -85,6 +85,7 @@ internal class ProviderConfigTransferService(private val repo: ProviderRepositor
                             entry.overrides.maxThinkingLevel?.let {
                                 o.put("maxThinkingLevel", it.name.lowercase())
                             }
+                            if (entry.overrides.nativeWebSearch) o.put("nativeWebSearch", true)
                             entry.overrides.temperature?.let { o.put("temperature", it) }
                             entry.overrides.topP?.let { o.put("topP", it) }
                             entry.overrides.customHeaders?.let { headers ->
@@ -610,6 +611,7 @@ internal class ProviderConfigTransferService(private val repo: ProviderRepositor
                                     for (k in h.keys()) put(k, h.optString(k, ""))
                                 }.takeIf { it.isNotEmpty() }
                             },
+                            nativeWebSearch = overridesObj.optBoolean("nativeWebSearch", false),
                             extraBodyParams = overridesObj.optJSONObject("extraBodyParams")?.let { ex ->
                                 runCatching {
                                     kotlinx.serialization.json.Json

@@ -188,26 +188,37 @@ internal object CompactionSummary {
      * output bodies so we stay well under any context window. Mirrors iOS
      * `buildConversationTextForSummary`.
      */
+    private fun preview(value: String, limit: Int): String {
+        if (value.length <= limit) return value
+        val left = limit * 3 / 5
+        val right = limit - left - 5
+        val start = if (value[left].isLowSurrogate()) left - 1 else left
+        val end = if (value[value.length - right].isLowSurrogate()) right - 1 else right
+        return value.take(start) + " […] " + value.takeLast(end)
+    }
+
     fun transcript(history: List<LLMMessage>): String = buildString {
         for (msg in history) {
             val role = msg.role.name.lowercase()
-            val text = msg.content.take(500)
-            if (text.isNotEmpty()) {
+            val text = preview(msg.content, 500)
+            val partsMirrorContent = msg.content.isNotEmpty() &&
+                msg.contentParts.filterIsInstance<AgentContentPart.Text>().joinToString("") { it.text } == msg.content
+            if (text.isNotEmpty() && !partsMirrorContent) {
                 append(role).append(": ").append(text).append('\n')
             }
             for (part in msg.contentParts) {
                 when (part) {
                     is AgentContentPart.Text -> {
-                        append(role).append(": ").append(part.text.take(500)).append('\n')
+                        append(role).append(": ").append(preview(part.text, 500)).append('\n')
                     }
                     is AgentContentPart.ToolUse -> {
-                        val preview = part.input.toString().take(200)
+                        val preview = preview(part.input.toString(), 200)
                         append(role).append(" [tool:").append(part.name).append("]: ")
                             .append(preview).append('\n')
                     }
                     is AgentContentPart.ToolResult -> {
                         append(role).append(" [result:").append(part.name).append("]: ")
-                            .append(part.content.take(500)).append('\n')
+                            .append(preview(part.content, 500)).append('\n')
                     }
                     is AgentContentPart.ImageData -> {
                         append(role).append(" [image: ").append(part.mimeType).append("]\n")
@@ -270,7 +281,9 @@ internal object CompactionSummary {
         // the segment that is actually running, not the one that just finished.
         onProgress(depth, spent)
         return try {
-            request(frame(conversationText))
+            request(frame(conversationText)).also {
+                if (it.isBlank()) throw LLMError.TransientError("Empty compaction segment")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -294,7 +307,9 @@ internal object CompactionSummary {
                 TAG,
                 "[Compact] Splitting ${messages.size} messages into ${firstHalf.size} + ${secondHalf.size} (depth=$depth)",
             )
-            val summary1 = summarize(firstHalf, null, callsIssued, onProgress, depth + 1, request)
+            // The previous marker is not in the new message slice. Send it
+            // exactly once, down the oldest branch, even on recursive splits.
+            val summary1 = summarize(firstHalf, previousSummary, callsIssued, onProgress, depth + 1, request)
             val summary2 = summarize(secondHalf, null, callsIssued, onProgress, depth + 1, request)
             // Join the partials textually — the caller stores a single summary
             // string, so segmentation stays invisible downstream.
@@ -305,8 +320,14 @@ internal object CompactionSummary {
 
     suspend fun request(userMessage: String, model: LLMModel?, provider: LLMProvider): String {
         val contextWindow = model?.contextWindow ?: 128_000
-        val estimatedInput = userMessage.length / 4
-        val maxOut = maxOf(1024, minOf(8192, contextWindow - estimatedInput))
+        val estimatedInput = com.openminis.app.data.ContextSizeMeter.estimateTokens(userMessage) +
+            com.openminis.app.data.ContextSizeMeter.estimateTokens(compactSummarySystemPrompt) + 64
+        val remaining = contextWindow - estimatedInput
+        val modelCap = model?.maxOutputTokens?.takeIf { it > 0 } ?: 8192
+        if (remaining < minOf(1024, modelCap)) {
+            throw LLMError.ProviderError("context_length_exceeded while budgeting summary", httpStatus = 400)
+        }
+        val maxOut = minOf(8192, modelCap, remaining)
         // [T-compact-idle-timeout] Stream rather than calling sendMessage.
         //
         // sendMessage is the same request underneath — every provider collects
@@ -317,6 +338,7 @@ internal object CompactionSummary {
         // lets the timer below measure silence instead of duration.
         val textBuf = StringBuilder()
         var chunks = 0L
+        var finished = false
         provider.streamMessage(
             messages = listOf(
                 LLMMessage(role = LLMMessage.Role.USER, content = userMessage)
@@ -345,7 +367,14 @@ internal object CompactionSummary {
             .collect { chunk ->
                 chunks++
                 if (chunk is LLMStreamChunk.Text) textBuf.append(chunk.text)
+                if (chunk is LLMStreamChunk.Finished) {
+                    if (chunk.stopReason?.lowercase() in setOf("length", "max_tokens", "max_output_tokens", "content_filter", "safety")) {
+                        throw LLMError.TransientError("Incomplete compaction segment (${chunk.stopReason})")
+                    }
+                    finished = true
+                }
             }
+        if (!finished || textBuf.isBlank()) throw LLMError.TransientError("Compaction ended without a complete summary")
         AppLogger.info(
             TAG,
             "[Compact] segment stream done: $chunks chunks, ${textBuf.length} chars",

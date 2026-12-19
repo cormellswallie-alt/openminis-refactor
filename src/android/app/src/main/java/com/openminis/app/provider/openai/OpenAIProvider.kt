@@ -28,6 +28,9 @@ import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import com.openminis.app.provider.failOnSilentEmptyCompletion
+import com.openminis.app.provider.StreamEvents
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.ensureActive
 
 class OpenAIProvider private constructor(
     private val apiKey: String?,
@@ -70,6 +73,7 @@ class OpenAIProvider private constructor(
      */
     private val azureBase: String? = null,
 ) : LLMProvider {
+    internal var nativeSearch: com.openminis.app.provider.NativeWebSearch? = null
     override val name = "OpenAI"
 
     private val dialect = OpenAIVendorDialect(
@@ -508,7 +512,7 @@ class OpenAIProvider private constructor(
         thinkingLevel: ThinkingLevel,
     ): Flow<LLMStreamChunk> = rawStreamMessage(
         messages, systemPrompt, maxTokens, temperature, imageParts, tools, thinkingLevel,
-    ).failOnSilentEmptyCompletion(name)
+    ).flowOn(kotlinx.coroutines.Dispatchers.IO).failOnSilentEmptyCompletion(name)
 
     private fun rawStreamMessage(
         messages: List<LLMMessage>,
@@ -548,6 +552,9 @@ class OpenAIProvider private constructor(
         } else {
             buildResponsesAPIBody(messages, systemPrompt, maxTokens, stream = true, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel)
         }
+        val search = nativeSearch?.takeIf { coroutineContext[com.openminis.app.provider.ChatSearchScope.Key] != null }
+        search?.applyTo(body)
+        val citations = search?.let { com.openminis.app.provider.WebCitations() }
         // T302: serialize the request body exactly once. Pre-T302 we called
         // body.toString() three times per request (debug log + OAuth byte
         // build + non-OAuth RequestBody), each materialising a fresh 30+ MB
@@ -664,7 +671,7 @@ class OpenAIProvider private constructor(
             )
         }
 
-        val reader = BufferedReader(InputStreamReader(response.body!!.byteStream()))
+        val reader = BufferedReader(InputStreamReader(response.body!!.byteStream(), Charsets.UTF_8))
 
         // [T-codex-gpt-image2-oauth-android] gpt-image-2: the Codex backend
         // streams the image as a base64 blob (PNG / JPEG / WebP) inside the SSE
@@ -698,34 +705,25 @@ class OpenAIProvider private constructor(
         }
         try {
             send(LLMStreamChunk.Started)
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                val l = line ?: continue
-                // Tolerate `data:` with or without the optional space — the
-                // HTML5 SSE spec only treats one leading space as ignorable,
-                // and some OpenAI-compatible servers (e.g. China Telecom's
-                // eaichat.ctyun.cn deepseek-v4-oc endpoint) emit `data:{...}`
-                // with no space. Strict `data: ` matching dropped every
-                // chunk on those providers, surfacing as empty-stream errors.
-                if (!l.startsWith("data:")) continue
-                val payload = l.removePrefix("data:").let {
-                    if (it.startsWith(" ")) it.removePrefix(" ") else it
-                }
+            val events = StreamEvents(reader)
+            while (true) {
+                val payload = events.next() ?: break
+                if (payload.isBlank()) continue
                 if (payload == "[DONE]") {
                     parser.onDoneSentinel { send(it) }
                     break
                 }
                 val event = try {
                     JSONObject(payload)
-                } catch (e: Exception) {
-                    com.openminis.app.logging.AppLogger.warning(
-                        "OpenAIProvider",
-                        "[T321] SSE JSON parse failed: ${e.message}",
-                    )
+                } catch (_: org.json.JSONException) {
+                    if (events.event == "error") throw LLMError.ProviderError("Invalid stream error frame")
                     continue
                 }
+                citations?.read(event)
+                if (!event.has("type") && events.event != null) event.put("type", events.event)
                 if (parser.processEvent(event) { send(it) }) break
             }
+            citations?.markdown()?.takeIf { it.isNotEmpty() }?.let { send(LLMStreamChunk.Text(it)) }
             parser.onStreamEnd { send(it) }
         } catch (e: Exception) {
             // T321: never silently swallow — log message + top-3 stack frames.
@@ -735,7 +733,9 @@ class OpenAIProvider private constructor(
                 "[T321] stream parse exception: ${e.javaClass.simpleName}: ${e.message} @ $frames " +
                     "(events=${parser.sseEventCount} contentLen=${parser.contentLen} reasoningLen=${parser.reasoningLen})"
             )
-            cancel("Stream error", mapError(e))
+            coroutineContext.ensureActive()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            throw mapError(e)
         } finally {
             reader.close()
             response.close()

@@ -61,6 +61,7 @@ fun ModelEntryDetailScreen(
     }
 
     val baseModel = entry.baseModel
+    var webSearch by remember(entryId) { mutableStateOf(entry.overrides.nativeWebSearch) }
     val overrides = entry.overrides
 
     var modelId by remember(entryId) { mutableStateOf(baseModel.id) }
@@ -156,7 +157,7 @@ fun ModelEntryDetailScreen(
                         if (audioOutput) add("audio")
                     }
                     val newOverrides = buildModelOverrides(
-                        existing = overrides,
+                        existing = overrides.copy(nativeWebSearch = webSearch),
                         displayNameText = displayName,
                         displayNameTouched = displayNameTouched,
                         maxOutputTokensText = maxOutputTokensText,
@@ -216,7 +217,6 @@ fun ModelEntryDetailScreen(
         // ── Capabilities ────────────────────────────────────────────────
         SettingsSection(
             header = stringResource(R.string.modeldetail_section_capabilities),
-            footer = stringResource(R.string.modeldetail_capabilities_footer),
         ) {
             SettingsCardBlock {
                 RowLabel(text = stringResource(R.string.modeldetail_context_window))
@@ -256,8 +256,8 @@ fun ModelEntryDetailScreen(
                 title = stringResource(R.string.modeldetail_thinking),
                 checked = thinkingEnabled,
                 onCheckedChange = { thinkingEnabled = it; thinkingTouched = true },
-                showDivider = false,
             )
+            NativeSearchSetting(instance, modelId, webSearch) { webSearch = it }
         }
 
         // ── Visibility ──────────────────────────────────────────────────
@@ -276,7 +276,6 @@ fun ModelEntryDetailScreen(
         // ── Input Modality ──────────────────────────────────────────────
         SettingsSection(
             header = stringResource(R.string.modeldetail_section_input_modality),
-            footer = stringResource(R.string.modeldetail_input_modality_footer),
         ) {
             SettingsSwitchRow(
                 title = stringResource(R.string.modeldetail_image_input),
@@ -304,7 +303,6 @@ fun ModelEntryDetailScreen(
         // ── Output Modality ─────────────────────────────────────────────
         SettingsSection(
             header = stringResource(R.string.modeldetail_section_output_modality),
-            footer = stringResource(R.string.modeldetail_output_modality_footer),
         ) {
             SettingsSwitchRow(
                 title = stringResource(R.string.modeldetail_image_output),
@@ -321,7 +319,6 @@ fun ModelEntryDetailScreen(
 
         // ── Quick Test ──
         SettingsSection(
-            footer = stringResource(R.string.quicktest_footer),
         ) {
             SettingsRow(
                 title = stringResource(R.string.quicktest_button),
@@ -335,7 +332,6 @@ fun ModelEntryDetailScreen(
         // ── Reset (only for built-in models that have been customized) ──
         if (!entry.isCustom && entry.isUserModified) {
             SettingsSection(
-                footer = stringResource(R.string.model_entry_restores_the_provider_reported_display_n),
             ) {
                 SettingsRow(
                     title = stringResource(R.string.model_entry_reset_to_default),
@@ -437,4 +433,31 @@ internal fun buildModelOverrides(
     topP = existing.topP,
     customHeaders = existing.customHeaders,
     extraBodyParams = existing.extraBodyParams,
+    nativeWebSearch = existing.nativeWebSearch,
 )
+
+@Composable
+internal fun NativeSearchSetting(
+    instance: com.openminis.app.data.model.ProviderInstance?, modelId: String,
+    checked: Boolean, onChange: (Boolean) -> Unit,
+) {
+    val route = com.openminis.app.provider.NativeWebSearch.resolve(instance, modelId)
+    var confirm by remember(modelId, route) { mutableStateOf(false) }
+    SettingsSwitchRow(
+        title = stringResource(R.string.model_native_search),
+        checked = checked && route != null,
+        enabled = route != null,
+        subtitle = if (route == null) stringResource(R.string.model_native_search_unavailable) else null,
+        onCheckedChange = { if (it) confirm = true else onChange(false) },
+        showDivider = false,
+    )
+    if (confirm && route != null) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text(stringResource(R.string.model_native_search)) },
+        text = { Text(stringResource(R.string.model_native_search_notice, route.label)) },
+        confirmButton = { MinisTextButton(onClick = { confirm = false; onChange(true) }) {
+            Text(stringResource(R.string.model_native_search_enable))
+        } },
+        dismissButton = { MinisTextButton(onClick = { confirm = false }) { Text(stringResource(R.string.common_cancel)) } },
+    )
+}

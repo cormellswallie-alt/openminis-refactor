@@ -308,7 +308,22 @@ internal suspend fun ChatViewModel.refreshOAuthProviderIfNeeded(
 ): LLMProvider {
     val isStaticOAuth = (initial as? com.openminis.app.provider.anthropic.AnthropicProvider)?.isOAuth == true ||
         (initial as? com.openminis.app.provider.gemini.GeminiProvider)?.isOAuth == true
-    if (!isStaticOAuth) return initial
+    if (!isStaticOAuth) {
+        // Returning from settings can leave the same provider object bound to an
+        // existing conversation. Refresh the per-model opt-in before the next turn.
+        val config = providerRepository.config.value
+        val entry = config.modelEntries.firstOrNull { it.id == modelState.activeEntryId.value } ?: return initial
+        val instance = config.instances.firstOrNull { it.id == entry.providerInstanceId } ?: return initial
+        if (instance.credentialType != com.openminis.app.data.model.ProviderCredential.apiKey ||
+            entry.model.id != initial.model.id) return initial
+        val enabled = if (entry.overrides.nativeWebSearch) {
+            com.openminis.app.provider.NativeWebSearch.resolve(instance, entry.model.id)
+        } else null
+        if (enabled == com.openminis.app.provider.NativeWebSearch.active(initial)) return initial
+        val apiKey = providerRepository.usableApiKey(instance) ?: return initial
+        return ProviderFactory.create(instance, apiKey, entry.model, context,
+            sessionId = activeSessionId, overrides = entry.overrides).also { modelState.currentProvider = it }
+    }
     return try {
         val entry = modelState.activeEntryId.value?.let { id ->
             providerRepository.config.value.modelEntries.find { it.id == id }
@@ -587,16 +602,16 @@ internal fun ChatViewModel.retryLastImpl() {
         // 3. GC orphaned tool_result parts whose tool_use is gone (mirrors
         //    iOS retry() :2114-2128). Walks backward so removeAt is safe.
         val liveToolUseIds = agentHistory.flatMap { m ->
-            m.contentParts.filterIsInstance<AgentContentPart.ToolUse>().map { it.id }
+            m.contentParts.filterIsInstance<AgentContentPart.ToolUse>().map { com.openminis.app.provider.ToolPairing.key(it.id) }
         }.toSet()
         for (i in agentHistory.indices.reversed()) {
             val m = agentHistory[i]
             if (m.role != LLMMessage.Role.USER) continue
             val cleanedParts = m.contentParts.filter { p ->
-                p !is AgentContentPart.ToolResult || p.id in liveToolUseIds
+                p !is AgentContentPart.ToolResult || com.openminis.app.provider.ToolPairing.key(p.id) in liveToolUseIds
             }
             when {
-                cleanedParts.isEmpty() && m.contentParts.isNotEmpty() ->
+                cleanedParts.isEmpty() && m.contentParts.isNotEmpty() && m.content.isBlank() && m.imageParts.isEmpty() && m.audioParts.isEmpty() ->
                     agentHistory.removeAt(i)
                 cleanedParts.size < m.contentParts.size ->
                     agentHistory[i] = m.copy(contentParts = cleanedParts)
