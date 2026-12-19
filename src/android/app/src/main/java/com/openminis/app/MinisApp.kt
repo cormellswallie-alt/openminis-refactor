@@ -719,6 +719,7 @@ class MinisApp : Application(), ImageLoaderFactory {
         }
         if (!dropFormulaCaches) return
         com.openminis.app.tools.WorkspaceIndex.clear()
+        com.openminis.app.data.ModelTokenMeter.trim()
 
         Log.i("MinisApp", "onTrimMemory(level=$level): releasing formula bitmap caches")
         runCatching { com.openminis.app.ui.chat.KatexWebViewPool.evictAll() }

@@ -1,5 +1,6 @@
 package com.openminis.app.sandbox
 
+import com.openminis.app.core.MinisCore
 import com.openminis.app.tools.NativeSearch
 import java.io.File
 
@@ -10,12 +11,18 @@ internal class HostReadBatch private constructor(private val files: List<HostRea
     fun run(
         filesDir: File, workspace: File, interrupted: java.util.function.BooleanSupplier? = null,
     ): String? {
-        if (!NativeSearch.available) return null
+        if (!NativeSearch.available && !MinisCore.available) return null
         val paths = Array(files.size) { files[it].path.removePrefix(BASE).toByteArray() }
         val base = filesDir.absolutePath + "/"
         val relative = workspace.absolutePath.removePrefix(base)
         if (!relative.startsWith("minis-sessions/") || !relative.endsWith("/workspace") ||
             relative.count { it == '/' } != 2) return null
+        if (MinisCore.available) {
+            val req = files.first()
+            val data = MinisCore.read(filesDir.absolutePath.toByteArray(), relative.toByteArray(),
+                paths, req.nativeOp, req.lines, interrupted) ?: return null
+            return render(data, true)
+        }
         val bytes = NativeSearch.readBatchBelow(
             filesDir.absolutePath.toByteArray(), relative.toByteArray(), paths, interrupted,
         ) ?: return null
@@ -23,14 +30,16 @@ internal class HostReadBatch private constructor(private val files: List<HostRea
     }
 
     // Complete the entire read and render before publishing even the first callback.
-    internal fun render(bytes: Array<ByteArray>): String? {
+    internal fun render(bytes: Array<ByteArray>): String? = render(bytes, false)
+
+    private fun render(bytes: Array<ByteArray>, native: Boolean): String? {
         if (bytes.size != files.size) return null
         val output = StringBuilder()
         var total = 0
         for ((i, request) in files.withIndex()) {
             val data = bytes[i]
             if (op == "wc") {
-                val count = if (request.option == "-l") data.count { it == 10.toByte() } else data.size
+                val count = if (native) data.decodeToString().toInt() else if (request.option == "-l") data.count { it == 10.toByte() } else data.size
                 total += count
                 output.append(count.toString().padStart(9)).append(' ').append(request.path).append('\n')
             } else {

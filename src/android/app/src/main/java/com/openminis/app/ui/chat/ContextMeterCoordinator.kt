@@ -33,7 +33,7 @@ internal class ContextMeterCoordinator(private val logTag: String) {
         ContextSizeMeter.ratioFor(modelId, ratios, lastLearnedRatio)
 
     fun measure(history: List<LLMMessage>, modelId: String?, override: Double?): Measurement {
-        val historyTokens = ContextSizeMeter.estimateTokens(history)
+        val historyTokens = com.openminis.app.data.ModelTokenMeter.history(history, modelId)
         val ratio = override ?: ratioFor(modelId)
         val source = if (override != null) "forced"
             else ContextSizeMeter.ratioSource(modelId, ratios, lastLearnedRatio)
@@ -45,7 +45,7 @@ internal class ContextMeterCoordinator(private val logTag: String) {
     fun recordDispatch(history: List<LLMMessage>, modelId: String?, window: Int): Int {
         dispatchModelId = modelId
         dispatchWindow = window
-        dispatchEstimate = ContextSizeMeter.estimateTokens(history) + fixedTokens
+        dispatchEstimate = com.openminis.app.data.ModelTokenMeter.history(history, modelId) + fixedTokens
         dispatchRatio = ratioFor(modelId)
         dispatchPredicted = ContextSizeMeter.calibrated(dispatchEstimate, dispatchRatio)
         return dispatchPredicted

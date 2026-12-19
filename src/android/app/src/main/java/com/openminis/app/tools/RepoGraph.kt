@@ -117,8 +117,16 @@ internal object RepoGraph {
 
         // Damped propagation over distinct symbol edges. A fixed pass count and
         // insertion order keep ties stable across cold, warm and incremental runs.
-        var rank = DoubleArray(nodes.size) { 1.0 }
-        repeat(4) {
+        val native = if (com.openminis.app.core.MinisCore.available && nodes.isNotEmpty()) {
+            val offsets = IntArray(nodes.size + 1)
+            nodes.forEachIndexed { i, node -> offsets[i + 1] = offsets[i] + node.outgoing.size }
+            val dest = IntArray(offsets.last())
+            var pos = 0
+            for (node in nodes) for (edge in node.outgoing) dest[pos++] = edge.owner.file
+            com.openminis.app.core.MinisCore.rank(offsets, dest)
+        } else null
+        var rank = native ?: DoubleArray(nodes.size) { 1.0 }
+        if (native == null) repeat(4) {
             checkRepoCancelled()
             val next = DoubleArray(nodes.size) { 0.2 }
             for ((i, node) in nodes.withIndex()) {

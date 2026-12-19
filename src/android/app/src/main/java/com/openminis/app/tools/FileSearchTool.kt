@@ -1,5 +1,6 @@
 package com.openminis.app.tools
 
+import com.openminis.app.core.MinisCore
 import android.content.Context
 import com.openminis.app.data.model.AgentToolDefinition
 import com.openminis.app.data.model.AgentToolParam
@@ -188,6 +189,10 @@ object FileSearchTool {
         val safeMaxResults = maxResults.coerceIn(1, MAX_RESULTS_HARD_CAP)
         val filter = pattern?.let { SearchFilter.create(it, literal, ignoreCase) }
         val matcher = compiledPattern?.matcher("")
+        val nativeTerms = filter?.nativeTerms ?: pattern?.takeIf { term ->
+            literal && !ignoreCase && term.length in 1..256 &&
+                term.none { it == '\u0000' || it == '\uFFFD' || it.isSurrogate() }
+        }?.toByteArray()
         val body = StringBuilder()
         var emitted = 0
         var matchedFiles = 0
@@ -221,6 +226,20 @@ object FileSearchTool {
                 if (bytes[i] == 0.toByte()) { skipped++; return true }
             }
             if (bytes.isEmpty() || filter?.maybe(bytes) == false) return true
+            if (nativeTerms != null && MinisCore.available) {
+                val hits = MinisCore.find(bytes, nativeTerms, ignoreCase, safeMaxResults - emitted)
+                if (hits != null) {
+                    checkSearchCancelled()
+                    for (i in hits.indices step 3) {
+                        val line = bytes.decodeToString(hits[i + 1], hits[i + 2])
+                        val clipped = if (line.length > 300) line.take(300) + "…" else line
+                        if (!emitEntry("${path()}:${hits[i]}: $clipped")) return false
+                        if (i == 0) matchedFiles++
+                        if (emitted == safeMaxResults) { truncated = true; return false }
+                    }
+                    return true
+                }
+            }
             val text = bytes.toString(Charsets.UTF_8)
             if (filter != null && !NativeSearch.available && !filter.maybe(text)) return true
             matcher.reset(text)

@@ -5,6 +5,7 @@ internal class SearchFilter private constructor(
     private val keys: List<String>, private val folded: Boolean, val plain: Boolean,
 ) {
     private val encoded = keys.joinToString("\u0000", postfix = "\u0000").toByteArray()
+    val nativeTerms = if (plain) encoded.copyOf(encoded.size - 1) else null
     fun maybe(bytes: ByteArray): Boolean = !NativeSearch.available ||
         NativeSearch.possibleMatch(bytes, encoded, folded)
     fun maybe(text: String): Boolean = folded || keys.any { text.contains(it) }

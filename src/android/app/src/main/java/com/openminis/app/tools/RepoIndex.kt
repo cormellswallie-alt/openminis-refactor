@@ -1,5 +1,6 @@
 package com.openminis.app.tools
 
+import com.openminis.app.core.MinisCore
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -15,7 +16,7 @@ internal fun checkRepoCancelled() {
 /** Incremental file facts plus one validated ranking. Owner changes invalidate all edges. */
 internal object RepoIndex {
     private data class Entry(
-        val stamp: WorkspaceIndex.Stamp?, val digest: ByteArray, val facts: RepoFacts, val cost: Int,
+        val stamp: WorkspaceIndex.Stamp?, val digest: ByteArray, val facts: RepoFacts, val cost: Int, val outlined: Boolean,
     )
 
     private val entries = LinkedHashMap<String, Entry>(256, .75f, true)
@@ -42,7 +43,8 @@ internal object RepoIndex {
         bytes = 0L
     }
 
-    private class Scan(val generation: Long) {
+    private class Scan(val generation: Long, val hints: List<String>) {
+        private var outlines = 0
         val digest = MessageDigest.getInstance("SHA-256")
         var weight = 0L
         var parsed = 0
@@ -51,7 +53,10 @@ internal object RepoIndex {
         fun visit(file: File, path: String, info: WorkspaceIndex.Stamp): Boolean {
             checkRepoCancelled()
             val entry = try {
-                load(file, info)
+                val focused = outlines < 4 && file.extension.lowercase() in setOf("kt", "kts") &&
+                    info.size <= 131072 && path.lowercase() in hints && MinisCore.available
+                if (focused) outlines++
+                load(file, info, focused)
             } catch (_: IOException) {
                 checkRepoCancelled()
                 null
@@ -62,11 +67,11 @@ internal object RepoIndex {
             return true
         }
 
-        private fun load(file: File, info: WorkspaceIndex.Stamp): Entry? {
+        private fun load(file: File, info: WorkspaceIndex.Stamp, focused: Boolean): Entry? {
             val key = file.absolutePath
             val cached = synchronized(entries) { entries[key] }
             val trusted = WorkspaceIndex.reliableStamp(key, info)
-            if (trusted && info.same(cached?.stamp)) return cached
+            if (trusted && info.same(cached?.stamp) && (!focused || cached?.outlined == true)) return cached
 
             // No byte cache here. Transient/coarse stamps and the JVM fallback require
             // actual content validation, even when size and mtime are identical.
@@ -84,12 +89,28 @@ internal object RepoIndex {
             }
             if (!info.same(WorkspaceIndex.stat(file)) || data.contains(0.toByte())) return null
             val fingerprint = digest.digest(data)
-            val facts = if (cached != null && cached.digest.contentEquals(fingerprint)) cached.facts else {
+            val same = cached?.takeIf { it.digest.contentEquals(fingerprint) }
+            var facts = same?.facts ?: run {
                 parsed++
-                RepoParser.parse(data.toString(Charsets.UTF_8), file.extension.lowercase())
+                val ext = file.extension.lowercase()
+                val raw = if (MinisCore.available) MinisCore.facts(data, ext.toByteArray()) else null
+                if (raw != null) NativeRepoFacts.decode(raw) else RepoParser.parse(data.toString(Charsets.UTF_8), ext)
             }
             checkRepoCancelled()
-            val entry = Entry(if (trusted) info else null, fingerprint, facts, 512 + key.length * 4 + facts.cost)
+            // Parse exactly the bytes just fingerprinted, not a reopened path. Keep
+            // only ranges for known definitions; the native tree dies with the call.
+            if (focused && same?.outlined != true) {
+                val ranges = MinisCore.outline(data)?.decodeToString()?.lineSequence()?.mapNotNull { row ->
+                    val fields = row.split('\t')
+                    if (fields.size != 3) null else (fields[0] to fields[1].toInt()) to fields[2].toInt()
+                }?.toMap().orEmpty()
+                if (ranges.isNotEmpty()) facts = RepoFacts(facts.namespace, facts.privateLines, facts.symbols.map { symbol ->
+                    val end = ranges[symbol.name to symbol.lineNumber]
+                    if (end != null && end > symbol.lineNumber) symbol.copy(endLine = end) else symbol
+                }, facts.uses, facts.limited)
+            }
+            val entry = Entry(if (trusted) info else null, fingerprint, facts, 512 + key.length * 4 + facts.cost,
+                focused || same?.outlined == true)
             if (weight + entry.cost <= budget) synchronized(entries) {
                 if (generation == RepoIndex.generation) {
                     val old = entries.put(key, entry)
@@ -117,10 +138,10 @@ internal object RepoIndex {
             throw CancellationException("Repo map interrupted")
         }
         try {
-            val scan = Scan(synchronized(entries) { generation })
+            val hints = RepoGraph.normalizedHints(focus)
+            val scan = Scan(synchronized(entries) { generation }, hints)
             val complete = RepoMapTool.walk(root, scan::visit)
             val path = root.absolutePath
-            val hints = RepoGraph.normalizedHints(focus)
             checkRepoCancelled()
             val previous = synchronized(entries) { lastRanking }
             if (complete && scan.parsed == 0 && previous != null && previous.matches(path, hints, scan.sources)) {

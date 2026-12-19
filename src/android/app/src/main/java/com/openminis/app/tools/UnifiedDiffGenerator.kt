@@ -1,7 +1,8 @@
 package com.openminis.app.tools
 
+import com.openminis.app.core.MinisCore
 /**
- * Pure Kotlin unified diff generator (`±3` context lines + `+added / -removed` stats)
+ * Unified diff generator (`±3` context lines + `+added / -removed` stats)
  * attached to `file_edit` and `file_write` responses for crisp reviewability on mobile
  * without spawning a PRoot `diff` process.
  */
@@ -27,6 +28,17 @@ object UnifiedDiffGenerator {
     ): DiffResult {
         if (before == after) {
             return DiffResult(0, 0, "")
+        }
+        if (before.length.toLong() + after.length <= 8_388_608 && MinisCore.available) {
+            val header = "--- $path\n+++ $path\n"
+            val native = MinisCore.patch(before.toByteArray(), after.toByteArray(), (maxChars - header.length).coerceAtLeast(0))
+            if (native != null) {
+                val text = native.decodeToString()
+                val a = text.indexOf('\n')
+                val b = text.indexOf('\n', a + 1)
+                return DiffResult(text.substring(0, a).toInt(), text.substring(a + 1, b).toInt(),
+                    (header + text.substring(b + 1)).trimEnd())
+            }
         }
         val oldLines = if (before.isEmpty()) emptyList() else before.lines()
         val newLines = if (after.isEmpty()) emptyList() else after.lines()

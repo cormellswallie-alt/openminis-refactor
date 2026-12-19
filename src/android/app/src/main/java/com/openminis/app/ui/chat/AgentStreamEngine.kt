@@ -534,6 +534,10 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                     acc.turnStartBlockIndex = snapshotToolBlocks(state).size
                 }
                 val outboundHistory = host.prepareOutboundRequestHistory(state.lastContextTokens)
+                // Warm only the meter for subsequent checks; never postpone network dispatch.
+                acc.earlyToolScope?.launch {
+                    com.openminis.app.data.ModelTokenMeter.prepare(outboundHistory, state.loopProvider.model.id)
+                }
                 val dispatchInputTokens = host.recordOutboundDispatch(outboundHistory, state.loopProvider.model)
                 val maxTokens = host.dynamicMaxTokens(state.loopProvider, dispatchInputTokens)
                 val responseStream = state.loopProvider.streamMessage(

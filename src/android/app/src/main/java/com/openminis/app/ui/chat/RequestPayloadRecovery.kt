@@ -32,7 +32,8 @@ internal object RequestPayloadRecovery {
      * escalated and points at the self-heal path, which is where an actual
      * mutation happens — and only after the provider has confirmed the overflow.
      */
-    fun auditOutgoingPayload(messages: List<LLMMessage>, window: Int): List<LLMMessage> {
+    fun auditOutgoingPayload(messages: List<LLMMessage>, window: Int, model: String? = null): List<LLMMessage> {
+        fun tokens(text: String) = com.openminis.app.data.ModelTokenMeter.cached(text, model) ?: BPETokenizer.countTokens(text)
         for ((msgIdx, msg) in messages.withIndex()) {
             for (part in msg.contentParts) {
                 val (bytes, estTokens, kind, id) = when (part) {
@@ -44,17 +45,17 @@ internal object RequestPayloadRecovery {
                         val imgBytes = part.imageData?.size ?: 0
                         Quad(
                             part.content.length + base64Size(imgBytes),
-                            BPETokenizer.countTokens(part.content) +
+                            tokens(part.content) +
                                 (part.imageData?.let { BPETokenizer.countImageTokens(it) } ?: 0),
                             "tool_result",
                             part.id,
                         )
                     }
                     is AgentContentPart.Text ->
-                        Quad(part.text.length, BPETokenizer.countTokens(part.text), "text", null)
+                        Quad(part.text.length, tokens(part.text), "text", null)
                     is AgentContentPart.ToolUse -> {
                         val raw = part.input.toString()
-                        Quad(raw.length, BPETokenizer.countTokens(raw), "tool_use", part.id)
+                        Quad(raw.length, tokens(raw), "tool_use", part.id)
                     }
                 }
                 val finding = PayloadSizeAudit.audit(bytes, estTokens, window)

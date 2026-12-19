@@ -1,5 +1,6 @@
 package com.openminis.app.sandbox
 
+import com.openminis.app.core.MinisCore
 /**
  * Strips ANSI escape sequences and handles CR-based line overwrites
  * from terminal output. Corresponds to iOS AIChatViewModel.sanitizeTerminalOutput().
@@ -59,6 +60,11 @@ object TerminalSanitizer {
         // survives. Only the discarded middle of an enormous dump is affected,
         // and that middle was never going to be shown.
         val pre = truncateIfNeeded(raw, PRE_SANITIZE_MAX_CHARS)
+
+        // OSC strings can span lines and need the existing greedy terminator semantics.
+        if (pre.length >= 128 && MinisCore.available) {
+            MinisCore.sanitize(pre.toCharArray())?.let { return it.concatToString() }
+        }
 
         // Pass 1: CR folding (skip full split+copy when no carriage return exists)
         val crFolded = if ('\r' in pre) foldCarriageReturns(pre) else pre

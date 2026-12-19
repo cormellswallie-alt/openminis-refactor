@@ -43,6 +43,7 @@ object RepoMapTool {
         val name: String,
         val lineNumber: Int,
         val signature: String,
+        val endLine: Int = lineNumber,
     )
 
     data class RankedFile(
@@ -177,9 +178,14 @@ object RepoMapTool {
             checkRepoCancelled()
             val refs = if (item.inboundRefs > 0) "  [refs:${item.inboundRefs}]" else ""
             val size = out.length
+            val showRange = focus.any { it.equals(item.relativePath, ignoreCase = true) }
+            fun describe(symbol: ExtractedSymbol): String {
+                val span = if (showRange && symbol.endLine > symbol.lineNumber) "–L${symbol.endLine}" else ""
+                return "  L${symbol.lineNumber}$span: ${symbol.signature}"
+            }
             val first = item.symbols.firstOrNull()
             if (!line("\n${item.relativePath}$refs") || !line(if (first == null) "  (no top-level symbols detected)"
-                    else "  L${first.lineNumber}: ${first.signature}")) {
+                    else describe(first))) {
                 out.setLength(size)
                 line("… [truncated]")
                 break
@@ -187,7 +193,7 @@ object RepoMapTool {
             item.referencedBy?.let { line("  $it") }
             item.references?.let { line("  $it") }
             for (symbol in item.symbols.drop(1)) {
-                if (!line("  L${symbol.lineNumber}: ${symbol.signature}")) {
+                if (!line(describe(symbol))) {
                     line("… [truncated]")
                     return out.toString().trimEnd()
                 }

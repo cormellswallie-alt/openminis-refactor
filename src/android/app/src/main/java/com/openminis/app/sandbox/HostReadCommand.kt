@@ -1,5 +1,6 @@
 package com.openminis.app.sandbox
 
+import com.openminis.app.core.MinisCore
 import com.openminis.app.tools.NativeSearch
 import java.io.File
 
@@ -8,7 +9,19 @@ internal object HostReadCommand {
     private const val BASE = "/var/minis/workspace/"
     private val form = Regex("(cat|head|tail|wc) +(?:(-n +[1-9][0-9]{0,5}|-l|-c) +)?(/var/minis/workspace/[A-Za-z0-9._/+@-]+)")
     data class Request(val op: String, val path: String, val option: String) {
+        val nativeOp: Int get() = when (op) {
+            "head" -> 1
+            "tail" -> 2
+            "wc" -> if (option == "-l") 3 else 4
+            else -> 0
+        }
+        val lines: Int get() = option.substringAfterLast(' ').toIntOrNull() ?: 10
         fun run(workspace: File): String? {
+            if (MinisCore.available) {
+                val part = MinisCore.read(workspace.absolutePath.toByteArray(), null,
+                    arrayOf(path.removePrefix(BASE).toByteArray()), nativeOp, lines, null)?.singleOrNull() ?: return null
+                return if (op == "wc") "${part.decodeToString()} $path\n" else render(part)
+            }
             if (!NativeSearch.available) return null
             val data = NativeSearch.readBelow(workspace.absolutePath.toByteArray(), path.removePrefix(BASE).toByteArray()) ?: return null
             return render(data)

@@ -452,7 +452,7 @@ internal fun ChatViewModel.revertCompactImpl() {
      * to lose continuity (the model got confused by the dual representation).
      */
     internal fun ChatViewModel.auditOutgoingPayload(messages: List<LLMMessage>): List<LLMMessage> =
-        RequestPayloadRecovery.auditOutgoingPayload(messages, effectiveContextWindowTokens() ?: 0)
+        RequestPayloadRecovery.auditOutgoingPayload(messages, effectiveContextWindowTokens() ?: 0, modelState.currentModel?.id)
 
 internal fun ChatViewModel.offloadLargestPartForOverflow(): Boolean =
         RequestPayloadRecovery.offloadLargestPartForOverflow(context, activeSessionId, agentHistory)

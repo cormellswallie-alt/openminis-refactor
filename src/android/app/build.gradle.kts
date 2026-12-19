@@ -179,6 +179,7 @@ android {
     // without this it fails with "Cannot find the schema file in the assets
     // folder" no matter that the files exist on disk.
     sourceSets {
+        getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/minisCore/jni"))
         getByName("androidTest") {
             assets.srcDirs("$projectDir/schemas")
         }
@@ -502,3 +503,15 @@ val verifyCodeQuality by tasks.registering {
     }
 }
 tasks.named("check") { dependsOn(verifyCodeQuality) }
+
+// Build from a sibling checkout. No native binaries are checked into either repo.
+val coreDir = providers.gradleProperty("minisCoreDir").orNull?.let { file(it) }
+    ?: rootProject.file("../../../minis-core")
+val coreOutput = layout.buildDirectory.dir("generated/minisCore/jni")
+val buildMinisCore by tasks.registering(Exec::class) {
+    inputs.files(fileTree(coreDir) { include("src/**/*.rs", "Cargo.toml", "Cargo.lock", "android.sh") })
+    outputs.file(coreOutput.map { it.file("arm64-v8a/libminis_core.so") })
+    workingDir(coreDir)
+    commandLine("sh", "android.sh", coreOutput.get().asFile.absolutePath)
+}
+tasks.named("preBuild").configure { dependsOn(buildMinisCore) }
