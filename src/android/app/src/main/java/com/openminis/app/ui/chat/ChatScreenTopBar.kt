@@ -92,7 +92,6 @@ internal fun ChatScreenTopBar(
     availableGroups: List<ModelGroup>,
     coroutineScope: CoroutineScope,
     hasBackgroundImage: Boolean,
-    isStreaming: Boolean,
     isTwoPane: Boolean,
     mcpRepository: MCPRepository?,
     memoryRepository: MemoryRepository?,
@@ -117,11 +116,9 @@ internal fun ChatScreenTopBar(
     val showEnhancedCacheDialogState = overlays.showEnhancedCacheDialogState
     val showMcpsSheetState = overlays.showMcpsSheetState
     val showModelPickerState = overlays.showModelPickerState
-    val showNewChatStopDialogState = overlays.showNewChatStopDialogState
     val showSkillsSheetState = overlays.showSkillsSheetState
     val showTokenUsageSheetState = overlays.showTokenUsageSheetState
     var showChatMenu by showChatMenuState
-    var showNewChatStopDialog by showNewChatStopDialogState
     val rawSessionTitle by viewModel.sessionTitle.collectAsStateWithLifecycle()
     val displayTitle = rawSessionTitle
         .takeIf { it.isNotBlank() && it != ChatViewModel.UNTITLED_SESSION_TITLE }
@@ -164,9 +161,7 @@ internal fun ChatScreenTopBar(
                 modifier = Modifier.padding(end = 6.dp),
             ) {
                 IconButton(
-                    onClick = {
-                        if (isStreaming) showNewChatStopDialog = true else onNewChat()
-                    },
+                    onClick = onNewChat,
                     shapes = IconButtonDefaults.shapes(),
                     colors = IconButtonDefaults.iconButtonColors(
                         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -197,7 +192,6 @@ internal fun ChatScreenTopBar(
                     ChatTopBarOverflowMenu(
                         expanded = showChatMenu,
                         onDismiss = { showChatMenu = false },
-                        isStreaming = isStreaming,
                         coroutineScope = coroutineScope,
                         viewModel = viewModel,
                         skillRepository = skillRepository,
@@ -207,7 +201,6 @@ internal fun ChatScreenTopBar(
                         onOpenTerminal = onOpenTerminal,
                         onBrowseChatFiles = onBrowseChatFiles,
                         onEditSessionLoaded = { editingSessionState.value = it },
-                        onShowNewChatStopDialog = { showNewChatStopDialog = true },
                         onShowClearChatDialog = { showClearChatDialogState.value = true },
                         onShowSkillsSheet = { showSkillsSheetState.value = true },
                         onShowMcpsSheet = { showMcpsSheetState.value = true },
@@ -399,7 +392,6 @@ internal fun ChatComposerModelStrip(
 private fun ChatTopBarOverflowMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
-    isStreaming: Boolean,
     coroutineScope: CoroutineScope,
     viewModel: ChatViewModel,
     skillRepository: SkillRepository?,
@@ -409,7 +401,6 @@ private fun ChatTopBarOverflowMenu(
     onOpenTerminal: () -> Unit,
     onBrowseChatFiles: () -> Unit,
     onEditSessionLoaded: (ChatSessionEntity?) -> Unit,
-    onShowNewChatStopDialog: () -> Unit,
     onShowClearChatDialog: () -> Unit,
     onShowSkillsSheet: () -> Unit,
     onShowMcpsSheet: () -> Unit,
@@ -424,7 +415,7 @@ private fun ChatTopBarOverflowMenu(
             text = { Text(stringResource(R.string.chat_menu_new_chat)) },
             onClick = {
                 onDismiss()
-                if (isStreaming) onShowNewChatStopDialog() else onNewChat()
+                onNewChat()
             },
             leadingIcon = { MenuItemIcon(MinisIcons.SquareAndPencil) },
         )

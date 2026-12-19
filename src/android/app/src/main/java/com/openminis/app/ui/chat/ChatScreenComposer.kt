@@ -111,7 +111,6 @@ internal fun ChatScreenComposer(
     val inputFieldValueState = composerState.inputFieldValueState
     val inputFocusRequester = composerState.inputFocusRequester
     val inputFocusedState = composerState.inputFocusedState
-    val lastSendTimeMsState = composerState.lastSendTimeMsState
     val sendSwipeLocationState = composerState.sendSwipeLocationState
     val sendSwipeProgressState = composerState.sendSwipeProgressState
     val swipeArmFraction = composerState.swipeArmFraction
@@ -126,7 +125,6 @@ internal fun ChatScreenComposer(
     val webAppSheetTargetState = overlays.webAppSheetTargetState
     var inputFieldValue by inputFieldValueState
     var inputFocused by inputFocusedState
-    var lastSendTimeMs by lastSendTimeMsState
     var previewImageGallery by previewImageGalleryState
     var sendSwipeLocation by sendSwipeLocationState
     var sendSwipeProgress by sendSwipeProgressState

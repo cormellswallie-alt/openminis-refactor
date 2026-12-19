@@ -147,7 +147,6 @@ fun ChatScreen(
     val overlays = rememberChatScreenOverlayState()
     val composerState = rememberChatComposerState()
     val inputFieldValueState = composerState.inputFieldValueState
-    val lastSendTimeMsState = composerState.lastSendTimeMsState
     val voiceUsedSinceClearState = composerState.voiceUsedSinceClearState
     val inputFocusRequester = composerState.inputFocusRequester
     val inputFocusedState = composerState.inputFocusedState
@@ -170,7 +169,6 @@ fun ChatScreen(
     val showClearChatDialogState = overlays.showClearChatDialogState
     val deleteFromHereTargetIdState = overlays.deleteFromHereTargetIdState
     val compactAboveTargetIdState = overlays.compactAboveTargetIdState
-    val showNewChatStopDialogState = overlays.showNewChatStopDialogState
     val showEnhancedCacheDialogState = overlays.showEnhancedCacheDialogState
     val editingSessionState = overlays.editingSessionState
     val previewUrlState = overlays.previewUrlState
@@ -265,7 +263,10 @@ fun ChatScreen(
         VoiceCorrection.mineVocabularyIfNeeded(context)
     }
     val releaseComposerAfterSend: () -> Unit = {
-        if (!hasHardwareKeyboard) {
+        // End the old editing session synchronously. A new tap may paste immediately.
+        composerState.inputGeneration.intValue++
+        composerState.inputFieldValueState.value = androidx.compose.ui.text.input.TextFieldValue("")
+        if (!hasHardwareKeyboard && composerState.inputFocusedState.value) {
             keyboardController?.hide()
             focusManager.clearFocus()
         }
@@ -276,7 +277,6 @@ fun ChatScreen(
             releaseComposerAfterSend()
             return@handler
         }
-        lastSendTimeMsState.value = System.currentTimeMillis()
         viewModel.endSlashSessionForSend()
         viewModel.setInputText("")
         releaseComposerAfterSend()
@@ -348,7 +348,6 @@ fun ChatScreen(
                         availableGroups = availableGroups,
                         coroutineScope = coroutineScope,
                         hasBackgroundImage = chatBgState.hasImage,
-                        isStreaming = isStreaming,
                     isTwoPane = isTwoPane,
                     mcpRepository = mcpRepository,
                     memoryRepository = memoryRepository,
@@ -476,7 +475,6 @@ fun ChatScreen(
                         chatRepository = chatRepository,
                         viewModel = viewModel,
                         onMoveToSession = onMoveToSession,
-                        onNewChat = onNewChat,
                     )
                 }
             }

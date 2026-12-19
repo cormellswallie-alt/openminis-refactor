@@ -44,7 +44,6 @@ internal class ChatScreenOverlayState {
     val showClearChatDialogState: MutableState<Boolean> = mutableStateOf(false)
     val deleteFromHereTargetIdState: MutableState<String?> = mutableStateOf(null)
     val compactAboveTargetIdState: MutableState<String?> = mutableStateOf(null)
-    val showNewChatStopDialogState: MutableState<Boolean> = mutableStateOf(false)
     val showEnhancedCacheDialogState: MutableState<Boolean> = mutableStateOf(false)
     val editingSessionState: MutableState<ChatSessionEntity?> = mutableStateOf(null)
 
@@ -74,7 +73,7 @@ internal class ChatComposerState(
     val swipeHaptics: HapticFeedback,
 ) {
     val inputFieldValueState: MutableState<TextFieldValue> = mutableStateOf(TextFieldValue(""))
-    val lastSendTimeMsState: MutableState<Long> = mutableStateOf(0L)
+    val inputGeneration = androidx.compose.runtime.mutableIntStateOf(0)
     val voiceUsedSinceClearState: MutableState<Boolean> = mutableStateOf(false)
     val inputFocusedState: MutableState<Boolean> = mutableStateOf(false)
     val sendSwipeProgressState: MutableState<Float> = mutableStateOf(0f)

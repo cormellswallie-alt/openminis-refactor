@@ -268,14 +268,21 @@ fun ChatSplitScaffold(
                     drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
                     windowInsets = WindowInsets(0),
                 ) {
-                    listPane(
-                        persistedActiveId,
-                        if (isDraftSessionId(persistedActiveId)) selectedSessionId else null,
-                        true,
-                        closeDrawer,
-                    ) { pickedId ->
-                        selectedSessionId = pickedId
-                        closeDrawer()
+                    // ModalNavigationDrawer keeps its content mounted off screen.
+                    val searchVisible = drawerState.currentValue == DrawerValue.Open &&
+                        drawerState.targetValue == DrawerValue.Open
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalSessionSearchVisible provides searchVisible,
+                    ) {
+                        listPane(
+                            persistedActiveId,
+                            if (isDraftSessionId(persistedActiveId)) selectedSessionId else null,
+                            true,
+                            closeDrawer,
+                        ) { pickedId ->
+                            selectedSessionId = pickedId
+                            closeDrawer()
+                        }
                     }
                 }
             },
@@ -380,23 +387,27 @@ fun ChatSplitScaffold(
                         AnimatedPane(
                             modifier = Modifier.width(effectiveListWidth),
                         ) {
-                            listPane(
-                                if (currentSessionId != null) {
-                                    com.openminis.app.ui.chat.ChatViewModelStore
-                                        .rememberPersistedId(currentSessionId)
-                                } else null,
-                                if (currentSessionId != null &&
-                                    isDraftSessionId(
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                LocalSessionSearchVisible provides !listCollapsed,
+                            ) {
+                                listPane(
+                                    if (currentSessionId != null) {
                                         com.openminis.app.ui.chat.ChatViewModelStore
-                                            .rememberPersistedId(currentSessionId),
-                                    )
-                                ) currentSessionId else null,
-                                false,
-                                {},
-                            ) { sessionId ->
-                                selectedSessionId = sessionId
-                                scope.launch {
-                                    navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, sessionId)
+                                            .rememberPersistedId(currentSessionId)
+                                    } else null,
+                                    if (currentSessionId != null &&
+                                        isDraftSessionId(
+                                            com.openminis.app.ui.chat.ChatViewModelStore
+                                                .rememberPersistedId(currentSessionId),
+                                        )
+                                    ) currentSessionId else null,
+                                    false,
+                                    {},
+                                ) { sessionId ->
+                                    selectedSessionId = sessionId
+                                    scope.launch {
+                                        navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, sessionId)
+                                    }
                                 }
                             }
                         }
@@ -854,3 +865,5 @@ fun ChatSplitScaffoldRoute(
         },
     )
 }
+
+internal val LocalSessionSearchVisible = androidx.compose.runtime.compositionLocalOf { true }

@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
@@ -279,17 +280,14 @@ fun SessionListScreen(
         }
     }
 
-    // [T-android-new-chat-shortcut] Ctrl/⌘+F, raised at the split scaffold's
-    // root so it fires from either pane. Opening the search is all that is
-    // needed — the field takes focus on its own when it enters composition
-    // (see the LaunchedEffect on the search TextField).
-    //
-    // `drop(1)` skips the counter's current value: collecting a StateFlow
-    // replays it immediately, which would spring the search open every time
-    // this screen recomposed into view after any earlier shortcut press.
+    // Retain the query across navigation, never retain ownership of the IME.
+    val searchVisible = com.openminis.app.ui.navigation.LocalSessionSearchVisible.current
+    val searchFocused = remember { mutableStateOf(false) }
+    val shortcutPending = remember { mutableStateOf(false) }
     val searchRequests = com.openminis.app.ui.navigation.SessionSearchRequest.requests
     LaunchedEffect(Unit) {
         searchRequests.drop(1).collect {
+            shortcutPending.value = true
             viewModel.isSearchActive.value = true
         }
     }
@@ -492,11 +490,10 @@ fun SessionListScreen(
     val soulMeta by com.openminis.app.agent.SoulStore.cachedMetadata.collectAsStateWithLifecycle()
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
-    LaunchedEffect(isSearchActive) {
-        if (isSearchActive) {
-            kotlinx.coroutines.delay(50)
-            runCatching { searchFocusRequester.requestFocus() }
-            keyboardController?.show()
+    LaunchedEffect(searchVisible, shortcutPending.value) {
+        if (searchVisible && shortcutPending.value) {
+            shortcutPending.value = false
+            if (searchFocusRequester.requestFocus()) keyboardController?.show()
         }
     }
 
@@ -752,23 +749,35 @@ fun SessionListScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
-                                        BasicTextField(
-                                            value = searchQuery,
-                                            onValueChange = {
-                                                if (!viewModel.isSearchActive.value) {
-                                                    viewModel.isSearchActive.value = true
-                                                }
-                                                viewModel.searchQuery.value = it
-                                            },
-                                            singleLine = true,
-                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            ),
-                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .focusRequester(searchFocusRequester),
-                                        )
+                                        if (searchVisible) {
+                                            androidx.compose.runtime.DisposableEffect(Unit) {
+                                                onDispose { searchFocused.value = false }
+                                            }
+                                            BasicTextField(
+                                                value = searchQuery,
+                                                onValueChange = { value ->
+                                                    if (!searchFocused.value) return@BasicTextField
+                                                    if (!viewModel.isSearchActive.value) {
+                                                        viewModel.isSearchActive.value = true
+                                                    }
+                                                    viewModel.searchQuery.value = value
+                                                },
+                                                singleLine = true,
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                ),
+                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .focusRequester(searchFocusRequester)
+                                                    .onFocusChanged { focus ->
+                                                        searchFocused.value = focus.isFocused
+                                                        if (focus.isFocused) viewModel.isSearchActive.value = true
+                                                    },
+                                            )
+                                        } else if (searchQuery.isNotEmpty()) {
+                                            Text(searchQuery, maxLines = 1, style = MaterialTheme.typography.bodyMedium)
+                                        }
                                     }
                                     if (isSearching) {
                                         ExpressiveLoadingIndicator(

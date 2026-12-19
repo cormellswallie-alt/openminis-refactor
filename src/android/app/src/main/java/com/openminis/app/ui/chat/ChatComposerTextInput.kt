@@ -16,6 +16,11 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -102,8 +107,6 @@ internal fun ChatComposerInputArea(
     val inputFocusRequester = composerState.inputFocusRequester
     val inputFocused = composerState.inputFocusedState.value
     val onInputFocusedChange = { v: Boolean -> composerState.inputFocusedState.value = v }
-    val lastSendTimeMs = composerState.lastSendTimeMsState.value
-    val onLastSendTimeMsChange = { v: Long -> composerState.lastSendTimeMsState.value = v }
     val recSttState by SpeechRecognitionManager.state.collectAsStateWithLifecycle()
     val recIsRecording = recSttState == RecognitionState.RECORDING ||
         recSttState == RecognitionState.STARTING ||
@@ -133,7 +136,9 @@ internal fun ChatComposerInputArea(
         }
         recIsRecording -> LegacyRecordingWaveformPreview()
         else -> {
+            val generation = composerState.inputGeneration.intValue
             ChatComposerTextField(
+                isCurrentEditor = { generation == composerState.inputGeneration.intValue },
                 attachments = attachments,
                 chatInputFontScale = chatInputFontScale,
                 context = context,
@@ -147,8 +152,6 @@ internal fun ChatComposerInputArea(
                 inputFocused = inputFocused,
                 onInputFocusedChange = onInputFocusedChange,
                 inputText = inputText,
-                lastSendTimeMs = lastSendTimeMs,
-                onLastSendTimeMsChange = onLastSendTimeMsChange,
                 messages = messages,
                 noteSendForInputModePref = noteSendForInputModePref,
                 releaseComposerAfterSend = releaseComposerAfterSend,
@@ -191,6 +194,7 @@ private fun LegacyRecordingWaveformPreview() {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatComposerTextField(
+    isCurrentEditor: () -> Boolean,
     attachments: List<InputAttachment>,
     chatInputFontScale: Float,
     context: Context,
@@ -204,8 +208,6 @@ private fun ChatComposerTextField(
     inputFocused: Boolean,
     onInputFocusedChange: (Boolean) -> Unit,
     inputText: String,
-    lastSendTimeMs: Long,
-    onLastSendTimeMsChange: (Long) -> Unit,
     messages: List<ChatMessage>,
     noteSendForInputModePref: () -> Unit,
     releaseComposerAfterSend: () -> Unit,
@@ -268,7 +270,6 @@ private fun ChatComposerTextField(
             return@handler true
         }
         val toSend = inputText
-        onLastSendTimeMsChange(System.currentTimeMillis())
         viewModel.setInputText("")
         releaseComposerAfterSend()
         viewModel.sendMessage(toSend)
@@ -282,13 +283,12 @@ private fun ChatComposerTextField(
         true
     }
 
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     BasicTextField(
         value = inputFieldValue,
         onValueChange = { tfv ->
-            // T217-2: drop IME residue commits during the 300ms post-send window.
-            if (System.currentTimeMillis() - lastSendTimeMs < 300L && tfv.text.isNotEmpty()) {
-                return@BasicTextField
-            }
+            // Reject callbacks from the editor that just sent, not new user input.
+            if (!isCurrentEditor()) return@BasicTextField
             // [T-android-voice-correction] Silent consent-gated learning from select-and-replace edits.
             captureSelectionReplacement(context, inputFieldValue, tfv)
 
@@ -298,30 +298,23 @@ private fun ChatComposerTextField(
                 return@BasicTextField
             }
 
-            // [T-android-paste-placeholder] [T-android-paste-oversize] Fold large pastes before slash/mention scans.
-            val value = foldLongPasteIfNeeded(
-                old = inputFieldValue,
-                new = tfv,
-                stash = { pasted ->
-                    if (pasted.length > PASTE_AS_FILE_THRESHOLD) {
-                        if (viewModel.stashPastedTextAsFile(pasted) != null) ""
-                        else viewModel.stashPastedText(pasted)
-                    } else {
-                        viewModel.stashPastedText(pasted)
-                    }
-                },
-            )
-            onInputFieldValueChange(value)
-            if (inputText != value.text) {
-                viewModel.setInputText(value.text)
-                viewModel.updateSlashMenuState(value.text)
-            }
-            viewModel.updateMentionMenuState(text = value.text, caret = value.selection.end)
+            viewModel.commitComposerEdit(inputFieldValue, tfv, onInputFieldValueChange)
         },
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 25.dp)
+            .heightIn(min = 44.dp)
             .focusRequester(inputFocusRequester)
+            .pointerInput(inputFocusRequester, keyboard) {
+                // Observe an unconsumed press, without intercepting selection or dragging.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                    }
+                    if (up != null && (up.position - down.position).getDistance() <= viewConfiguration.touchSlop &&
+                        inputFocusRequester.requestFocus()) keyboard?.show()
+                }
+            }
             .onFocusChanged {
                 if (it.isFocused && !inputFocused) {
                     onComposerVisit(usageLifecycle.onFocusGained())

@@ -414,6 +414,7 @@ internal fun ChatScreenSessionEffects(
 
     // Sync VM inputText → TextFieldValue with one-shot caret overrides & cleared IME composition.
     LaunchedEffect(inputText) {
+        if (viewModel.inputText.value != inputText) return@LaunchedEffect
         if (inputFieldValueState.value.text != inputText) {
             val caret = viewModel.consumePendingCaret()?.coerceIn(0, inputText.length) ?: inputText.length
             inputFieldValueState.value = TextFieldValue(
@@ -436,7 +437,7 @@ internal fun ChatScreenSessionEffects(
     // Auto-focus composer on new draft sessions or when a hardware keyboard is attached.
     LaunchedEffect(sessionId) {
         if (sessionId.startsWith("__new__") || hasHardwareKeyboard) {
-            delay(300)
+            androidx.compose.runtime.withFrameNanos { }
             try {
                 inputFocusRequester.requestFocus()
             } catch (e: IllegalStateException) {

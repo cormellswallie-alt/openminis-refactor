@@ -97,14 +97,12 @@ internal fun ChatScreenDialogs(
     chatRepository: ChatRepository,
     viewModel: ChatViewModel,
     onMoveToSession: (String) -> Unit,
-    onNewChat: () -> Unit,
 ) {
     val editingSessionState = overlays.editingSessionState
     val showMoveSheetState = overlays.showMoveSheetState
     val showClearChatDialogState = overlays.showClearChatDialogState
     val deleteFromHereTargetIdState = overlays.deleteFromHereTargetIdState
     val compactAboveTargetIdState = overlays.compactAboveTargetIdState
-    val showNewChatStopDialogState = overlays.showNewChatStopDialogState
     val showEnhancedCacheDialogState = overlays.showEnhancedCacheDialogState
     editingSessionState.value?.let { session ->
         SessionEditSheet(
@@ -201,20 +199,7 @@ internal fun ChatScreenDialogs(
         )
     }
 
-    if (showNewChatStopDialogState.value) {
-        MinisAlertDialog(
-            onDismissRequest = { showNewChatStopDialogState.value = false },
-            title = stringResource(R.string.chat_menu_new_chat),
-            text = stringResource(R.string.chat_new_chat_stop_dialog_body),
-            confirmText = stringResource(R.string.chat_new_chat_stop_dialog_confirm),
-            isDestructive = true,
-            onConfirm = {
-                showNewChatStopDialogState.value = false
-                viewModel.cancelStream()
-                onNewChat()
-            },
-        )
-    }
+
 
     if (showEnhancedCacheDialogState.value) {
         MinisAlertDialog(

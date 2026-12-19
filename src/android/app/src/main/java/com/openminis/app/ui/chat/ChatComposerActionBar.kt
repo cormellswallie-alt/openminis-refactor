@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -122,6 +123,13 @@ internal fun ChatComposerActionBar(
             providerType = providerType,
             selectedGroupName = selectedGroupName,
             viewModel = viewModel,
+            onPasteText = { pasted ->
+                val draft = viewModel.inputText.value
+                val editor = composerState.inputFieldValueState.value
+                val previous = if (editor.text == draft) editor else androidx.compose.ui.text.input.TextFieldValue(draft)
+                val next = insertClipboardText(draft, editor, pasted)
+                viewModel.commitComposerEdit(previous, next) { composerState.inputFieldValueState.value = it }
+            },
             onOpenModelPicker = { overlays.showModelPickerState.value = true },
             onOpenThinkingSheet = { overlays.showThinkingLevelSheetState.value = true },
         )
@@ -257,6 +265,7 @@ private fun ComposerAttachButton(
     providerType: String,
     selectedGroupName: String,
     viewModel: ChatViewModel,
+    onPasteText: (String) -> Unit,
     onOpenModelPicker: () -> Unit,
     onOpenThinkingSheet: () -> Unit,
 ) {
@@ -318,6 +327,24 @@ private fun ComposerAttachButton(
                     filePickerLauncher.launch(arrayOf("*/*"))
                 },
             )
+            if (!VoiceModePrefs.isVoiceActive) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(android.R.string.paste)) },
+                    leadingIcon = { Icon(Icons.Default.ContentPaste, contentDescription = null) },
+                    onClick = {
+                        // Read only on an explicit user action. No clipboard polling.
+                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                        val text = runCatching {
+                            val clip = clipboard?.primaryClip ?: return@runCatching null
+                            (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).text?.toString() }
+                                .joinToString("\n").takeIf { it.isNotEmpty() }
+                        }.getOrNull()
+                        onShowAttachMenuChange(false)
+                        if (text != null) onPasteText(text)
+                        else android.widget.Toast.makeText(context, R.string.chat_clipboard_empty, android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
             MinisMenuDivider()
             DropdownMenuItem(
                 text = {
