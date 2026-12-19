@@ -38,10 +38,12 @@ object ChatMessageMapper {
     ): List<ChatMessage> {
         // Pass 1: index all toolResult entries by toolUseId
         val toolResultMap = mutableMapOf<String, ToolResultData>()
-        for (entity in entities) {
+        val resultOnly = BooleanArray(entities.size)
+        for ((row, entity) in entities.withIndex()) {
             if (entity.role != "user") continue
             try {
                 val array = JSONArray(entity.partsJson)
+                var onlyResults = true
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
                     if (obj.optString("type") == "toolResult") {
@@ -53,15 +55,18 @@ object ChatMessageMapper {
                                 success = value.optBoolean("success", true),
                             )
                         }
-                    }
+                    } else onlyResults = false
                 }
+                resultOnly[row] = onlyResults
             } catch (_: Exception) {
                 // Skip malformed row
             }
         }
 
         // Pass 2: build UI bubbles and merge consecutive assistant turns
-        return entities.mapNotNull { entity ->
+        return entities.mapIndexedNotNull { row, entity ->
+            // These rows have already populated toolResultMap and produce no bubble.
+            if (resultOnly[row]) return@mapIndexedNotNull null
             var text = ""
             val blocks = mutableListOf<AssistantBlock>()
             val restoredImageUris = mutableListOf<Uri>()
@@ -121,7 +126,7 @@ object ChatMessageMapper {
                                     toolName = value.optString("name", ""),
                                     toolTitle = value.optString("description", ""),
                                     toolArgs = toolInput,
-                                    content = displayOutput.lines().takeLast(80).joinToString("\n"),
+                                    content = ChatPayloadCodec.snapshotTail(displayOutput, 80),
                                     toolStatus = when {
                                         result == null -> ToolBlockStatus.SUCCESS
                                         !result.success && (
@@ -177,9 +182,9 @@ object ChatMessageMapper {
                 text = "(message could not be parsed: ${e.javaClass.simpleName}, ${entity.partsJson.length} bytes)"
             }
 
-            if (entity.role == "user" && text.isBlank() && restoredImageUris.isEmpty()) return@mapNotNull null
+            if (entity.role == "user" && text.isBlank() && restoredImageUris.isEmpty()) return@mapIndexedNotNull null
             if (entity.role == "assistant" && text.isBlank() && blocks.isEmpty() && entity.errorInfo.isNullOrBlank()) {
-                return@mapNotNull null
+                return@mapIndexedNotNull null
             }
 
             ChatMessage(
@@ -200,34 +205,52 @@ object ChatMessageMapper {
             )
         }.let { messages ->
             val merged = mutableListOf<ChatMessage>()
-            for (msg in messages) {
-                val prev = merged.lastOrNull()
-                if (msg.role == "assistant" && prev?.role == "assistant") {
-                    val seen = mutableSetOf<String>()
-                    val combinedBlocks = (prev.toolBlocks + msg.toolBlocks)
-                        .asReversed()
-                        .filter { seen.add(it.id) }
-                        .asReversed()
-                    val combinedText = when {
-                        prev.content.isBlank() -> msg.content
-                        msg.content.isBlank() -> prev.content
-                        else -> prev.content + "\n\n" + msg.content
-                    }
-                    merged[merged.lastIndex] = prev.copy(
-                        id = msg.id,
-                        content = combinedText,
-                        toolBlocks = combinedBlocks,
-                        sourceDbIds = prev.sourceDbIds + msg.sourceDbIds,
-                        error = msg.error ?: prev.error,
-                        tokenUsage = msg.tokenUsage ?: prev.tokenUsage,
-                        completedAt = msg.completedAt ?: prev.completedAt,
-                        modelId = msg.modelId ?: prev.modelId,
-                        modelDisplayName = msg.modelDisplayName ?: prev.modelDisplayName,
-                        providerType = msg.providerType ?: prev.providerType,
-                    )
-                } else {
-                    merged.add(msg)
+            var i = 0
+            while (i < messages.size) {
+                val first = messages[i++]
+                if (first.role != "assistant" || messages.getOrNull(i)?.role != "assistant") {
+                    merged.add(first)
+                    continue
                 }
+                // Materialize one merged bubble per run. The latest occurrence of
+                // each block wins, at its latest position. Keep the first row's
+                // attachments and the last non-null metadata exactly as before.
+                val blocksById = linkedMapOf<String, AssistantBlock>()
+                val ids = ArrayList<String>()
+                val content = StringBuilder()
+                var blank = true
+                var error = first.error
+                var tokens = first.tokenUsage
+                var completed = first.completedAt
+                var model = first.modelId
+                var modelName = first.modelDisplayName
+                var provider = first.providerType
+                i--
+                while (i < messages.size && messages[i].role == "assistant") {
+                    val msg = messages[i++]
+                    for (block in msg.toolBlocks) {
+                        blocksById.remove(block.id)
+                        blocksById[block.id] = block
+                    }
+                    if (blank) {
+                        content.setLength(0)
+                        content.append(msg.content)
+                        blank = msg.content.isBlank()
+                    } else if (msg.content.isNotBlank()) content.append("\n\n").append(msg.content)
+                    ids.addAll(msg.sourceDbIds)
+                    error = msg.error ?: error
+                    tokens = msg.tokenUsage ?: tokens
+                    completed = msg.completedAt ?: completed
+                    model = msg.modelId ?: model
+                    modelName = msg.modelDisplayName ?: modelName
+                    provider = msg.providerType ?: provider
+                }
+                merged.add(first.copy(
+                    id = messages[i - 1].id, content = content.toString(),
+                    toolBlocks = blocksById.values.toList(), sourceDbIds = ids,
+                    error = error, tokenUsage = tokens, completedAt = completed,
+                    modelId = model, modelDisplayName = modelName, providerType = provider,
+                ))
             }
             merged
         }

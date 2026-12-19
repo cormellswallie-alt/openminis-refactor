@@ -109,8 +109,8 @@ class RootfsManager private constructor(private val context: Context) {
                     _installState.value = RootfsInstallState.Extracting(fraction)
                 }
                 if (assetName.endsWith(".gz")) {
-                    GZIPInputStream(progressStream).use { gzipStream ->
-                        extractTar(gzipStream, rootfsDir)
+                    GZIPInputStream(progressStream, 64 * 1024).use { gzipStream ->
+                        extractTar(gzipStream.buffered(64 * 1024), rootfsDir)
                     }
                 } else {
                     extractTar(progressStream, rootfsDir)
@@ -489,6 +489,7 @@ class RootfsManager private constructor(private val context: Context) {
      */
     internal fun extractTar(input: InputStream, targetDir: File) {
         val header = ByteArray(512)
+        val buf = ByteArray(64 * 1024)
 
         while (true) {
             val bytesRead = readFully(input, header)
@@ -501,11 +502,11 @@ class RootfsManager private constructor(private val context: Context) {
             val modeOctal = extractString(header, 100, 8)
             val sizeOctal = extractString(header, 124, 12)
             val typeFlag = header[156].toInt().toChar()
-            val linkName = extractString(header, 157, 100)
+            val linkName = if (typeFlag == '1' || typeFlag == '2') extractString(header, 157, 100) else ""
             val mode = modeOctal.trim().toIntOrNull(8) ?: 0
 
             // Handle GNU/POSIX long names via prefix field (bytes 345-500)
-            val prefix = extractString(header, 345, 155)
+            val prefix = if (header[345] == 0.toByte()) "" else extractString(header, 345, 155)
             val fullName = if (prefix.isNotEmpty()) "$prefix/$name" else name
 
             if (fullName.isEmpty()) break
@@ -536,7 +537,6 @@ class RootfsManager private constructor(private val context: Context) {
                     outFile.parentFile?.mkdirs()
                     outFile.outputStream().use { output ->
                         var remaining = size
-                        val buf = ByteArray(8192)
                         while (remaining > 0) {
                             val toRead = minOf(buf.size.toLong(), remaining).toInt()
                             val n = input.read(buf, 0, toRead)

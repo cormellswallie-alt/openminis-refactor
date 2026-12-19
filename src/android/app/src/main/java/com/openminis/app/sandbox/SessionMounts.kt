@@ -70,16 +70,9 @@ object SessionMounts {
         externalMounts: List<Pair<String, String>> = emptyList(),
         useDirCache: Boolean = false,
     ): Built {
-        val candidates = linkedMapOf<String, File>()
-        if (sessionId != null) {
-            for (sub in SESSION_SUBDIRS) candidates["/var/minis/$sub"] = sessionDir(filesDir, sessionId, sub)
-        }
-        val globalBase = File(filesDir, "minis-global")
-        for (sub in GLOBAL_SUBDIRS) candidates["/var/minis/$sub"] = File(globalBase, sub)
-
         val mounts = linkedMapOf<String, String>()
         val skipped = mutableListOf<String>()
-        for ((linux, dir) in candidates) {
+        fun addDirectory(linux: String, dir: File) {
             val hostPath = dir.absolutePath
             val ready = if (useDirCache && hostPath in verifiedDirs) {
                 true
@@ -88,6 +81,11 @@ object SessionMounts {
             }
             if (ready) mounts[linux] = hostPath else skipped += linux
         }
+        if (sessionId != null) {
+            for (sub in SESSION_SUBDIRS) addDirectory("/var/minis/$sub", sessionDir(filesDir, sessionId, sub))
+        }
+        val globalBase = File(filesDir, "minis-global")
+        for (sub in GLOBAL_SUBDIRS) addDirectory("/var/minis/$sub", File(globalBase, sub))
         // External (SAF-picked) folders are the user's, not ours to create,
         // and are passed through as before: under scoped storage a Java
         // `isDirectory` can say false for a tree the process can still reach,

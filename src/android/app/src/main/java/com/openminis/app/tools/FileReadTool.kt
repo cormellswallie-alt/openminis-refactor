@@ -111,93 +111,83 @@ object FileReadTool {
     ): ToolExecutionResult {
         val size = file.length()
 
-        // Binary detection: check first 8192 bytes for null bytes without boxing.
-        val isBinary = file.inputStream().use { input ->
-            val probeLen = minOf(8192L, size).toInt()
-            if (probeLen <= 0) {
-                false
-            } else {
-                val buf = ByteArray(probeLen)
-                val read = input.read(buf)
-                var foundNull = false
-                for (i in 0 until read) {
-                    if (buf[i] == 0.toByte()) {
-                        foundNull = true
-                        break
-                    }
-                }
-                foundNull
-            }
-        }
-
-        if (isBinary) {
-            return ToolExecutionResult(
-                "[$displayPath | $size bytes | binary file — cannot display contents]",
-                true,
-                toolTitle = toolTitle,
-            )
-        }
-
-        val safeMax = maxLength.coerceAtLeast(0)
+        val tail = direction == "tail"
+        val limit = requestedLines?.coerceAtLeast(0) ?: Int.MAX_VALUE
+        // UTF-8 never embeds CR/LF in a multi-byte code point. Count rows in the
+        // raw stream and decode only the bounded display window. Four bytes per
+        // UTF-16 char plus headroom cover CRLF, split code points and truncation.
+        val capacity = minOf(maxLength.toLong() * 4 + 16, Int.MAX_VALUE.toLong()).toInt()
+        val window = ByteWindow(capacity, tail)
         var totalLines = 0
         var selectedCount = 0
-        val rawContent: String
-
-        if (direction == "tail") {
-            val tailDeque = ArrayDeque<String>()
-            var bufferedChars = 0L
-            file.bufferedReader().use { reader ->
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    totalLines++
-                    if (requestedLines != null && requestedLines <= 0) continue
-                    val storedLine = if (line.length > safeMax + 1) {
-                        line.substring(line.length - (safeMax + 1))
-                    } else {
-                        line
-                    }
-                    if (tailDeque.isNotEmpty()) bufferedChars += 1L
-                    tailDeque.addLast(storedLine)
-                    bufferedChars += storedLine.length
-                    while (requestedLines != null && tailDeque.size > requestedLines) {
-                        val dropped = tailDeque.removeFirst()
-                        bufferedChars -= dropped.length + if (tailDeque.isNotEmpty()) 1L else 0L
-                    }
-                    while (tailDeque.size > 1 && bufferedChars - (tailDeque.first().length + 1L) > safeMax) {
-                        val dropped = tailDeque.removeFirst()
-                        bufferedChars -= dropped.length + 1L
+        var selectedLine = false
+        var pendingCr = false
+        var inLine = false
+        val buf = ByteArray(64 * 1024)
+        file.inputStream().use { input ->
+            var first = true
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                if (first) {
+                    first = false
+                    for (i in 0 until minOf(n, 8192, size.coerceAtMost(8192).toInt())) if (buf[i] == 0.toByte()) {
+                        return ToolExecutionResult(
+                            "[$displayPath | $size bytes | binary file — cannot display contents]",
+                            true, toolTitle = toolTitle,
+                        )
                     }
                 }
-            }
-            selectedCount = tailDeque.size
-            rawContent = tailDeque.joinToString("\n")
-        } else {
-            val startIdx = offset - 1
-            val limit = requestedLines?.coerceAtLeast(0)
-            val sb = StringBuilder()
-            var hitCharLimit = false
-            file.bufferedReader().use { reader ->
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    val lineIdx = totalLines
-                    totalLines++
-                    val inWindow = lineIdx >= startIdx && (limit == null || selectedCount < limit)
-                    if (inWindow) {
-                        if (!hitCharLimit) {
-                            if (selectedCount > 0) sb.append('\n')
-                            if (sb.length + line.length > safeMax) {
-                                val need = (safeMax - sb.length + 1).coerceIn(0, line.length)
-                                if (need > 0) sb.append(line, 0, need)
-                                hitCharLimit = true
-                            } else {
-                                sb.append(line)
-                            }
+                // Once the requested section ends (or for a tail read), keep
+                // counting line endings without doing per-line window work.
+                if (tail || (selectedCount >= limit && (!inLine || !selectedLine))) {
+                    if (tail && limit > 0) window.append(buf, 0, n)
+                    totalLines += countDelimiters(buf, n, pendingCr)
+                    pendingCr = buf[n - 1] == 13.toByte()
+                    inLine = !pendingCr && buf[n - 1] != 10.toByte()
+                    if (!tail) selectedLine = false
+                    continue
+                }
+                var from = if (inLine && selectedLine) 0 else -1
+                var until = n
+                for (i in 0 until n) {
+                    val byte = buf[i].toInt()
+                    if (pendingCr) {
+                        pendingCr = false
+                        if (byte == 10) continue
+                    }
+                    if (!inLine) {
+                        inLine = true
+                        selectedLine = totalLines + 1 >= offset && selectedCount < limit
+                        if (selectedLine) {
+                            if (from == -1) from = i
+                            selectedCount++
                         }
-                        selectedCount++
+                    }
+                    if (byte == 10 || byte == 13) {
+                        pendingCr = byte == 13
+                        totalLines++
+                        inLine = false
+                        if (selectedCount == limit && until == n) until = i
                     }
                 }
+                if (from >= 0 && from < until) window.append(buf, from, until - from)
             }
-            rawContent = sb.toString()
+        }
+        if (inLine) totalLines++
+        if (tail) selectedCount = minOf(limit, totalLines)
+        var rawContent = if (selectedCount == 0) "" else window.value()
+        if ('\r' in rawContent) rawContent = rawContent.replace("\r\n", "\n").replace('\r', '\n')
+        // Remove a terminal delimiter, but keep earlier empty lines.
+        if (tail || selectedCount < limit) rawContent = rawContent.removeSuffix("\n")
+        if (tail && selectedCount in 1 until totalLines) {
+            var left = selectedCount
+            for (i in rawContent.lastIndex downTo 0) {
+                if (rawContent[i] == '\n' && --left == 0) {
+                    rawContent = rawContent.substring(i + 1)
+                    break
+                }
+            }
         }
 
         val showStart = if (direction == "tail") {
@@ -242,5 +232,42 @@ object FileReadTool {
         }
         header += "]"
         return ToolExecutionResult("$header\n$content", true, toolTitle = toolTitle)
+    }
+
+    private fun countDelimiters(bytes: ByteArray, length: Int, previousCr: Boolean): Int {
+        var count = 0
+        for (i in 0 until length) {
+            when (bytes[i].toInt()) {
+                13 -> count++
+                10 -> if (if (i == 0) !previousCr else bytes[i - 1].toInt() != 13) count++
+            }
+        }
+        return count
+    }
+
+    /** Fixed-size retention even if a file has no line terminator at all. */
+    private class ByteWindow(val capacity: Int, val tail: Boolean) {
+        private val bytes = ByteArray(capacity)
+        private var size = 0
+        private var pos = 0
+
+        fun append(src: ByteArray, start: Int, n: Int) {
+            val len = minOf(n, if (tail) capacity else capacity - size)
+            if (len == 0) return
+            val from = if (tail) start + n - len else start
+            val first = minOf(len, capacity - pos)
+            src.copyInto(bytes, pos, from, from + first)
+            if (first < len) src.copyInto(bytes, 0, from + first, from + len)
+            size = minOf(capacity, size + len)
+            pos = (pos + len) % capacity
+        }
+
+        fun value(): String {
+            if (size < capacity || pos == 0) return String(bytes, 0, size, Charsets.UTF_8)
+            val ordered = ByteArray(size)
+            bytes.copyInto(ordered, 0, pos, size)
+            bytes.copyInto(ordered, size - pos, 0, pos)
+            return String(ordered, Charsets.UTF_8)
+        }
     }
 }

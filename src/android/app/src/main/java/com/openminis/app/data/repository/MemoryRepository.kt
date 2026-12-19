@@ -1,5 +1,6 @@
 package com.openminis.app.data.repository
 
+import okio.utf8Size
 import android.util.Log
 import com.openminis.app.data.memory.AdvancedMemoryEngine
 import com.openminis.app.logging.AppLogger
@@ -181,7 +182,7 @@ class MemoryRepository(private val memoryDir: File) {
                     "\n  Related: ${hit.relatedSummaries.joinToString(" | ")}"
                 } else ""
                 val block = "[${hit.source} | ${hit.type.wire}$datePart$tagPart]\n${hit.content}$relPart"
-                val blockBytes = block.toByteArray(Charsets.UTF_8).size + 2
+                val blockBytes = block.utf8Size().toInt() + 2
                 if (included > 0 && totalBytes + blockBytes > MAX_OUTPUT_BYTES) break
                 if (included > 0) sb.append("\n\n")
                 sb.append(block)

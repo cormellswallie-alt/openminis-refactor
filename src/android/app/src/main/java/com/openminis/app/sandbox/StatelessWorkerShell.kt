@@ -244,7 +244,6 @@ internal class StatelessWorkerShell private constructor(
         val decoder = StandardCharsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPLACE)
             .onUnmappableCharacter(CodingErrorAction.REPLACE)
-        val rawBuf = ByteArray(8192)
         val carryBuf = ByteBuffer.allocate(8192 + 4)
         val charBuf = CharBuffer.allocate(8192)
 
@@ -257,6 +256,14 @@ internal class StatelessWorkerShell private constructor(
         var pollMs = INITIAL_POLL_MS
         val outRaf = runCatching { RandomAccessFile(outFile, "r") }.getOrNull()
 
+        fun consumeDecoded() {
+            val n = charBuf.remaining()
+            if (n == 0) return
+            val chars = charBuf.array()
+            output.append(chars, n)
+            lineCallback?.let { FreshProcessShell.feedLinesInto(lineBuffer, chars, n, it) }
+        }
+
         fun drainOutputFile(endOfInput: Boolean): Boolean {
             val len = outFile.length()
             var readAny = false
@@ -264,26 +271,22 @@ internal class StatelessWorkerShell private constructor(
                 runCatching {
                     val reader = outRaf ?: RandomAccessFile(outFile, "r")
                     try {
-                        reader.seek(fileOffset)
+                        if (outRaf == null) reader.seek(fileOffset)
                         var remaining = len - fileOffset
                         while (remaining > 0) {
-                            val toRead = minOf(remaining, rawBuf.size.toLong()).toInt()
-                            val n = reader.read(rawBuf, 0, toRead)
+                            val toRead = minOf(remaining, 8192L).toInt()
+                            val n = reader.read(carryBuf.array(), carryBuf.position(), toRead)
                             if (n <= 0) break
                             fileOffset += n
                             remaining -= n
                             readAny = true
-                            carryBuf.put(rawBuf, 0, n)
+                            carryBuf.position(carryBuf.position() + n)
                             carryBuf.flip()
                             while (true) {
                                 charBuf.clear()
                                 val res = decoder.decode(carryBuf, charBuf, false)
                                 charBuf.flip()
-                                if (charBuf.hasRemaining()) {
-                                    val chunk = charBuf.toString()
-                                    output.append(chunk)
-                                    lineCallback?.let { FreshProcessShell.feedLinesInto(lineBuffer, chunk, it) }
-                                }
+                                consumeDecoded()
                                 if (res.isUnderflow) break
                             }
                             carryBuf.compact()
@@ -299,21 +302,13 @@ internal class StatelessWorkerShell private constructor(
                     charBuf.clear()
                     val res = decoder.decode(carryBuf, charBuf, true)
                     charBuf.flip()
-                    if (charBuf.hasRemaining()) {
-                        val chunk = charBuf.toString()
-                        output.append(chunk)
-                        lineCallback?.let { FreshProcessShell.feedLinesInto(lineBuffer, chunk, it) }
-                    }
+                    consumeDecoded()
                     if (!res.isOverflow) break
                 }
                 charBuf.clear()
                 decoder.flush(charBuf)
                 charBuf.flip()
-                if (charBuf.hasRemaining()) {
-                    val chunk = charBuf.toString()
-                    output.append(chunk)
-                    lineCallback?.let { FreshProcessShell.feedLinesInto(lineBuffer, chunk, it) }
-                }
+                consumeDecoded()
                 carryBuf.clear()
             }
             return readAny
@@ -335,7 +330,7 @@ internal class StatelessWorkerShell private constructor(
                     break
                 }
                 val gotOutput = drainOutputFile(endOfInput = false)
-                if (!pidFile.exists() && !isAlive && !exitFile.exists()) {
+                if (!isAlive && !pidFile.exists() && !exitFile.exists()) {
                     delay(20L)
                     if (!pidFile.exists() && !exitFile.exists()) {
                         // Inspect whether the worker died from an early GH#186 seccomp crash

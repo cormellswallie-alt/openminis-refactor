@@ -1,5 +1,6 @@
 package com.openminis.app.ui.chat
 
+import okio.utf8Size
 import com.openminis.app.ui.chat.CompactionSummary.COMPACT_IDLE_TIMEOUT_MS
 import com.openminis.app.ui.chat.CompactionSummary.COMPACT_MAX_TOTAL_MS
 import com.openminis.app.ui.chat.CompactionSummary.MAX_COMPACT_LLM_CALLS
@@ -995,7 +996,7 @@ internal fun ChatViewModel.offloadWarmUpScanPlan(): Pair<List<Int>, Set<String>>
                             continue
                         }
                         val tokens = ContextSizeMeter.estimateTokens(part)
-                        val bytes = part.content.toByteArray(Charsets.UTF_8).size +
+                        val bytes = part.content.utf8Size().toInt() +
                             (part.imageData?.size ?: 0)
                         candidates.add(OffloadCandidate(msgIdx, partIdx, tokens, bytes, part.id, part.name))
                     }
@@ -1032,7 +1033,7 @@ internal fun ChatViewModel.offloadWarmUpScanPlan(): Pair<List<Int>, Set<String>>
 
                         if (content.length <= 500) continue
                         val tokens = ContextSizeMeter.estimateTokens(part)
-                        val bytes = content.toByteArray(Charsets.UTF_8).size
+                        val bytes = content.utf8Size().toInt()
                         candidates.add(OffloadCandidate(msgIdx, partIdx, tokens, bytes, part.id, part.name))
                     }
                     is AgentContentPart.ImageData -> {

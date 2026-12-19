@@ -6,6 +6,7 @@ package com.openminis.app.ui.chat
 // LazyRevealToolText, EditorCard. Full import block copied (unused=warnings).
 // Externally-called ones are internal; cluster-only ones stay private.
 
+import okio.utf8Size
 import java.io.File
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
@@ -431,8 +432,8 @@ internal fun ToolDetailSheet(
                         val greenText = if (isDark) Color(0xFF7EE787) else Color(0xFF1A7F37)
                         val diffCardShape = RoundedCornerShape(20.dp)
 
-                        val bytes = (oldStr.toByteArray(Charsets.UTF_8).size +
-                            newStr.toByteArray(Charsets.UTF_8).size)
+                        val bytes = (oldStr.utf8Size().toInt() +
+                            newStr.utf8Size().toInt())
                         val sizeLabel = when {
                             isLive -> "streaming…"
                             bytes < 1024 -> "$bytes B"
@@ -1240,7 +1241,7 @@ private fun initialRevealChunks(chunks: List<String>): Int {
     var count = 0
     var bytes = 0
     for (chunk in chunks.take(LAZY_TOOL_INITIAL_CHUNKS)) {
-        bytes += chunk.toByteArray(Charsets.UTF_8).size
+        bytes += chunk.utf8Size().toInt()
         count++
         if (bytes >= LAZY_TOOL_INITIAL_BYTE_CAP) break
     }
@@ -1357,7 +1358,7 @@ private fun EditorCard(
     scrollState: androidx.compose.foundation.ScrollState,
     trailingText: String? = null,
 ) {
-    val bytes = bodyText.toByteArray(Charsets.UTF_8).size
+    val bytes = bodyText.utf8Size().toInt()
     val sizeLabel = when {
         bodyText.isEmpty() -> null
         bytes >= 1024 -> String.format("%.1f KB", bytes / 1024.0)

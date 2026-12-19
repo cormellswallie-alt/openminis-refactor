@@ -148,4 +148,24 @@ class FileReadToolStreamingTest {
         assertTrue(binRes.success)
         assertTrue(binRes.output.contains("binary file"))
     }
+
+    @Test
+    fun `utf8 mixed delimiters chunk boundaries and large single line match reference`() {
+        val file = File(tempDir, "mixed.txt")
+        val random = kotlin.random.Random(201)
+        val long = "界".repeat(21845) + "\r\n🌍\n\r\rA\n\n" + "数字🌍".repeat(18000) + "\r\nlast\r"
+        repeat(32) { iteration ->
+            val content = if (iteration == 0) long else buildString {
+                repeat(random.nextInt(120)) { append(listOf("\r\n", "\n", "\r", "word", "中文", "🐱").random(random)) }
+            }
+            file.writeText(content)
+            for (dir in listOf("head", "tail")) for (limit in listOf(null, 1, 2, 4, 22, 1000)) {
+                val max = listOf(1, 5, 18, 15000).random(random)
+                val offset = if (iteration == 0) 1 else random.nextInt(1, 8)
+                assertEquals("iteration=$iteration max=$max offset=$offset limit=$limit $dir",
+                    referenceRead(file,"mixed",offset,limit,max,dir),
+                    FileReadTool.readFileSlice(file,"mixed",offset,limit,max,dir).output)
+            }
+        }
+    }
 }

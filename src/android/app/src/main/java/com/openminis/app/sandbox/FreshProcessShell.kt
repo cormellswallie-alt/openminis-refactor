@@ -194,9 +194,8 @@ internal class FreshProcessShell(
                 val n = stream.read(buf)
                 if (n < 0) break
                 lastReadAt.set(System.currentTimeMillis())
-                val text = String(buf, 0, n)
-                output.append(text)
-                lineCallback?.let { feedLines(text, it) }
+                output.append(buf, n)
+                lineCallback?.let { feedLinesInto(lineBuffer, buf, n, it) }
             }
             readEof.set(true)
             resolveExitCode(process, statusFile, closedOnStatus.get())
@@ -481,6 +480,21 @@ internal class FreshProcessShell(
     }
 
     companion object {
+        internal fun feedLinesInto(buffer: StringBuilder, text: CharArray, n: Int, callback: (String) -> Unit) {
+            var start = 0
+            for (i in 0 until n) {
+                if (text[i] != '\n') continue
+                if (buffer.isEmpty()) callback(String(text, start, i - start))
+                else {
+                    buffer.append(text, start, i - start)
+                    callback(buffer.toString())
+                    buffer.setLength(0)
+                }
+                start = i + 1
+            }
+            if (start < n) buffer.append(text, start, n - start)
+        }
+
         internal fun feedLinesInto(buffer: StringBuilder, text: String, callback: (String) -> Unit) {
             var start = 0
             val len = text.length

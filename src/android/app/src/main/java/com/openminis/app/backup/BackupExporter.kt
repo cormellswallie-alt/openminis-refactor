@@ -6,6 +6,7 @@ import com.openminis.app.data.db.ChatSessionEntity
 import com.openminis.app.data.db.CompactMarkerEntity
 import com.openminis.app.data.db.FolderEntity
 import com.openminis.app.data.db.MessageEntity
+import com.openminis.app.data.db.MessagePageCursor
 import com.openminis.app.logging.AppLogger
 import com.openminis.app.backup.remote.LocalFolderDelivery
 import com.openminis.app.backup.remote.RcloneRemoteStore
@@ -312,15 +313,14 @@ class BackupExporter(
                             exportedSessionIds.add(session.id)
 
                             // Do not retain an entire long conversation and its tool output.
-                            var offset = 0
+                            val cursor = MessagePageCursor(session.id)
                             do {
-                                val page = dao.loadMessagesPage(session.id, offset, 64)
+                                val page = cursor.next(dao, 64)
                                 for (msg in page) {
                                     if (msg.createdAt > snapshotAtMillis) continue
                                     messages.write("MessageV2", 1, messageRecord(msg))
                                     messageCount++
                                 }
-                                offset += page.size
                             } while (page.size == 64)
                             for (marker in dao.listCompactMarkers(session.id)) {
                                 markers.write("CompactMarkerV2", 1, markerRecord(marker))

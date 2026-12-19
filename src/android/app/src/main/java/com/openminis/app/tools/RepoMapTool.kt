@@ -207,18 +207,18 @@ object RepoMapTool {
 
         // Count cross-file symbol references (lightweight 1-step PageRank centrality).
         val inboundCounts = IntArray(parsed.size)
-        val wordRegex = Regex("""\b[A-Za-z_][A-Za-z0-9_]{3,}\b""")
+        val words = WORDS.matcher("")
         parsed.forEachIndexed { callerIdx, pf ->
-            val uniqueWords = HashSet<String>()
-            wordRegex.findAll(pf.text).forEach { uniqueWords.add(it.value) }
-            for (w in uniqueWords) {
+            if (symbolOwners.isEmpty()) return@forEachIndexed
+            // One credit per distinct declared name and caller. Never allocate a
+            // MatchResult or retain every unrelated token in a source file.
+            val credited = HashSet<String>()
+            words.reset(pf.text)
+            while (words.find()) {
+                val w = words.group() ?: continue
                 val owners = symbolOwners[w] ?: continue
-                if (owners.size > 6) continue // Ignore overly generic names like `build` / `parse`
-                for (ownerIdx in owners) {
-                    if (ownerIdx != callerIdx) {
-                        inboundCounts[ownerIdx]++
-                    }
-                }
+                if (owners.size > 6 || !credited.add(w)) continue
+                for (ownerIdx in owners) if (ownerIdx != callerIdx) inboundCounts[ownerIdx]++
             }
         }
 
@@ -239,27 +239,37 @@ object RepoMapTool {
         }.sortedWith(compareByDescending<RankedFile> { it.score }.thenBy { it.relativePath })
     }
 
+    private val WORDS = java.util.regex.Pattern.compile("""\b[A-Za-z_][A-Za-z0-9_]{3,}\b""")
+
     internal fun extractSymbols(content: String): List<ExtractedSymbol> {
         val out = mutableListOf<ExtractedSymbol>()
-        val seen = HashSet<String>()
-        val lines = content.lines()
-        for ((idx, rawLine) in lines.withIndex()) {
-            if (out.size >= MAX_SYMBOLS_PER_FILE) break
-            val trimmed = rawLine.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("#")) {
-                continue
-            }
-            for ((regex, groupIdx) in SYMBOL_PATTERNS) {
-                val m = regex.find(rawLine) ?: continue
-                val name = m.groupValues.getOrNull(groupIdx)?.trim().orEmpty()
-                if (name.isEmpty() || name in IGNORED_SYMBOL_NAMES) continue
-                val key = "$name@${idx + 1}"
-                if (seen.add(key)) {
-                    val sig = trimmed.substringBefore('{').trim().take(100)
-                    out.add(ExtractedSymbol(name = name, lineNumber = idx + 1, signature = sig))
+        // Per file, never shared across concurrent tool calls. Anchored patterns
+        // see exactly one line, with the same CR/LF behavior as Kotlin lines().
+        val matchers = SYMBOL_PATTERNS.map { (regex, _) -> regex.toPattern().matcher(content) }
+        var start = 0
+        var line = 1
+        while (start < content.length && out.size < MAX_SYMBOLS_PER_FILE) {
+            var end = start
+            while (end < content.length && content[end] != '\n' && content[end] != '\r') end++
+            var first = start
+            while (first < end && content[first].isWhitespace()) first++
+            // Common statements excluded by every anchored declaration rule.
+            if (first < end && content[first].isLetter() &&
+                !content.startsWith("val ", first) && !content.startsWith("var ", first) &&
+                !content.startsWith("return ", first) && !content.startsWith("if ", first)) {
+                for (i in matchers.indices) {
+                    val matcher = matchers[i].region(start, end)
+                    if (!matcher.lookingAt()) continue
+                    val name = matcher.group(SYMBOL_PATTERNS[i].second) ?: continue
+                    if (name.isEmpty() || name in IGNORED_SYMBOL_NAMES) continue
+                    val signature = content.substring(first, end).substringBefore('{').trimEnd().take(100)
+                    out.add(ExtractedSymbol(name, line, signature))
+                    break
                 }
-                break
             }
+            start = end + 1
+            if (start < content.length && content[end] == '\r' && content[start] == '\n') start++
+            line++
         }
         return out
     }
@@ -275,11 +285,13 @@ object RepoMapTool {
         stack.addLast(root)
         while (stack.isNotEmpty() && collected.size < MAX_SCANNED_FILES) {
             val dir = stack.removeLast()
-            val children = dir.listFiles()?.sortedBy { it.name } ?: continue
-            for (child in children) {
+            val names = dir.list() ?: continue
+            names.sort()
+            for (name in names) {
                 if (collected.size >= MAX_SCANNED_FILES) break
+                val child = File(dir, name)
                 if (child.isDirectory) {
-                    if (child.name !in SKIP_DIRS && !child.name.startsWith(".")) {
+                    if (name !in SKIP_DIRS && !name.startsWith(".")) {
                         stack.addLast(child)
                     }
                 } else if (child.isFile &&

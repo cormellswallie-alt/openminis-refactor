@@ -17,8 +17,10 @@ object ChatPayloadCodec {
         Regex("\\s*<system-reminder>.*?</system-reminder>\\s*", RegexOption.DOT_MATCHES_ALL)
 
     /** Escape a raw string into a double-quoted JSON string literal. */
-    fun escapeJson(text: String): String {
-        val sb = StringBuilder(text.length + 16).append('"')
+    fun escapeJson(text: String): String = buildString(text.length + 16) { appendQuoted(text) }
+
+    private fun StringBuilder.appendQuoted(text: String) {
+        val sb = append('"')
         for (c in text) {
             when (c) {
                 '"' -> sb.append("\\\"")
@@ -33,12 +35,14 @@ object ChatPayloadCodec {
             }
         }
         sb.append('"')
-        return sb.toString()
     }
 
     /** Build a single-element `parts_json` array holding one plain text part. */
-    fun singleTextPartsJson(text: String): String =
-        """[{"type":"text","value":${escapeJson(text)}}]"""
+    fun singleTextPartsJson(text: String): String = buildString(text.length + 32) {
+        append("""[{"type":"text","value":""")
+        appendQuoted(text)
+        append("}]")
+    }
 
     /**
      * Remove `<system-reminder>...</system-reminder>` blocks for UI rendering
@@ -117,7 +121,9 @@ object ChatPayloadCodec {
                 is AgentContentPart.Text -> {
                     if (wroteAny) append(",")
                     wroteAny = true
-                    append("""{"type":"text","value":${escapeJson(part.text)}}""")
+                    append("""{"type":"text","value":""")
+                    appendQuoted(part.text)
+                    append('}')
                 }
                 is AgentContentPart.ToolUse -> {
                     val name = part.name
@@ -129,16 +135,21 @@ object ChatPayloadCodec {
                     val desc = meta?.toolTitle ?: ""
                     val pageURL = meta?.browserURL ?: ""
                     val imgPath = meta?.imageFilePath ?: ""
-                    val sigJson = part.thoughtSignature?.let { escapeJson(it) } ?: "null"
-                    append(
-                        """{"type":"toolUse","value":{"toolUseId":${escapeJson(part.id)},""" +
-                            """"name":${escapeJson(name)},""" +
-                            """"input":${escapeJson(inputStr)},""" +
-                            """"description":${escapeJson(desc)},""" +
-                            """"pageURL":${escapeJson(pageURL)},""" +
-                            """"imageFilePath":${escapeJson(imgPath)},""" +
-                            """"thoughtSignature":$sigJson}}"""
-                    )
+                    append("""{"type":"toolUse","value":{"toolUseId":""")
+                    appendQuoted(part.id)
+                    append(""","name":""")
+                    appendQuoted(name)
+                    append(""","input":""")
+                    appendQuoted(inputStr)
+                    append(""","description":""")
+                    appendQuoted(desc)
+                    append(""","pageURL":""")
+                    appendQuoted(pageURL)
+                    append(""","imageFilePath":""")
+                    appendQuoted(imgPath)
+                    append(""","thoughtSignature":""")
+                    part.thoughtSignature?.let { appendQuoted(it) } ?: append("null")
+                    append("}}")
                 }
                 else -> Unit
             }
@@ -158,16 +169,33 @@ object ChatPayloadCodec {
         append("[")
         results.forEachIndexed { index, result ->
             if (index > 0) append(",")
-            val snapshotText = escapeJson(result.content.lines().takeLast(30).joinToString("\n"))
-            append(
-                """{"type":"toolResult","value":{"toolUseId":${escapeJson(result.id)},""" +
-                    """"name":${escapeJson(result.name)},""" +
-                    """"output":${escapeJson(result.content)},""" +
-                    """"success":${!result.isError},""" +
-                    """"snapshot":{"type":"text","text":$snapshotText}}}"""
-            )
+            append("""{"type":"toolResult","value":{"toolUseId":""")
+            appendQuoted(result.id)
+            append(""","name":""")
+            appendQuoted(result.name)
+            append(""","output":""")
+            appendQuoted(result.content)
+            append(""","success":${!result.isError},"snapshot":{"type":"text","text":""")
+            appendQuoted(snapshotTail(result.content))
+            append("}}}")
         }
         append("]")
+    }
+
+    /** Same line boundaries as lines().takeLast(lines), including trailing empty lines. */
+    internal fun snapshotTail(text: String, lines: Int = 30): String {
+        var breaks = 0
+        var i = text.length
+        var cr = false
+        while (i > 0) {
+            val c = text[--i]
+            if (c != '\n' && c != '\r') continue
+            if (++breaks == lines) { i++; break }
+            if (c == '\r') cr = true
+            if (c == '\n' && i > 0 && text[i - 1] == '\r') { cr = true; i-- }
+        }
+        val tail = text.substring(i)
+        return if (cr) tail.replace("\r\n", "\n").replace('\r', '\n') else tail
     }
 
     /** Serialize text-only assistant parts (for interrupted turn snapshots). */
@@ -178,7 +206,7 @@ object ChatPayloadCodec {
             if (p !is AgentContentPart.Text) continue
             if (!first) sb.append(',') else first = false
             sb.append("""{"type":"text","value":""")
-            sb.append(escapeJson(p.text))
+            sb.appendQuoted(p.text)
             sb.append('}')
         }
         sb.append(']')
@@ -222,29 +250,26 @@ object ChatPayloadCodec {
      */
     fun extractPartialStringValue(key: String, json: String): String? {
         if (json.isEmpty()) return null
-        val patterns = listOf("\"$key\": \"", "\"$key\":\"")
-        for (p in patterns) {
-            val at = json.indexOf(p)
-            if (at < 0) continue
-            val after = json.substring(at + p.length)
-            return unescapePartialJsonString(findUnescapedEnd(after))
+        // Preserve the spaced-before-compact preference when both appear.
+        val spaced = "\"$key\": \""
+        val at = json.indexOf(spaced)
+        val start = if (at >= 0) at + spaced.length else {
+            val compact = "\"$key\":\""
+            val found = json.indexOf(compact)
+            if (found < 0) return null
+            found + compact.length
         }
-        return null
-    }
-
-    private fun findUnescapedEnd(s: String): String {
-        var i = 0
-        val n = s.length
-        while (i < n) {
-            val c = s[i]
-            if (c == '\\') {
-                i += 2
-                continue
+        var end = start
+        var escaped = false
+        while (end < json.length) {
+            when (json[end]) {
+                '\\' -> { escaped = true; end += 2 }
+                '"' -> break
+                else -> end++
             }
-            if (c == '"') return s.substring(0, i)
-            i++
         }
-        return s
+        val value = json.substring(start, minOf(end, json.length))
+        return if (escaped) unescapePartialJsonString(value) else value
     }
 
     private fun unescapePartialJsonString(s: String): String =

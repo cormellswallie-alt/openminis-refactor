@@ -334,8 +334,28 @@ internal class TurnStreamAccumulator(
     val turn: Int,
     val turnStartBlockIndex: Int,
 ) {
-    val turnTextSb = StringBuilder()
-    var currentTextBlockSb: StringBuilder? = null
+    // The turn and its current text block share one append-only buffer. A
+    // block that follows a tool starts at a UTF-16 offset within this turn.
+    private val text = StringBuilder()
+    private var cachedText: String? = ""
+    val textLength get() = text.length
+    var textBlockStart = -1
+    var pendingText = false
+
+    fun appendText(delta: String) {
+        if (delta.isEmpty()) return
+        text.append(delta)
+        pendingText = true
+        cachedText = null
+    }
+
+    fun textSnapshot(): String = cachedText ?: text.toString().also { cachedText = it }
+
+    fun withPrefix(prefix: String): String = when {
+        prefix.isEmpty() -> textSnapshot()
+        text.isEmpty() -> prefix
+        else -> prefix + textSnapshot()
+    }
     var turnTextBlockIdx: Int = -1
     var loggedPostToolTextMerge: Boolean = false
     val turnThinking = StringBuilder()
@@ -366,7 +386,6 @@ internal class TurnStreamAccumulator(
     }
 
     // Per-stream UI throttle state
-    val pendingChunkSb = StringBuilder()
     var lastUiUpdateMs: Long = 0L
     var lastFlushedLen: Int = 0
     var lastThinkingUiUpdateMs: Long = 0L
@@ -378,8 +397,8 @@ internal class TurnStreamAccumulator(
         allToolBlocks: MutableList<AssistantBlock>,
         streamTextIsMonolithic: Boolean,
     ) {
-        val sb = currentTextBlockSb ?: return
-        val content = sb.toString()
+        if (textBlockStart < 0) return
+        val content = if (textBlockStart == 0) textSnapshot() else text.substring(textBlockStart)
         synchronized(allToolBlocks) {
             val idx = if (streamTextIsMonolithic) turnTextBlockIdx else allToolBlocks.lastIndex
             if (idx >= 0 && idx < allToolBlocks.size && allToolBlocks[idx].kind == "text") {
@@ -389,7 +408,7 @@ internal class TurnStreamAccumulator(
     }
 
     fun resetThrottleState() {
-        pendingChunkSb.setLength(0)
+        pendingText = false
         lastUiUpdateMs = 0L
         lastFlushedLen = 0
         lastThinkingUiUpdateMs = 0L
@@ -400,8 +419,9 @@ internal class TurnStreamAccumulator(
 
     fun resetForRetry(resetThrottle: Boolean = true) {
         cancelEarlyToolJobs()
-        turnTextSb.setLength(0)
-        currentTextBlockSb = null
+        text.setLength(0)
+        cachedText = ""
+        textBlockStart = -1
         turnTextBlockIdx = -1
         loggedPostToolTextMerge = false
         turnThinking.clear()

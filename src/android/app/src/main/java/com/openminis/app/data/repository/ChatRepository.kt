@@ -6,6 +6,7 @@ import com.openminis.app.data.db.ChatSessionEntity
 import com.openminis.app.data.db.FolderEntity
 import com.openminis.app.data.db.MessageEntity
 import com.openminis.app.data.db.MessageHeadRow
+import com.openminis.app.data.db.MessagePageCursor
 import com.openminis.app.data.model.ModelAttributionSnapshot
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
@@ -373,12 +374,15 @@ class ChatRepository(internal val dao: ChatDao) {
         val total = dao.messageCountForSession(sessionId)
         if (total == 0) return emptyList()
         val out = ArrayList<MessageEntity>(total)
+        var cursor: MessagePageCursor? = MessagePageCursor(sessionId)
         var offset = 0
         while (offset < total) {
             val limit = LOAD_PAGE_SIZE
             val page = try {
-                dao.loadMessagesPage(sessionId, offset, limit)
+                cursor?.next(dao, limit) ?: dao.loadMessagesPage(sessionId, offset, limit)
             } catch (e: SQLiteBlobTooBigException) {
+                // A row skipped by the fallback cannot advance the cursor reliably.
+                cursor = null
                 // Fall back to single-row pages so we can isolate the
                 // offending blob(s) and serve the rest of the slice.
                 loadPageRowByRow(sessionId, offset, limit)
@@ -387,6 +391,7 @@ class ChatRepository(internal val dao: ChatDao) {
                 // overflow in IllegalStateException("Couldn't read row N,
                 // col N from CursorWindow"); treat the same way.
                 if (e.message?.contains("CursorWindow", ignoreCase = true) == true) {
+                    cursor = null
                     loadPageRowByRow(sessionId, offset, limit)
                 } else {
                     throw e
@@ -963,34 +968,30 @@ class ChatRepository(internal val dao: ChatDao) {
         internal fun isEmptyAssistantCarrier(role: String, partsJson: String): Boolean =
             role == "assistant" && partsJson.trim() == ERROR_CARRIER_PARTS_JSON
 
-        private fun cleanPreview(raw: String): String {
-            return stripSystemReminders(raw)
-                .replace(Regex("[\r\n]+"), " ")      // newlines → space
-                .replace(Regex("#{1,6}\\s"), "")      // headings: ## Title → Title
-                .replace(Regex("\\*{1,3}|_{1,3}"), "")// bold/italic markers
-                .replace(Regex("~~"), "")              // strikethrough
-                .replace(Regex("`{1,3}"), "")          // inline/fenced code markers
-                .replace(Regex("^\\s*[-*+]\\s", RegexOption.MULTILINE), "") // list bullets
-                .replace(Regex("^\\s*\\d+\\.\\s", RegexOption.MULTILINE), "") // ordered list
-                .replace(Regex("^>\\s?", RegexOption.MULTILINE), "")       // blockquote
-                .replace(Regex("\\[([^]]+)]\\([^)]+\\)"), "$1") // [text](url) → text
-                .replace(Regex("!\\[([^]]*)]\\([^)]+\\)"), "$1") // ![alt](url) → alt
-                .replace(Regex("\\s{2,}"), " ")        // collapse whitespace
-                .trim()
-                .take(100)
+        private val previewPatterns by lazy {
+            listOf(
+                Regex("[\r\n]+") to " ",
+                Regex("#{1,6}\\s") to "",
+                Regex("\\*{1,3}|_{1,3}") to "",
+                Regex("~~") to "",
+                Regex("`{1,3}") to "",
+                Regex("^\\s*[-*+]\\s", RegexOption.MULTILINE) to "",
+                Regex("^\\s*\\d+\\.\\s", RegexOption.MULTILINE) to "",
+                Regex("^>\\s?", RegexOption.MULTILINE) to "",
+                Regex("\\[([^]]+)]\\([^)]+\\)") to "$1",
+                Regex("!\\[([^]]*)]\\([^)]+\\)") to "$1",
+                Regex("\\s{2,}") to " ",
+            )
         }
 
-        /**
-         * Build a short preview string for a `toolUse` value block. Used by the
-         * session list when an assistant turn is mid-tool-call and has no text
-         * part yet. Strategy mirrors iOS ChatStore.summarizeToolUse (T-ios-
-         * session-last-message-tool-call):
-         *   1. Prefer model-supplied `tool_title` (carried in the on-disk shape
-         *      as `value.description`, or inside the embedded `input` JSON).
-         *   2. Else pick the most meaningful arg per known tool family.
-         *   3. Else fall back to `🔧 <toolName>`.
-         * Output capped at 100 chars to match cleanPreview's text ceiling.
-         */
+        private fun cleanPreview(raw: String): String {
+            var preview = stripSystemReminders(raw)
+            for ((pattern, replacement) in previewPatterns) {
+                preview = pattern.replace(preview, replacement)
+            }
+            return preview.trim().take(100)
+        }
+
         private fun summarizeToolUse(value: org.json.JSONObject): String {
             val toolName = value.optString("name", "")
             // `description` is where ChatViewModel persists the captured
@@ -1116,7 +1117,7 @@ class ChatRepository(internal val dao: ChatDao) {
             Regex("""<system-reminder>.*?</system-reminder>""", RegexOption.DOT_MATCHES_ALL)
 
         internal fun stripSystemReminders(raw: String): String =
-            SYSTEM_REMINDER_RE.replace(raw, "").trim()
+            if ("<system-reminder>" in raw) SYSTEM_REMINDER_RE.replace(raw, "").trim() else raw.trim()
 
         /**
          * [T-android-sessions-cli-tool-calls] Every toolUse / toolResult part

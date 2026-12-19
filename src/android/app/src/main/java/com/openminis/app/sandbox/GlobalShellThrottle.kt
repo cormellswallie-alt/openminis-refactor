@@ -234,10 +234,16 @@ object GlobalShellThrottle {
     /** Processes charged for recently admitted commands not yet seen in [live]. */
     private fun reservedProcesses(live: Int): Int {
         val now = clock()
-        val young = reservations.values.filter { now - it.atMs < RESERVATION_MS }
-        if (young.isEmpty()) return 0
-        val grown = (live - young.minOf { it.liveAtAdmission }).coerceAtLeast(0)
-        return (young.size * PROCESSES_PER_COMMAND - grown).coerceAtLeast(0)
+        var young = 0
+        var before = Int.MAX_VALUE
+        for (item in reservations.values) {
+            if (now - item.atMs >= RESERVATION_MS) continue
+            young++
+            before = minOf(before, item.liveAtAdmission)
+        }
+        if (young == 0) return 0
+        val grown = (live - before).coerceAtLeast(0)
+        return (young * PROCESSES_PER_COMMAND - grown).coerceAtLeast(0)
     }
 
     /** An unreadable /proc must not block commands; count 0 and let them run. */
@@ -253,15 +259,13 @@ object GlobalShellThrottle {
      */
     internal fun countDescendants(procRoot: File, rootPid: Int): Int {
         val names = procRoot.list() ?: return 0
-        val parentOf = HashMap<Int, Int>(names.size)
+        val children = HashMap<Int, MutableList<Int>>()
         val buf = ByteArray(256)
         for (name in names) {
             val pid = parsePositivePid(name) ?: continue
-            val ppid = readParentPid(File(File(procRoot, name), "stat"), buf) ?: continue
-            parentOf[pid] = ppid
+            val ppid = readParentPid(File(procRoot, "$name/stat"), buf) ?: continue
+            children.getOrPut(ppid) { ArrayList(2) }.add(pid)
         }
-        val children = HashMap<Int, MutableList<Int>>()
-        for ((pid, ppid) in parentOf) children.getOrPut(ppid) { ArrayList() }.add(pid)
         var count = 0
         val stack = ArrayDeque(children[rootPid].orEmpty())
         val seen = HashSet<Int>()

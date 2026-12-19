@@ -161,11 +161,28 @@ object BashismDetector {
             scanLine(1, scan, activeRules, start, fuseMs, hits)
             return Result(hits)
         }
+        // Keep the original heredoc parser for scripts that may contain one.
+        // Plain scripts need no full list of substrings and line-number pairs.
+        val matchers = Array(activeRules.size) { activeRules[it].regex.matcher("") }
+        if ("<<" !in script) {
+            var line = 1
+            var from = 0
+            while (from < script.length) {
+                val end = script.indexOf('\n', from).let { if (it == -1) script.length else it }
+                if (end > from) {
+                    val scan = script.substring(from, from + minOf(4096, end - from))
+                    if (!scanLine(line, scan, activeRules, start, fuseMs, hits, matchers)) break
+                }
+                from = end + 1
+                line++
+            }
+            return Result(hits)
+        }
         for ((lineNo, maybeText) in shellLayerLines(script)) {
             val text = maybeText ?: continue
             if (text.isEmpty()) continue
             val scan = if (text.length > 4096) text.substring(0, 4096) else text
-            if (!scanLine(lineNo, scan, activeRules, start, fuseMs, hits)) {
+            if (!scanLine(lineNo, scan, activeRules, start, fuseMs, hits, matchers)) {
                 return Result(hits)
             }
         }
@@ -179,6 +196,7 @@ object BashismDetector {
         startMs: Long,
         fuseMs: Long,
         hits: MutableList<Hit>,
+        matchers: Array<java.util.regex.Matcher>? = null,
     ): Boolean {
         for (idx in activeRules.indices) {
             if ((idx and 7) == 0 && System.currentTimeMillis() - startMs > fuseMs) {
@@ -186,7 +204,7 @@ object BashismDetector {
                 return false
             }
             val rule = activeRules[idx]
-            if (rule.regex.matcher(scan).find()) {
+            if ((matchers?.get(idx)?.reset(scan) ?: rule.regex.matcher(scan)).find()) {
                 hits.add(
                     Hit(
                         line = lineNo,

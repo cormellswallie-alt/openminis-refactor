@@ -1,5 +1,6 @@
 package com.openminis.app.data.memory
 
+import okio.utf8Size
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -142,7 +143,12 @@ class AdvancedMemoryEngine(
         val normalizedTags = normalizeTags(tags, trimmedContent)
 
         val nodes = loadNodesLocked().toMutableList()
-        val newTokens = tokenize(trimmedContent).toSet()
+        val newTokens = tokenSet(trimmedContent)
+        val tagSet = normalizedTags.toSet()
+        val similarity = HashMap<String, Double>()
+        fun similarityTo(node: MemoryNode): Double = similarity.getOrPut(node.content) {
+            jaccardSimilarity(newTokens, tokenSet(node.content))
+        }
         val newId = "mem_${UUID.randomUUID().toString().take(8)}"
 
         // 1. Detect explicit topicKey supersedes OR high-overlap near-duplicates in same type.
@@ -156,7 +162,7 @@ class AdvancedMemoryEngine(
             if (!existing.isActive) continue
             val sameKey = normalizedKey != null && existing.key == normalizedKey
             val sameTypeNearDup = existing.type == resolvedType &&
-                jaccardSimilarity(newTokens, tokenize(existing.content).toSet()) >= NEAR_DUPLICATE_JACCARD
+                similarityTo(existing) >= NEAR_DUPLICATE_JACCARD
             if (sameKey || sameTypeNearDup) {
                 nodes[i] = existing.copy(supersededBy = newId, updatedAtMs = now)
                 supersededIds.add(existing.id)
@@ -171,8 +177,8 @@ class AdvancedMemoryEngine(
             .asSequence()
             .filter { it.isActive && it.id !in supersededIds }
             .map { candidate ->
-                val tagOverlap = candidate.tags.intersect(normalizedTags.toSet()).size
-                val tokSim = jaccardSimilarity(newTokens, tokenize(candidate.content).toSet())
+                val tagOverlap = candidate.tags.intersect(tagSet).size
+                val tokSim = similarityTo(candidate)
                 val linkScore = tagOverlap * 0.35 + tokSim
                 candidate to linkScore
             }
@@ -294,6 +300,22 @@ class AdvancedMemoryEngine(
         val activeById = activeNodes.associateBy { it.id }
         val activeContentSet = activeNodes.mapTo(HashSet()) { it.content.trim() }
 
+        val queryTerms = tokenize(query).toSet()
+        val docFreq = HashMap<String, Int>()
+        // Retain only frequencies used by BM25, plus the exact original document length.
+        data class Frequencies(val length: Int, val counts: Map<String, Int>)
+        fun frequencies(text: String): Frequencies {
+            if (queryTerms.isEmpty()) return Frequencies(0, emptyMap())
+            val counts = HashMap<String, Int>()
+            var length = 0
+            visitTokens(text) { token ->
+                length++
+                if (token in queryTerms) counts[token] = (counts[token] ?: 0) + 1
+            }
+            for (term in counts.keys) docFreq[term] = (docFreq[term] ?: 0) + 1
+            return Frequencies(length, counts)
+        }
+
         data class CorpusDoc(
             val id: String,
             val source: String,
@@ -304,7 +326,7 @@ class AdvancedMemoryEngine(
             val updatedAtMs: Long,
             val accessCount: Int,
             val relatedIds: List<String>,
-            val tokens: List<String>,
+            val terms: Frequencies,
             val isNode: Boolean,
         )
 
@@ -323,7 +345,7 @@ class AdvancedMemoryEngine(
                     updatedAtMs = n.updatedAtMs,
                     accessCount = n.accessCount,
                     relatedIds = n.relatedIds,
-                    tokens = tokenize("${n.content} ${n.tags.joinToString(" ")} ${n.key.orEmpty()}"),
+                    terms = frequencies("${n.content} ${n.tags.joinToString(" ")} ${n.key.orEmpty()}"),
                     isNode = true,
                 ),
             )
@@ -353,7 +375,7 @@ class AdvancedMemoryEngine(
                         updatedAtMs = fileMtime,
                         accessCount = 0,
                         relatedIds = emptyList(),
-                        tokens = tokenize(trimmed),
+                        terms = frequencies(trimmed),
                         isNode = false,
                     ),
                 )
@@ -362,8 +384,7 @@ class AdvancedMemoryEngine(
 
         if (docs.isEmpty()) return emptyList()
 
-        val queryTokens = tokenize(query)
-        if (queryTokens.isEmpty()) {
+        if (queryTerms.isEmpty()) {
             // No query: rank by importance × temporal freshness (typed semantic memories first).
             return docs
                 .sortedByDescending { doc ->
@@ -389,32 +410,17 @@ class AdvancedMemoryEngine(
 
         // Compute IDF table across corpus.
         val docCount = docs.size
-        val avgDocLen = docs.sumOf { it.tokens.size }.toDouble() / docCount.coerceAtLeast(1)
-        val uniqueQueryTerms = queryTokens.distinct()
-        val docFreq = HashMap<String, Int>(uniqueQueryTerms.size * 2)
-        for (doc in docs) {
-            val docTermSet = doc.tokens.toHashSet()
-            for (term in uniqueQueryTerms) {
-                if (term in docTermSet) {
-                    docFreq[term] = (docFreq[term] ?: 0) + 1
-                }
-            }
-        }
-
+        val avgDocLen = docs.sumOf { it.terms.length }.toDouble() / docCount
+        val idfByTerm = docFreq.mapValues { (_, df) -> ln(1.0 + (docCount - df + 0.5) / (df + 0.5)) }
         val queryLower = query.trim().lowercase()
         val scored = mutableListOf<Pair<CorpusDoc, Double>>()
         for (doc in docs) {
-            if (doc.tokens.isEmpty()) continue
-            val tfMap = HashMap<String, Int>()
-            for (tok in doc.tokens) {
-                tfMap[tok] = (tfMap[tok] ?: 0) + 1
-            }
+            if (doc.terms.length == 0) continue
             var bm25 = 0.0
-            val dl = doc.tokens.size.toDouble()
-            for (term in uniqueQueryTerms) {
-                val tf = tfMap[term]?.toDouble() ?: continue
-                val df = docFreq[term] ?: 0
-                val idf = ln(1.0 + (docCount - df + 0.5) / (df + 0.5))
+            val dl = doc.terms.length.toDouble()
+            for (term in queryTerms) {
+                val tf = doc.terms.counts[term]?.toDouble() ?: continue
+                val idf = idfByTerm.getValue(term)
                 val denom = tf + BM25_K1 * (1.0 - BM25_B + BM25_B * (dl / avgDocLen.coerceAtLeast(1.0)))
                 bm25 += idf * ((tf * (BM25_K1 + 1.0)) / denom)
             }
@@ -423,7 +429,7 @@ class AdvancedMemoryEngine(
             val rawRelevance = bm25 + exactBonus
             if (rawRelevance <= 0.0) continue
 
-            val tagMatches = doc.tags.count { tag -> uniqueQueryTerms.any { it == tag || tag.contains(it) } }
+            val tagMatches = doc.tags.count { tag -> queryTerms.any { it == tag || tag.contains(it) } }
             val tagMultiplier = 1.0 + 0.25 * tagMatches.coerceAtMost(3)
             val importanceMultiplier = 1.0 + 0.12 * (doc.importance - 3)
             val decay = temporalDecay(now - doc.updatedAtMs, doc.type.halfLifeDays)
@@ -469,13 +475,14 @@ class AdvancedMemoryEngine(
         val removedSuperseded = beforeCount - active.size
 
         val deduped = mutableListOf<MemoryNode>()
+        val keptTerms = HashMap<String, Set<String>>()
         var mergedDuplicates = 0
         for (candidate in active) {
-            val candTokens = tokenize(candidate.content).toSet()
+            val candTokens = tokenSet(candidate.content)
             val dupIdx = deduped.indexOfFirst { kept ->
                 kept.type == candidate.type &&
                     ((kept.key != null && kept.key == candidate.key) ||
-                        jaccardSimilarity(candTokens, tokenize(kept.content).toSet()) >= NEAR_DUPLICATE_JACCARD)
+                        jaccardSimilarity(candTokens, keptTerms.getValue(kept.content)) >= NEAR_DUPLICATE_JACCARD)
             }
             if (dupIdx >= 0) {
                 val kept = deduped[dupIdx]
@@ -487,6 +494,7 @@ class AdvancedMemoryEngine(
                 mergedDuplicates++
             } else {
                 deduped.add(candidate)
+                keptTerms[candidate.content] = candTokens
             }
         }
 
@@ -531,9 +539,16 @@ class AdvancedMemoryEngine(
 
     // ── Tokenization & Scoring Internals ────────────────────────────────
 
-    internal fun tokenize(text: String): List<String> {
-        if (text.isBlank()) return emptyList()
-        val out = ArrayList<String>(32)
+    private val camelBoundary = Regex("([a-z0-9])([A-Z])")
+
+    private fun tokenSet(text: String): Set<String> = buildSet { visitTokens(text) { add(it) } }
+
+    internal fun tokenize(text: String): List<String> = buildList {
+        visitTokens(text) { add(it) }
+    }
+
+    private fun visitTokens(text: String, emit: (String) -> Unit) {
+        if (text.isBlank()) return
         val asciiWord = StringBuilder()
         val cjkRun = StringBuilder()
 
@@ -542,15 +557,16 @@ class AdvancedMemoryEngine(
             val raw = asciiWord.toString()
             asciiWord.setLength(0)
             // Split camelCase and snake_case identifiers so `OpenAIModelsApi` matches `models` & `openai`.
-            val splitParts = raw.replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
+            val fullLower = raw.lowercase(Locale.US)
+            if (fullLower.length >= 2) emit(fullLower)
+            if (raw.length < 2 || ('_' !in raw && '-' !in raw && raw.none { it in 'A'..'Z' })) return
+            val splitParts = raw.replace(camelBoundary, "$1 $2")
                 .lowercase(Locale.US)
                 .split('_', '-', ' ')
                 .filter { it.length >= 2 }
-            val fullLower = raw.lowercase(Locale.US)
-            if (fullLower.length >= 2) out.add(fullLower)
             if (splitParts.size > 1) {
                 for (p in splitParts) {
-                    if (p != fullLower) out.add(p)
+                    if (p != fullLower) emit(p)
                 }
             }
         }
@@ -560,12 +576,12 @@ class AdvancedMemoryEngine(
             val s = cjkRun.toString()
             cjkRun.setLength(0)
             if (s.length == 1) {
-                out.add(s)
+                emit(s)
             } else {
                 for (i in 0 until s.length) {
-                    out.add(s[i].toString())
+                    emit(s[i].toString())
                     if (i + 1 < s.length) {
-                        out.add(s.substring(i, i + 2))
+                        emit(s.substring(i, i + 2))
                     }
                 }
             }
@@ -593,7 +609,6 @@ class AdvancedMemoryEngine(
         }
         flushAscii()
         flushCjk()
-        return out
     }
 
     private fun isCjkChar(ch: Char): Boolean {
@@ -785,7 +800,7 @@ class AdvancedMemoryEngine(
                 val keyPrefix = n.key?.let { "**$it**: " }.orEmpty()
                 val dateStr = if (n.updatedAtMs > 0L) " (${dateFmt.format(Date(n.updatedAtMs))})" else ""
                 val line = "- $keyPrefix$compact$tagSuffix$dateStr"
-                val lineBytes = line.toByteArray(Charsets.UTF_8).size + 1
+                val lineBytes = line.utf8Size().toInt() + 1
                 if (lineBytes > byteBudget) break
                 lines.add(line)
                 byteBudget -= lineBytes

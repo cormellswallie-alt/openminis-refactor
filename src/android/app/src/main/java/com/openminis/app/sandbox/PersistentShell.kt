@@ -460,12 +460,8 @@ class PersistentShell(
             var sliceEnd = end
             while (sliceEnd > start && text[sliceEnd - 1] == '\r') sliceEnd--
             if (sliceEnd > start) {
-                val crIdx = text.indexOf('\r', start)
-                val line = if (crIdx in start until sliceEnd) {
-                    text.substring(start, sliceEnd).replace("\r", "")
-                } else {
-                    text.substring(start, sliceEnd)
-                }
+                val part = text.substring(start, sliceEnd)
+                val line = if ('\r' in part) part.replace("\r", "") else part
                 if (line.isNotEmpty()) callback(line)
             }
             if (nl < 0) break

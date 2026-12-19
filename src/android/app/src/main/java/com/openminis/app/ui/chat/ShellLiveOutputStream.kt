@@ -35,8 +35,11 @@ internal class ShellLiveOutputStream(
     private val completed = AtomicBoolean(false)
 
     fun onLine(rawLine: String) {
-        val (cleanedLine, capturedUrls) = MinisUrlMarker.extract(rawLine)
-        for (raw in capturedUrls) onUrlCaptured(raw)
+        val cleanedLine = if ('\u001B' in rawLine) {
+            val (visible, urls) = MinisUrlMarker.extract(rawLine)
+            for (raw in urls) onUrlCaptured(raw)
+            visible
+        } else rawLine
         if (cleanedLine.isEmpty() && rawLine.isNotEmpty()) return
 
         val shouldFlush = synchronized(ringLock) {

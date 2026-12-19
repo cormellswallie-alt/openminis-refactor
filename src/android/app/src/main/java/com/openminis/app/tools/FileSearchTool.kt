@@ -199,13 +199,13 @@ object FileSearchTool {
             stack.addLast(root to "")
             while (stack.isNotEmpty()) {
                 val (dir, relDir) = stack.removeLast()
-                val children = dir.listFiles() ?: continue
-                children.sortBy { it.name }
+                val children = dir.list() ?: continue
+                children.sort()
                 // Push directories in reverse so LIFO traversal yields sorted order.
                 val subDirs = mutableListOf<Pair<File, String>>()
-                for (child in children) {
-                    val name = child.name
+                for (name in children) {
                     if (!includeHidden && name.startsWith(".")) continue
+                    val child = File(dir, name)
                     val relPath = if (relDir.isEmpty()) name else "$relDir/$name"
                     if (child.isDirectory) {
                         if (!includeHidden && name in DEFAULT_SKIP_DIRS) continue
@@ -279,45 +279,91 @@ object FileSearchTool {
         var skippedLargeOrBinary = 0
         var truncated = false
 
+        val matcher = compiledPattern.matcher("")
+        val required = requiredSubstring(pattern.orEmpty(), literal, ignoreCase)
+        val probe = ByteArray(8192)
+        // Reuse a small read buffer. Large files still take the streaming path.
+        val small = ByteArray(64 * 1024)
         for ((file, displayPath) in candidateFiles) {
             if (truncated) break
-            if (file.length() > MAX_CONTENT_FILE_BYTES) {
-                skippedLargeOrBinary++
-                continue
-            }
-            if (isBinaryFile(file)) {
+            val size = file.length()
+            if (size > MAX_CONTENT_FILE_BYTES) {
                 skippedLargeOrBinary++
                 continue
             }
             var fileHadMatch = false
+            var probed = size <= 0
+            fun hit(number: Int, text: String, start: Int, end: Int) {
+                if (matchCount >= safeMaxResults) { truncated = true; return }
+                val clipped = if (end - start > 300) text.substring(start, start + 300) + "…"
+                    else text.substring(start, end)
+                val entry = "$displayPath:$number: $clipped"
+                if (body.length + entry.length + 1 > maxOutputChars) { truncated = true; return }
+                if (matchCount > 0) body.append('\n')
+                body.append(entry)
+                matchCount++
+                if (!fileHadMatch) { matchedFileCount++; fileHadMatch = true }
+            }
             try {
-                file.bufferedReader().use { reader ->
+                file.inputStream().use { input ->
+                    if (size in 1L until small.size.toLong()) {
+                        // An extra read distinguishes a short regular file from a growing stream.
+                        var count = 0
+                        while (count < small.size) {
+                            val n = input.read(small, count, small.size - count)
+                            if (n <= 0) break
+                            count += n
+                        }
+                        if (count < small.size) {
+                            for (i in 0 until minOf(count, 8192)) if (small[i] == 0.toByte()) {
+                                skippedLargeOrBinary++
+                                return@use
+                            }
+                            probed = true
+                            val text = String(small, 0, count, Charsets.UTF_8)
+                            if (required != null && !text.contains(required)) return@use
+                            matcher.reset(text)
+                            var start = 0
+                            var number = 0
+                            var nextCr = text.indexOf('\r')
+                            var nextLf = text.indexOf('\n')
+                            while (start < text.length && !truncated) {
+                                val end = minOf(if (nextCr < 0) text.length else nextCr,
+                                    if (nextLf < 0) text.length else nextLf)
+                                number++
+                                if (matcher.region(start, end).find()) hit(number, text, start, end)
+                                start = end + 1
+                                if (end == nextCr) {
+                                    if (nextLf == start) start++
+                                    nextCr = text.indexOf('\r', start)
+                                }
+                                if (nextLf >= 0 && nextLf < start) nextLf = text.indexOf('\n', start)
+                            }
+                            return@use
+                        }
+                        input.channel.position(0)
+                    }
+                    val stream = input.buffered()
+                    if (size > 0) {
+                        stream.mark(probe.size)
+                        val count = stream.read(probe, 0, minOf(size, probe.size.toLong()).toInt())
+                        for (i in 0 until count) if (probe[i] == 0.toByte()) {
+                            skippedLargeOrBinary++
+                            return@use
+                        }
+                        stream.reset()
+                        probed = true
+                    }
+                    val reader = stream.bufferedReader(Charsets.UTF_8)
                     var lineNum = 0
-                    while (true) {
+                    while (!truncated) {
                         val line = reader.readLine() ?: break
                         lineNum++
-                        if (compiledPattern.matcher(line).find()) {
-                            if (matchCount >= safeMaxResults) {
-                                truncated = true
-                                break
-                            }
-                            val clipped = if (line.length > 300) line.substring(0, 300) + "…" else line
-                            val entry = "$displayPath:$lineNum: $clipped"
-                            if (body.length + entry.length + 1 > maxOutputChars) {
-                                truncated = true
-                                break
-                            }
-                            if (matchCount > 0) body.append('\n')
-                            body.append(entry)
-                            matchCount++
-                            if (!fileHadMatch) {
-                                fileHadMatch = true
-                                matchedFileCount++
-                            }
-                        }
+                        if (matcher.reset(line).find()) hit(lineNum, line, 0, line.length)
                     }
                 }
             } catch (_: Exception) {
+                if (!probed) skippedLargeOrBinary++
                 // Skip unreadable files without aborting the rest of the search.
             }
             if (truncated) break
@@ -347,6 +393,24 @@ object FileSearchTool {
         FileSystems.getDefault().getPathMatcher("glob:$glob")
     }.getOrNull()
 
+    /** Necessary condition only. A hit always goes through the original regex.
+     * Exclude alternatives and inline modes. A quantifier can make the last
+     * literal optional, so leave that character out of the prefilter. */
+    internal fun requiredSubstring(pattern: String, literal: Boolean, ignoreCase: Boolean): String? {
+        if (ignoreCase) return null
+        if (literal) return pattern.takeIf { it.isNotEmpty() }
+        if ('|' in pattern || "(?" in pattern) return null
+        var n = 0
+        while (n < pattern.length) {
+            val c = pattern[n]
+            if (c !in 'a'..'z' && c !in 'A'..'Z' && c !in '0'..'9' && c != '_') break
+            n++
+        }
+        if (n == 0) return null
+        if (n < pattern.length && pattern[n] in "?*{") n--
+        return if (n >= 3) pattern.substring(0, n) else null
+    }
+
     private fun matchesGlob(matcher: PathMatcher, fileName: String, relPath: String): Boolean {
         return runCatching {
             matcher.matches(Paths.get(fileName)) || matcher.matches(Paths.get(relPath))
@@ -356,20 +420,6 @@ object FileSearchTool {
     private fun isSymlink(file: File): Boolean = runCatching {
         java.nio.file.Files.isSymbolicLink(file.toPath())
     }.getOrDefault(false)
-
-    private fun isBinaryFile(file: File): Boolean = runCatching {
-        val size = file.length()
-        if (size <= 0L) return false
-        val probeLen = minOf(8192L, size).toInt()
-        val buf = ByteArray(probeLen)
-        file.inputStream().use { input ->
-            val read = input.read(buf)
-            for (i in 0 until read) {
-                if (buf[i] == 0.toByte()) return true
-            }
-        }
-        false
-    }.getOrDefault(true)
 
     private fun formatSize(bytes: Long): String = when {
         bytes < 1024L -> "${bytes}B"

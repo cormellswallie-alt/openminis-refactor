@@ -508,6 +508,16 @@ interface ChatDao {
     """)
     suspend fun loadMessagesPage(sessionId: String, offset: Int, limit: Int): List<MessageEntity>
 
+    @Query("""
+        SELECT * FROM messages
+        WHERE session_id = :sessionId AND sort_order >= :floor
+        ORDER BY sort_order ASC, created_at ASC
+        LIMIT :limit OFFSET :consumedAtFloor
+    """)
+    suspend fun loadMessagesFromOrder(
+        sessionId: String, floor: Int, consumedAtFloor: Int, limit: Int,
+    ): List<MessageEntity>
+
     /**
      * [T-android-sessions-cli-messages-daterange] GH#200 (iOS 8f3189a73).
      * Date-filtered variant of [loadMessagesPage]. `--start` / `--end` were

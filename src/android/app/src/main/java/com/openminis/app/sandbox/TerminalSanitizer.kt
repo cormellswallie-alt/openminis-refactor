@@ -75,9 +75,7 @@ object TerminalSanitizer {
 
         // Pass 4: Remove "null" artifacts from PRoot/pipe issues (skip split/regex when absent)
         val noNullLines = if ("null" in cleaned) {
-            val filtered = cleaned.lines()
-                .filter { it.trim() != "null" }
-                .joinToString("\n")
+            val filtered = removeNullLines(cleaned)
             if ("nullnull" in filtered) REPEATED_NULL_REGEX.replace(filtered, "") else filtered
         } else {
             cleaned
@@ -90,6 +88,27 @@ object TerminalSanitizer {
             noNullLines
         }
         return collapsed.trim()
+    }
+
+    // CR folding and control filtering have already normalized the line endings.
+    private fun removeNullLines(text: String): String {
+        var start = 0
+        var kept = false
+        val result = StringBuilder(text.length)
+        while (start <= text.length) {
+            val end = text.indexOf('\n', start).let { if (it < 0) text.length else it }
+            var a = start
+            var b = end
+            while (a < b && text[a].isWhitespace()) a++
+            while (b > a && text[b - 1].isWhitespace()) b--
+            if (b - a != 4 || !text.startsWith("null", a)) {
+                if (kept) result.append('\n')
+                result.append(text, start, end)
+                kept = true
+            }
+            start = end + 1
+        }
+        return result.toString()
     }
 
     private fun hasDisallowedControlChar(text: String): Boolean {
@@ -142,35 +161,34 @@ object TerminalSanitizer {
      * O(line length): every char is visited once.
      */
     private fun foldCarriageReturns(text: String): String {
-        val lines = text.split('\n')
-        val result = StringBuilder()
-        val matcher = ANSI_REGEX.toPattern().matcher("")
-
-        for ((index, line) in lines.withIndex()) {
-            if (index > 0) result.append('\n')
-
-            if ('\r' !in line) {
-                result.append(line)
+        val result = StringBuilder(text.length)
+        val matcher = ANSI_REGEX.toPattern().matcher(text)
+        val buffer = StringBuilder()
+        var start = 0
+        var nextCr = text.indexOf('\r')
+        while (start < text.length) {
+            val end = text.indexOf('\n', start).let { if (it < 0) text.length else it }
+            if (nextCr < 0 || nextCr >= end) {
+                result.append(text, start, minOf(end + 1, text.length))
+                start = end + 1
                 continue
             }
-
-            matcher.reset(line)
-            val buffer = StringBuilder(line.length)
+            buffer.setLength(0)
             var cursor = 0
-            var i = 0
-            while (i < line.length) {
-                val c = line[i]
+            var i = start
+            while (i < end) {
+                val c = text[i]
                 if (c == '\r') {
                     cursor = 0
                     i++
                     continue
                 }
                 if (c == '\u001B') {
-                    matcher.region(i, line.length)
+                    matcher.region(i, end)
                     if (matcher.lookingAt()) {
-                        val seq = matcher.group()
-                        if (seq.length >= 3 && seq[1] == '[' && seq.last() == 'K') {
-                            eraseInLine(buffer, cursor, seq.substring(2, seq.length - 1))
+                        val last = matcher.end() - 1
+                        if (last >= i + 2 && text[i + 1] == '[' && text[last] == 'K') {
+                            eraseInLine(buffer, cursor, text.substring(i + 2, last))
                         }
                         i = matcher.end()
                     } else {
@@ -187,6 +205,9 @@ object TerminalSanitizer {
                 i++
             }
             result.append(buffer)
+            if (end < text.length) result.append('\n')
+            start = end + 1
+            nextCr = text.indexOf('\r', start)
         }
 
         return result.toString()
@@ -220,61 +241,70 @@ internal class BoundedHeadTailBuffer(
     private val headCap: Int = maxChars / 2
     private val tailCap: Int = maxChars - headCap
     private val head = StringBuilder()
-    private val tail = StringBuilder()
-    private var overflowing = false
+    // Allocate only on overflow. The oldest char is at writePos and the tail
+    // is always full. A small append never slides the other 250k characters.
+    private var tail: CharArray? = null
+    private var writePos = 0
     private var totalChars = 0L
 
     val isNotEmpty: Boolean get() = totalChars > 0L
 
-    fun lastCharOrNull(): Char? = when {
-        overflowing && tail.isNotEmpty() -> tail[tail.length - 1]
-        head.isNotEmpty() -> head[head.length - 1]
-        else -> null
+    fun lastCharOrNull(): Char? {
+        val ring = tail ?: return head.lastOrNull()
+        return if (ring.isEmpty()) null else ring[if (writePos == 0) ring.lastIndex else writePos - 1]
     }
 
-    fun append(chunk: String) {
-        if (chunk.isEmpty()) return
-        totalChars += chunk.length
-        if (!overflowing) {
-            if (head.length + chunk.length <= maxChars) {
-                head.append(chunk)
+    fun append(chunk: String) = appendRange(chunk.length,
+        { from, size -> head.append(chunk, from, from + size) },
+        { dst, at, from, size -> chunk.toCharArray(dst, at, from, from + size) },
+    )
+
+    fun append(chunk: CharArray, length: Int) = appendRange(length,
+        { from, size -> head.append(chunk, from, size) },
+        { dst, at, from, size -> chunk.copyInto(dst, at, from, from + size) },
+    )
+
+    fun append(ch: Char) = appendRange(1, { _, _ -> head.append(ch) }, { dst, at, _, _ -> dst[at] = ch })
+
+    private inline fun appendRange(
+        n: Int, appendHead: (Int, Int) -> Unit,
+        copy: (CharArray, Int, Int, Int) -> Unit,
+    ) {
+        if (n == 0) return
+        totalChars += n
+        var ring = tail
+        if (ring == null) {
+            if (n <= maxChars - head.length) {
+                appendHead(0, n)
                 return
             }
-            // Transition to bounded head+tail mode once total exceeds maxChars.
-            val combined = StringBuilder(head.length + chunk.length).append(head).append(chunk)
-            head.setLength(0)
-            head.append(combined, 0, minOf(headCap, combined.length))
-            val tailStart = (combined.length - tailCap).coerceAtLeast(head.length)
-            tail.setLength(0)
-            tail.append(combined, tailStart, combined.length)
-            overflowing = true
-            return
-        }
-        if (chunk.length >= tailCap) {
-            tail.setLength(0)
-            tail.append(chunk, chunk.length - tailCap, chunk.length)
+            ring = CharArray(tailCap)
+            val old = (tailCap - n).coerceAtLeast(0)
+            if (old > 0) head.getChars(head.length - old, head.length, ring, 0)
+            if (head.length < headCap) appendHead(0, headCap - head.length)
+            else head.setLength(headCap)
+            if (tailCap > old) copy(ring, old, n - (tailCap - old), tailCap - old)
+            tail = ring
+        } else if (n >= tailCap) {
+            if (tailCap > 0) copy(ring, 0, n - tailCap, tailCap)
+            writePos = 0
         } else {
-            tail.append(chunk)
-            val excess = tail.length - tailCap
-            if (excess > 0) {
-                tail.delete(0, excess)
-            }
+            val first = minOf(n, tailCap - writePos)
+            copy(ring, writePos, 0, first)
+            if (n > first) copy(ring, 0, first, n - first)
+            writePos = (writePos + n) % tailCap
         }
-    }
-
-    fun append(ch: Char) {
-        append(ch.toString())
     }
 
     override fun toString(): String {
-        if (!overflowing) return head.toString()
-        val omitted = (totalChars - head.length - tail.length).coerceAtLeast(0L)
-        return buildString(head.length + tail.length + 48) {
+        val ring = tail ?: return head.toString()
+        return buildString(maxChars + 48) {
             append(head)
             append("\n\n[... ")
-            append(omitted)
+            append(totalChars - maxChars)
             append(" characters omitted ...]\n\n")
-            append(tail)
+            append(ring, writePos, tailCap - writePos)
+            append(ring, 0, writePos)
         }
     }
 
