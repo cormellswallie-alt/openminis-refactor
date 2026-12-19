@@ -20,9 +20,12 @@ internal data class GptInputs(
     val pdf: Boolean,
     val audio: Boolean,
     val video: Boolean,
+    val relay: Boolean = false,
 ) {
     val audioModel get() = isChatAudio(modelId)
-    val astra get() = modelId == ASTRA
+    val astra get() = modelId == ASTRA || relay
+    // Do not replay official Files attachments if the same instance switches to a relay.
+    val attachmentOwner get() = if (relay) "astra-inline:$instanceId" else instanceId
     val modalities get() = buildList {
         add("text")
         if (image) add("image")
@@ -96,9 +99,13 @@ internal data class GptInputs(
         private val chatAudio = setOf("gpt-audio-1.5", "gpt-audio", "gpt-audio-2025-08-28",
             "gpt-audio-mini", "gpt-audio-mini-2025-12-15", "gpt-4o-audio", "gpt-4o-mini-audio")
         fun isChatAudio(id: String) = id.lowercase() in chatAudio
-        fun official(url: String): Boolean {
+        fun official(url: String) = endpoint(url, "api.openai.com")
+        fun relayAstra(url: String, id: String) = id.trim().lowercase() in setOf(ASTRA, "astra6.3", "astra-6.3") &&
+            endpoint(url, "api.kbsfdxc.net")
+
+        private fun endpoint(url: String, host: String): Boolean {
             val base = url.toHttpUrlOrNull() ?: return false
-            return base.isHttps && base.host == "api.openai.com" && base.port == 443 &&
+            return base.isHttps && base.host == host && base.port == 443 &&
                 base.username.isEmpty() && base.password.isEmpty() && base.query == null &&
                 base.fragment == null && base.encodedPath.trimEnd('/') == "/v1"
         }
@@ -115,8 +122,14 @@ internal data class GptInputs(
         fun resolve(instance: ProviderInstance?, model: LLMModel): GptInputs? {
             val i = instance ?: return null
             if (i.providerType != ProviderType.openAI && i.providerType != ProviderType.openAIResponses || i.azureMode) return null
-            if (!official(i.effectiveBaseURL ?: "https://api.openai.com/v1")) return null
+            val url = i.effectiveBaseURL ?: "https://api.openai.com/v1"
             val id = model.id.trim().lowercase()
+            if (i.credentialType == ProviderCredential.apiKey && relayAstra(url, id) &&
+                (i.useResponsesAPI || i.providerType == ProviderType.openAIResponses)) {
+                return GptInputs(i.id, id, responses = true, direct = true, image = true, pdf = false,
+                    audio = true, video = true, relay = true)
+            }
+            if (!official(url)) return null
             val voice = isChatAudio(id)
             val vision = id.startsWith("gpt-4o") || id.startsWith("gpt-4.1") || id.startsWith("gpt-4-turbo") ||
                 id.startsWith("gpt-5") || id.startsWith("gpt-6")

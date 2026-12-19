@@ -6,4 +6,7 @@
     <string name="gpt_attached">Sent to OpenAI · %1$d</string>
     <string name="gpt_local">Workspace only · %1$d</string>
     <string name="gpt_read_failed">Could not save %1$s. Check file access and free space.</string>
+    <string name="gpt_relay_hint">Audio and selected video frames go directly to your Responses relay. No Files upload.</string>
+    <string name="gpt_relay_video">MP4 · soundtrack and timed frames</string>
+    <string name="gpt_relay_attached">Sent to relay · %1$d</string>
 </resources>

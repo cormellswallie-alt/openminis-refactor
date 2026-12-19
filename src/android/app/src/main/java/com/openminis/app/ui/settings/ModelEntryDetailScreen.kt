@@ -459,6 +459,7 @@ internal fun NativeSearchSetting(
 @Composable
 internal fun gptInputHint(gpt: GptInputs?): String? = when {
     gpt == null -> null
+    gpt.relay -> stringResource(R.string.gpt_relay_hint)
     !gpt.direct -> stringResource(R.string.gpt_api_only)
     gpt.astra && !gpt.responses -> stringResource(R.string.gpt_responses_required)
     gpt.audioModel && gpt.responses -> stringResource(R.string.gpt_chat_required)
@@ -494,7 +495,11 @@ internal fun GptInputRows(
     SettingsSwitchRow(
         title = stringResource(R.string.modeldetail_video_input),
         checked = video && gpt?.video != false, enabled = gpt?.video != false,
-        subtitle = if (gpt?.video == true) "MP4 · video_read" else null,
+        subtitle = when {
+            gpt?.relay == true -> stringResource(R.string.gpt_relay_video)
+            gpt?.video == true -> "MP4 · video_read"
+            else -> null
+        },
         onCheckedChange = { onChange("video", it) }, showDivider = false,
     )
 }

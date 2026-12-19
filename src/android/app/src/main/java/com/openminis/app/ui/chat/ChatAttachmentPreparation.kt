@@ -187,7 +187,7 @@ internal fun ChatViewModel.prepareUserAttachments(
         }
         if (ref != null) {
             val original = File(mediaStore.mediaBaseDir, ref.relativePath)
-            val owner = inputs?.instanceId?.takeIf { format != null }
+            val owner = inputs?.attachmentOwner?.takeIf { format != null }
             if (owner != null) {
                 inputFiles.add(LLMMessage.InputFile(original, attachment.fileName, ref.mimeType, owner, attachment.pcmRate))
             }

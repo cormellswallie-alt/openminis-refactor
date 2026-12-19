@@ -6,4 +6,7 @@
     <string name="gpt_attached">將傳送給 OpenAI %1$d 個</string>
     <string name="gpt_local">僅儲存到工作區 %1$d 個</string>
     <string name="gpt_read_failed">無法儲存 %1$s，請檢查檔案權限和剩餘空間。</string>
+    <string name="gpt_relay_hint">原音和擷取的畫面會隨訊息直接傳送至目前的中繼服務。</string>
+    <string name="gpt_relay_video">MP4 · 原音與附時間戳記的畫面</string>
+    <string name="gpt_relay_attached">將傳送至中繼服務 %1$d 個</string>
 </resources>

@@ -6,4 +6,7 @@
     <string name="gpt_attached">将发送给 OpenAI %1$d 个</string>
     <string name="gpt_local">仅保存到工作区 %1$d 个</string>
     <string name="gpt_read_failed">无法保存 %1$s，请检查文件权限和剩余空间。</string>
+    <string name="gpt_relay_hint">原声和抽取的画面会随消息直接发给当前中转。</string>
+    <string name="gpt_relay_video">MP4 · 原声和带时间戳的画面</string>
+    <string name="gpt_relay_attached">将发送给中转 %1$d 个</string>
 </resources>

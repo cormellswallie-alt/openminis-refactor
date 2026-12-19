@@ -212,7 +212,7 @@ internal fun AttachmentChipsRow(
         val files = attachments.count { !it.isImage } - count
         if (count + files > 0) {
             val status = buildList {
-                if (count > 0) add(stringResource(R.string.gpt_attached, count))
+                if (count > 0) add(stringResource(if (inputs.relay) R.string.gpt_relay_attached else R.string.gpt_attached, count))
                 if (files > 0) add(stringResource(R.string.gpt_local, files))
             }
             Text(status.joinToString(" · "), modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),

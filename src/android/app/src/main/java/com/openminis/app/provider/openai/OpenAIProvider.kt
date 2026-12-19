@@ -586,7 +586,7 @@ class OpenAIProvider private constructor(
                 memBefore, serStartNs, failure = null,
             )
         }
-        val request = media.streamAudio(buildRequest(bodyStr), bodyStr)
+        val request = media.streamPayloads(buildRequest(bodyStr), bodyStr)
         val headerMap = mutableMapOf<String, String>()
         for (name in request.headers.names()) {
             headerMap[name] = request.headers[name] ?: ""

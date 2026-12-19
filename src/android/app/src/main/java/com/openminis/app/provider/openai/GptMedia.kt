@@ -17,13 +17,56 @@ import java.util.UUID
 internal class GptMedia {
     data class Part(val index: Int, val source: LLMMessage.InputFile, val format: Format, val size: Long, val inline: Boolean)
     val parts = mutableMapOf<Int, MutableList<JSONObject>>()
-    private val audioFiles = linkedMapOf<String, Part>()
+    private data class Payload(val file: File, val bytes: Long)
+    private val payloads = linkedMapOf<String, Payload>()
+    private var inlineBytes = 0L
+    private fun marker(file: File): String {
+        val key = "openminis_${UUID.randomUUID()}"
+        payloads[key] = Payload(file, file.length())
+        return key
+    }
+
+    private fun dataUrl(file: File, mime: String): String {
+        val prefix = "data:$mime;base64,"
+        val bytes = file.length()
+        if (bytes <= 0) throw LLMError.ProviderError("Missing audio or video data")
+        inlineBytes += prefix.length + 4L * ((bytes + 2L) / 3L)
+        if (inlineBytes > 50L * 1024 * 1024) {
+            throw LLMError.ProviderError("Inline audio and frames exceed 50 MiB. Shorten the recording or start a new chat.")
+        }
+        return prefix + marker(file)
+    }
+
+    private fun audioUrl(file: File, format: Format, rate: Int? = null): JSONObject {
+        val item = JSONObject().put("type", "input_audio").put("audio_url", dataUrl(file, format.mime))
+        if (format == Format.PCM) item.put("format", JSONObject().put("type", format.mime).put("sample_rate", requireNotNull(rate)))
+        return item
+    }
+
+    fun addRelay(part: Part, video: AstraClip?) {
+        val items = parts.getOrPut(part.index) { mutableListOf() }
+        if (part.format.kind == "audio") {
+            items.add(audioUrl(part.source.file, part.format, part.source.pcmRate))
+            return
+        }
+        if (part.format != Format.MP4 || video == null || video.frames.isEmpty()) {
+            throw LLMError.ProviderError("No readable MP4 video frames")
+        }
+        fun caption(text: String) = JSONObject().put("type", "input_text").put("text", text)
+        items.add(caption("Video (${video.durationMs} ms). " + if (video.sound != null) {
+            "Original soundtrack followed by timestamped frames."
+        } else "No audio track. Timestamped frames follow."))
+        video.sound?.let { items.add(audioUrl(it.file, it.format)) }
+        for ((time, jpeg) in video.frames) {
+            items.add(caption("Frame at $time ms"))
+            items.add(JSONObject().put("type", "input_image").put("image_url", dataUrl(jpeg, "image/jpeg")))
+        }
+        items.add(caption("End of video."))
+    }
     private var video = false
 
     fun inlineAudio(part: Part): JSONObject {
-        val key = "openminis_${UUID.randomUUID()}"
-        audioFiles[key] = part
-        return chatAudio(key, part.format.ext)
+        return chatAudio(marker(part.source.file), part.format.ext)
     }
 
     fun fileBlock(part: Part, id: String, responses: Boolean): JSONObject = when (part.format) {
@@ -51,19 +94,21 @@ internal class GptMedia {
         tools.put(JSONObject().put("type", "video_read").put("execution", "server"))
     }
 
-    // Chat Completions requires base64. Encode directly into the HTTP body to keep long
+    // Encode inline media directly into the HTTP body to keep long
     // recordings out of the transcript, JSONObject, debug logs and contiguous heap buffers.
-    fun streamAudio(request: Request, json: String): Request {
-        if (audioFiles.isEmpty()) return request
+    fun streamPayloads(request: Request, json: String): Request {
+        if (payloads.isEmpty()) return request
         val chunks = ArrayList<ByteArray>()
         var offset = 0
         var size = 0L
-        for ((marker, part) in audioFiles) {
-            val start = json.indexOf("\"$marker\"", offset) + 1
-            if (start == 0) throw LLMError.ProviderError("Custom request body replaced audio input")
+        for ((marker, part) in payloads) {
+            val start = json.indexOf(marker, offset)
+            if (start < 0 || !json.startsWith("\"", start + marker.length)) {
+                throw LLMError.ProviderError("Custom request body replaced media input")
+            }
             val prefix = json.substring(offset, start).toByteArray()
             chunks.add(prefix)
-            size += prefix.size + 4 * ((part.size + 2) / 3)
+            size += prefix.size + 4 * ((part.bytes + 2) / 3)
             offset = start + marker.length
         }
         val tail = json.substring(offset).toByteArray()
@@ -72,14 +117,16 @@ internal class GptMedia {
             override fun contentType() = request.body?.contentType()
             override fun contentLength() = size
             override fun writeTo(sink: BufferedSink) {
-                for ((index, part) in audioFiles.values.withIndex()) {
+                for ((index, part) in payloads.values.withIndex()) {
                     sink.write(chunks[index])
                     val out = object : FilterOutputStream(sink.outputStream()) {
                         override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
                         override fun close() = Unit
                     }
                     Base64.getEncoder().wrap(out).use { encoded ->
-                        part.source.file.inputStream().use { it.copyTo(encoded, 64 * 1024) }
+                        part.file.inputStream().use {
+                            if (it.copyTo(encoded, 64 * 1024) != part.bytes) throw java.io.IOException("Attachment size changed")
+                        }
                     }
                 }
                 sink.write(tail)
@@ -96,7 +143,7 @@ internal class GptMedia {
             for ((index, msg) in messages.withIndex()) {
                 if (msg.role != LLMMessage.Role.USER) continue
                 for (file in msg.inputFiles) {
-                    if (file.instanceId != inputs.instanceId) continue
+                    if (file.instanceId != inputs.attachmentOwner) continue
                     val format = inputs.format(file.name, file.mime, file.pcmRate) ?: continue
                     val bytes = file.file.length()
                     if (bytes == 0L) throw LLMError.ProviderError("Empty or missing attachment (${file.name})")
@@ -133,14 +180,15 @@ internal class GptMedia {
             .put("input_audio", JSONObject().put("data", data).put("format", format))
 
         fun addAudio(array: JSONArray, msg: LLMMessage, dialect: OpenAIVendorDialect, modelId: String, responses: Boolean) {
+            val relay = responses && GptInputs.relayAstra(dialect.basePath, modelId)
             for (audio in msg.audioParts) {
-                if (!GptInputs.official(dialect.basePath) || dialect.isAzure || dialect.isOAuth) {
+                if ((!GptInputs.official(dialect.basePath) && !relay) || dialect.isAzure || dialect.isOAuth) {
                     array.put(chatAudio(audio.base64Data, audio.format))
                     continue
                 }
                 val format = Format.audio(audio.format.lowercase())
                 if (msg.role != LLMMessage.Role.USER || format == null || format == Format.PCM) throw LLMError.ProviderError("Invalid GPT audio input")
-                if (responses && modelId == GptInputs.ASTRA) {
+                if (responses && (modelId == GptInputs.ASTRA || relay)) {
                     val prefix = "data:${format.mime};base64,"
                     if (audio.base64Data.length > 50 * 1024 * 1024 - prefix.length) throw LLMError.ProviderError("Inline audio exceeds 50 MiB")
                     array.put(JSONObject().put("type", "input_audio").put("audio_url", prefix + audio.base64Data))

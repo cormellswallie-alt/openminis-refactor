@@ -62,7 +62,8 @@ internal object OpenAIResponsesProtocol {
     ): JSONObject {
         val supportsImages = model.hasImageInput
         val body = JSONObject()
-        body.put("model", model.id)
+        val relayAstra = !dialect.isAzure && !dialect.isOAuth && GptInputs.relayAstra(dialect.basePath, model.id)
+        body.put("model", if (relayAstra) GptInputs.ASTRA else model.id)
         body.put("stream", stream)
         dialect.resolvedServiceTier(supportsPriorityProcessing)?.let {
             body.put("service_tier", it)
@@ -84,7 +85,7 @@ internal object OpenAIResponsesProtocol {
                 "reasoning",
                 JSONObject().put("effort", effort).put("summary", "auto"),
             )
-            dialect.isOAuth -> body.put(
+            dialect.isOAuth || relayAstra -> body.put(
                 "reasoning",
                 JSONObject().put("effort", "low").put("summary", "auto"),
             )

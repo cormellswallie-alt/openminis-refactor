@@ -22,18 +22,24 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 /** One agent run, including local tool calls and retries. Never persist remote IDs. */
-internal class GptFileSession : AbstractCoroutineContextElement(Key) {
+internal class GptFileSession(
+    private val extract: (File, File, CoroutineScope) -> AstraClip = AstraClip.Companion::readAndroidClip,
+) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<GptFileSession>
     private data class Upload(val client: OkHttpClient, val delete: Request, val id: String, val created: Long)
     private data class Source(val owner: OpenAIProvider, val file: File, val bytes: Long, val modified: Long)
     private val uploaded = mutableMapOf<Source, Upload>()
     private val cleanup = mutableListOf<Upload>()
+    private val clips = mutableMapOf<Source, AstraClip>()
+    private var clipDir: File? = null
 
     suspend fun prepare(
         provider: OpenAIProvider, messages: List<LLMMessage>, scope: CoroutineScope,
     ): GptMedia {
         val inputs = provider.gptInputs ?: return GptMedia.EMPTY
-        if (!inputs.direct || !GptInputs.official(provider.basePath) || provider.absoluteEndpointOverride != null ||
+        val validEndpoint = if (inputs.relay) GptInputs.relayAstra(provider.basePath, provider.model.id)
+            else GptInputs.official(provider.basePath)
+        if (!inputs.direct || !validEndpoint || provider.absoluteEndpointOverride != null ||
             provider.isAzure || inputs.modelId != provider.model.id.lowercase() ||
             inputs.responses == provider.streamTextIsMonolithic || messages.none { it.inputFiles.isNotEmpty() }) {
             return GptMedia.EMPTY
@@ -43,6 +49,18 @@ internal class GptFileSession : AbstractCoroutineContextElement(Key) {
         val result = GptMedia()
         for (part in parts) {
             scope.ensureActive()
+            if (inputs.relay) {
+                val clip = if (part.format == GptInputs.Format.MP4) {
+                    val file = part.source.file
+                    val key = Source(provider, file, part.size, file.lastModified())
+                    clips.getOrPut(key) {
+                        val root = clipDir ?: java.nio.file.Files.createTempDirectory("astra-video-").toFile().also { clipDir = it }
+                        extract(file, root, scope)
+                    }
+                } else null
+                result.addRelay(part, clip)
+                continue
+            }
             val block = if (part.inline) result.inlineAudio(part) else {
                 val file = part.source.file
                 val key = Source(provider, file, part.size, file.lastModified())
@@ -96,8 +114,11 @@ internal class GptFileSession : AbstractCoroutineContextElement(Key) {
     }
 
     suspend fun close() {
-        if (cleanup.isEmpty()) return
+        if (cleanup.isEmpty() && clipDir == null) return
         withContext(NonCancellable + Dispatchers.IO) {
+            clipDir?.deleteRecursively()
+            clipDir = null
+            clips.clear()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             for (record in cleanup) {
                 val remaining = deadline - System.nanoTime()
