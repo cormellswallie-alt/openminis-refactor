@@ -35,6 +35,7 @@ internal object OpenAIChatCompletionsProtocol {
         imageParts: List<LLMMessage.ImagePart>,
         tools: List<AgentToolDefinition> = emptyList(),
         thinkingLevel: ThinkingLevel = ThinkingLevel.OFF,
+        media: GptMedia = GptMedia.EMPTY,
     ): JSONObject {
         val supportsImages = model.hasImageInput
         val body = JSONObject()
@@ -60,6 +61,9 @@ internal object OpenAIChatCompletionsProtocol {
 
         if (!dialect.isMistral) {
             dialect.injectThinkingParams(body, model, thinkingRuleInstanceId, thinkingLevel, maxTokens)
+            if (model.id == GptInputs.ASTRA && GptInputs.official(dialect.basePath) && body.optString("reasoning_effort") == "none") {
+                body.put("reasoning_effort", "low")
+            }
         }
 
         if (dialect.needsOpenRouterAnthropicCacheControl(model.id)) {
@@ -97,6 +101,8 @@ internal object OpenAIChatCompletionsProtocol {
 
         val lastUserIndex = messages.indexOfLast { it.role == LLMMessage.Role.USER }
         for ((index, msg) in messages.withIndex()) {
+            val attachments = media.parts[index].orEmpty()
+            val hasMedia = attachments.isNotEmpty() || msg.audioParts.isNotEmpty()
             if (msg.contentParts.isNotEmpty()) {
                 when {
                     msg.role == LLMMessage.Role.ASSISTANT -> {
@@ -176,9 +182,11 @@ internal object OpenAIChatCompletionsProtocol {
                         for (carrier in imageCarriers) messagesArray.put(carrier)
 
                         val hasImages = msgImageParts.isNotEmpty()
-                        if (hasImages || textParts.isNotEmpty()) {
-                            if (hasImages) {
+                        if (hasImages || hasMedia || textParts.isNotEmpty()) {
+                            if (hasImages || hasMedia) {
                                 val contentArray = JSONArray()
+                                for (block in attachments) contentArray.put(block)
+                                GptMedia.addAudio(contentArray, msg, dialect, model.id, responses = false)
                                 for (part in msg.contentParts) {
                                     when (part) {
                                         is AgentContentPart.Text -> {
@@ -242,7 +250,7 @@ internal object OpenAIChatCompletionsProtocol {
 
                 val attachTopLevelImages =
                     index == lastUserIndex && msg.role == LLMMessage.Role.USER && imageParts.isNotEmpty()
-                if (attachTopLevelImages || msg.audioParts.isNotEmpty()) {
+                if (attachTopLevelImages || hasMedia) {
                     val contentArray = JSONArray()
                     if (attachTopLevelImages) {
                         for (part in imageParts) {
@@ -274,15 +282,8 @@ internal object OpenAIChatCompletionsProtocol {
                             }
                         }
                     }
-                    for (audio in msg.audioParts) {
-                        contentArray.put(JSONObject().apply {
-                            put("type", "input_audio")
-                            put("input_audio", JSONObject().apply {
-                                put("data", audio.base64Data)
-                                put("format", audio.format)
-                            })
-                        })
-                    }
+                    for (block in attachments) contentArray.put(block)
+                    GptMedia.addAudio(contentArray, msg, dialect, model.id, responses = false)
                     if (attachTopLevelImages || msg.content.isNotEmpty()) {
                         contentArray.put(JSONObject().apply {
                             put("type", "text")

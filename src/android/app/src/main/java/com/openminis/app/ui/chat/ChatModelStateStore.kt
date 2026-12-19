@@ -116,13 +116,18 @@ internal class ChatModelStateStore {
         recentlyFailedEntryIds.remove(entryId)
     }
 
+    private fun boundModel(entry: ModelEntry, provider: LLMProvider?): LLMModel {
+        val openAI = provider as? com.openminis.app.provider.openai.OpenAIProvider
+        return if (openAI?.gptInputs?.direct == true) openAI.model else entry.model
+    }
+
     /** Bind an explicit standalone entry (clears any selected group). */
     fun bindStandaloneEntry(
         entry: ModelEntry,
         instance: ProviderInstance,
         provider: LLMProvider?,
     ) {
-        currentModel = entry.model
+        currentModel = boundModel(entry, provider)
         _modelId.value = entry.model.id
         _modelName.value = entry.model.displayName
         _providerName.value = instance.label.ifEmpty { entry.model.provider }
@@ -140,7 +145,7 @@ internal class ChatModelStateStore {
         instance: ProviderInstance,
         provider: LLMProvider,
     ) {
-        currentModel = entry.model
+        currentModel = boundModel(entry, provider)
         _modelId.value = entry.model.id
         _modelName.value = entry.model.displayName
         _providerName.value = instance.label.ifEmpty { entry.model.provider }
@@ -156,7 +161,7 @@ internal class ChatModelStateStore {
         instance: ProviderInstance,
         provider: LLMProvider?,
     ) {
-        currentModel = entry.model
+        currentModel = boundModel(entry, provider)
         _modelId.value = entry.model.id
         _modelName.value = entry.model.displayName
         _activeEntryId.value = entry.id
@@ -183,7 +188,7 @@ internal class ChatModelStateStore {
         val newEntry = config.modelEntries.find { it.id == candidate.entryId }
         if (newEntry != null) {
             _activeEntryId.value = newEntry.id
-            currentModel = newEntry.model
+            currentModel = boundModel(newEntry, candidate.provider)
             config.instances.find { it.id == newEntry.providerInstanceId }?.let { inst ->
                 _providerName.value = inst.label.ifEmpty { newEntry.model.provider }
                 _providerType.value = inst.providerType.name

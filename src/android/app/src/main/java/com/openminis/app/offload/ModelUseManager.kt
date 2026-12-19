@@ -61,7 +61,8 @@ object ModelUseManager {
         // look them up from the bundled models.dev registry on the fly.
         val enrichedModel = com.openminis.app.provider.ModelsDevApi.enrichModel(entry.model)
         val modalities = JSONArray()
-        val inputs = enrichedModel.inputModalities.orEmpty()
+        val inputs = com.openminis.app.provider.openai.GptInputs.forEntry(instance, entry)?.modalities
+            ?: enrichedModel.inputModalities.orEmpty()
         val outputs = enrichedModel.outputModalities.orEmpty()
         // Fallback when neither models.dev nor pattern inference populated them —
         // every LLM supports text in/out.

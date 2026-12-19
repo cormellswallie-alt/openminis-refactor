@@ -74,6 +74,7 @@ class OpenAIProvider private constructor(
     private val azureBase: String? = null,
 ) : LLMProvider {
     internal var nativeSearch: com.openminis.app.provider.NativeWebSearch? = null
+    internal var gptInputs: GptInputs? = null
     override val name = "OpenAI"
 
     private val dialect = OpenAIVendorDialect(
@@ -523,6 +524,7 @@ class OpenAIProvider private constructor(
         tools: List<AgentToolDefinition>,
         thinkingLevel: ThinkingLevel,
     ): Flow<LLMStreamChunk> = callbackFlow {
+        val media = coroutineContext[GptFileSession]?.prepare(this@OpenAIProvider, messages, this) ?: GptMedia.EMPTY
         val body = if (isCodexImageModel) {
             // [T-gpt-image2-codex-backend-route-android] gpt-image-2 on an
             // OpenAI OAuth (Codex) instance is driven through the Codex backend
@@ -548,9 +550,9 @@ class OpenAIProvider private constructor(
             )
             buildCodexImageBody(messages)
         } else if (usesChatCompletionsAPI) {
-            buildRequestBody(messages, systemPrompt, maxTokens, stream = true, temperature = temperature, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel)
+            buildRequestBody(messages, systemPrompt, maxTokens, stream = true, temperature = temperature, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel, media = media)
         } else {
-            buildResponsesAPIBody(messages, systemPrompt, maxTokens, stream = true, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel)
+            buildResponsesAPIBody(messages, systemPrompt, maxTokens, stream = true, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel, media = media)
         }
         val search = nativeSearch?.takeIf { coroutineContext[com.openminis.app.provider.ChatSearchScope.Key] != null }
         search?.applyTo(body)
@@ -584,7 +586,7 @@ class OpenAIProvider private constructor(
                 memBefore, serStartNs, failure = null,
             )
         }
-        val request = buildRequest(bodyStr)
+        val request = media.streamAudio(buildRequest(bodyStr), bodyStr)
         val headerMap = mutableMapOf<String, String>()
         for (name in request.headers.names()) {
             headerMap[name] = request.headers[name] ?: ""
@@ -895,9 +897,10 @@ class OpenAIProvider private constructor(
         imageParts: List<LLMMessage.ImagePart>,
         tools: List<AgentToolDefinition> = emptyList(),
         thinkingLevel: ThinkingLevel = ThinkingLevel.OFF,
+        media: GptMedia = GptMedia.EMPTY,
     ): JSONObject = OpenAIChatCompletionsProtocol.buildRequestBody(
         dialect, model, thinkingRuleInstanceId, supportsPriorityProcessing, modelOverrides, chatExtraBody,
-        messages, systemPrompt, maxTokens, stream, temperature, imageParts, tools, thinkingLevel,
+        messages, systemPrompt, maxTokens, stream, temperature, imageParts, tools, thinkingLevel, media,
     )
 
     /**
@@ -983,9 +986,10 @@ class OpenAIProvider private constructor(
         imageParts: List<LLMMessage.ImagePart> = emptyList(),
         tools: List<AgentToolDefinition> = emptyList(),
         thinkingLevel: ThinkingLevel = ThinkingLevel.OFF,
+        media: GptMedia = GptMedia.EMPTY,
     ): JSONObject = OpenAIResponsesProtocol.buildRequestBody(
         dialect, model, supportsPriorityProcessing, modelOverrides, chatExtraBody,
-        messages, systemPrompt, maxTokens, stream, imageParts, tools, thinkingLevel,
+        messages, systemPrompt, maxTokens, stream, imageParts, tools, thinkingLevel, media,
     )
 
     internal fun mapHttpError(statusCode: Int, body: String): LLMError = dialect.mapHttpError(statusCode, body)

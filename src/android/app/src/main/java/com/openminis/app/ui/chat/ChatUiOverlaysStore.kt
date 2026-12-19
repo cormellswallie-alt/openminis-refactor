@@ -95,6 +95,10 @@ internal class ChatUiOverlaysStore(
         _attachments.update { list -> list.filter { it.id != id } }
     }
 
+    fun setPcmRate(id: String, hz: Int?) {
+        _attachments.update { list -> list.map { if (it.id == id) it.copy(pcmRate = hz) else it } }
+    }
+
     fun clearAttachments() {
         _attachments.value = emptyList()
     }

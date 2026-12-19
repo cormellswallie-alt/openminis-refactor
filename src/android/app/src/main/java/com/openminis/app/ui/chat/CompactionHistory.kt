@@ -143,7 +143,7 @@ internal class CompactionHistory {
                         else -> true
                     }
                 }
-                if (kept.isEmpty() && msg.content.isBlank() && msg.imageParts.isEmpty() && msg.audioParts.isEmpty()) continue
+                if (kept.isEmpty() && msg.content.isBlank() && msg.imageParts.isEmpty() && msg.audioParts.isEmpty() && msg.inputFiles.isEmpty()) continue
                 preAnchorPruned.add(msg.copy(contentParts = kept))
             }
 

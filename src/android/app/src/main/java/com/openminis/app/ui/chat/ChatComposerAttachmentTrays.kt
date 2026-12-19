@@ -48,6 +48,8 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.openminis.app.R
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.openminis.app.provider.openai.GptInputs
 import com.openminis.app.ui.components.ImageGalleryItem
 import com.openminis.app.ui.components.MinisMenu
 import com.openminis.app.ui.sandbox.FileItem
@@ -179,6 +181,44 @@ internal fun AttachmentChipsRow(
     onOpenWebAppSheet: (InputAttachment) -> Unit,
 ) {
     if (attachments.isEmpty()) return
+    val entryId by viewModel.activeEntryId.collectAsStateWithLifecycle()
+    val config by viewModel.providerRepository.config.collectAsStateWithLifecycle()
+    val inputs = GptInputs.from(config, entryId)
+    if (inputs != null) {
+        for (file in attachments) {
+            if (!file.isImage && inputs.format(file.fileName, file.mimeType, 16000) == GptInputs.Format.PCM) {
+                androidx.compose.runtime.key(file.id) {
+                    var rate by remember { mutableStateOf(file.pcmRate?.toString().orEmpty()) }
+                    androidx.compose.material3.OutlinedTextField(
+                        value = rate,
+                        onValueChange = { text ->
+                            if (text.length <= 5 && text.all { it.isDigit() }) {
+                                rate = text
+                                viewModel.overlaysStore.setPcmRate(file.id, text.toIntOrNull()?.takeIf { it in 8000..48000 })
+                            }
+                        },
+                        label = { Text("${file.fileName} · Hz", maxLines = 1) },
+                        placeholder = { Text("8000–48000 · mono S16LE") },
+                        singleLine = true, isError = rate.isNotEmpty() && file.pcmRate == null,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                        ),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    )
+                }
+            }
+        }
+        val count = attachments.count { !it.isImage && inputs.format(it.fileName, it.mimeType, it.pcmRate) != null }
+        val files = attachments.count { !it.isImage } - count
+        if (count + files > 0) {
+            val status = buildList {
+                if (count > 0) add(stringResource(R.string.gpt_attached, count))
+                if (files > 0) add(stringResource(R.string.gpt_local, files))
+            }
+            Text(status.joinToString(" · "), modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 
     LazyRow(
         modifier = Modifier

@@ -159,6 +159,7 @@ class ModelUseOffloadHandler(
             )
         }
         val outputExt = outputPath?.substringAfterLast('.', "")?.lowercase().orEmpty()
+        val actualInputs = effectiveInputs(entry)
         val outputs = entry.model.outputModalities.orEmpty()
         val requiredModality = when {
             isImageExt(outputExt) -> "image_output".takeIf { "image" !in outputs }
@@ -168,13 +169,13 @@ class ModelUseOffloadHandler(
         }
         if (requiredModality != null) {
             val supported = buildList {
-                if ("text" in entry.model.inputModalities.orEmpty()) add("text_input")
+                if ("text" in actualInputs) add("text_input")
                 if ("text" in outputs) add("text_output")
-                if ("image" in entry.model.inputModalities.orEmpty()) add("image_input")
+                if ("image" in actualInputs) add("image_input")
                 if ("image" in outputs) add("image_output")
-                if ("audio" in entry.model.inputModalities.orEmpty()) add("audio_input")
+                if ("audio" in actualInputs) add("audio_input")
                 if ("audio" in outputs) add("audio_output")
-                if ("video" in entry.model.inputModalities.orEmpty()) add("video_input")
+                if ("video" in actualInputs) add("video_input")
                 if ("video" in outputs) add("video_output")
             }
             return NativeOffloadResult(
@@ -225,7 +226,7 @@ class ModelUseOffloadHandler(
         // modality — explicit error instead of the historical silent drop.
         // Mirrors iOS ModelUseOffloadBridge's hasAudioInput gate.
         if (nonSystem.any { it.audios.isNotEmpty() } &&
-            "audio" !in entry.model.inputModalities.orEmpty()
+            "audio" !in actualInputs
         ) {
             return NativeOffloadResult(
                 2,
@@ -1464,6 +1465,10 @@ class ModelUseOffloadHandler(
         return null
     }
 
+    private fun effectiveInputs(entry: ModelEntry): List<String> =
+        com.openminis.app.provider.openai.GptInputs.forEntry(providerRepository.instance(entry.providerInstanceId), entry)
+            ?.modalities ?: entry.model.inputModalities.orEmpty()
+
     private fun providerInstanceLabel(entry: ModelEntry): String =
         providerRepository.instance(entry.providerInstanceId)?.label.orEmpty()
 
@@ -1479,7 +1484,7 @@ class ModelUseOffloadHandler(
      * be satisfied for an entry to pass.
      */
     private fun matchesModality(entry: ModelEntry, filter: String): Boolean {
-        val inputs = entry.model.inputModalities.orEmpty()
+        val inputs = effectiveInputs(entry)
         val outputs = entry.model.outputModalities.orEmpty()
         val required = filter.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         for (term in required) {

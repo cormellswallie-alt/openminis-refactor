@@ -182,7 +182,7 @@ object ChatMessageMapper {
                 text = "(message could not be parsed: ${e.javaClass.simpleName}, ${entity.partsJson.length} bytes)"
             }
 
-            if (entity.role == "user" && text.isBlank() && restoredImageUris.isEmpty()) return@mapIndexedNotNull null
+            if (entity.role == "user" && text.isBlank() && restoredImageUris.isEmpty() && restoredAttachmentUris.isEmpty()) return@mapIndexedNotNull null
             if (entity.role == "assistant" && text.isBlank() && blocks.isEmpty() && entity.errorInfo.isNullOrBlank()) {
                 return@mapIndexedNotNull null
             }
@@ -267,6 +267,7 @@ object ChatMessageMapper {
         val role = if (entity.role == "user") LLMMessage.Role.USER else LLMMessage.Role.ASSISTANT
         val contentParts = mutableListOf<AgentContentPart>()
         val imageParts = mutableListOf<LLMMessage.ImagePart>()
+        val inputFiles = mutableListOf<LLMMessage.InputFile>()
         var textContent = ""
 
         try {
@@ -333,7 +334,19 @@ object ChatMessageMapper {
                             continue
                         }
 
-                        if (!mime.startsWith("image/")) continue
+                        if (!mime.startsWith("image/")) {
+                            // Only explicit chat attachments, never arbitrary paths found in text, tool
+                            // results, or unmarked files from a previous release or another provider.
+                            val owner = v.optString("openAIInputOwner", "")
+                            if (role == LLMMessage.Role.USER && owner.isNotBlank()) {
+                                val file = runCatching { File(mediaBaseDir, rel).canonicalFile }.getOrNull() ?: continue
+                                if (file.toPath().startsWith(mediaBaseDir.canonicalFile.toPath()) && file.isFile) {
+                                    inputFiles.add(LLMMessage.InputFile(file, v.optString("originalFileName", file.name), mime, owner,
+                                        v.optInt("pcmRate").takeIf { it in 8000..48000 }))
+                                }
+                            }
+                            continue
+                        }
                         val file = File(mediaBaseDir, rel)
                         if (!file.exists()) continue
                         val original = try { file.readBytes() } catch (_: Exception) { continue }
@@ -373,6 +386,7 @@ object ChatMessageMapper {
             role = role,
             content = textContent,
             imageParts = imageParts,
+            inputFiles = inputFiles,
             contentParts = contentParts,
             dbMessageId = entity.id,
             reasoningContent = entity.reasoningContent,

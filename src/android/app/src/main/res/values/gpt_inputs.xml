@@ -1,0 +1,9 @@
+<resources>
+    <string name="gpt_api_only">Use the OpenAI API with an API key for audio, video or PDF files.</string>
+    <string name="gpt_responses_required">For audio and video, enable Responses API in provider settings.</string>
+    <string name="gpt_chat_required">For this audio model, turn off Responses API and use Chat Completions.</string>
+    <string name="gpt_files_hint">Supported files are uploaded to OpenAI. The app requests deletion after the reply and sets a one-hour expiry.</string>
+    <string name="gpt_attached">Sent to OpenAI · %1$d</string>
+    <string name="gpt_local">Workspace only · %1$d</string>
+    <string name="gpt_read_failed">Could not save %1$s. Check file access and free space.</string>
+</resources>

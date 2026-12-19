@@ -187,11 +187,22 @@ internal fun ChatViewModel.submitPromptImpl(
             // Ensure session exists in DB (creates on first message for draft sessions)
             val activeSessionId = ensureSession()
 
+            val prepared = try {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    prepareUserAttachments(currentAttachments, activeSessionId)
+                }
+            } catch (e: AttachmentReadFailure) {
+                overlaysStore.replaceAttachments(currentAttachments + overlaysStore.attachments.value)
+                if (draftStore.inputText.value.isBlank()) {
+                    draftStore.setInputText(text)
+                    draftStore.setEditingMessageId(editingId)
+                }
+                runState.setError(context.getString(R.string.gpt_read_failed, e.name))
+                return@launch
+            }
             if (editingId != null) {
                 truncateBeforeEdit(editingId)
             }
-
-            val prepared = prepareUserAttachments(currentAttachments, activeSessionId)
 
             // [T-android-paste-mediaref] Fold `[Pasted#N]` markers out to disk
             // BEFORE persisting, so the stored message carries a mediaRef per
@@ -203,9 +214,7 @@ internal fun ChatViewModel.submitPromptImpl(
                 draftStore.consumePastedIds(pasted.consumedIds)
             }
 
-            // Save user message — text + persisted mediaRef parts so images survive
-            // a session reload (T128). Non-image attachments still only contribute
-            // their name (rendered as a file tile) and are not persisted.
+            // Persist the attachment references together with the original user text.
             val userPartsJson = buildUserPartsJson(
                 trimmed,
                 prepared.mediaRefPartsJson,
@@ -269,6 +278,7 @@ internal fun ChatViewModel.submitPromptImpl(
                 role = LLMMessage.Role.USER,
                 content = modelBody,
                 imageParts = imageParts,
+                inputFiles = prepared.inputFiles,
                 contentParts = userContentParts,
                 dbMessageId = persistedUser.id,
             ))
@@ -319,10 +329,16 @@ internal suspend fun ChatViewModel.refreshOAuthProviderIfNeeded(
         val enabled = if (entry.overrides.nativeWebSearch) {
             com.openminis.app.provider.NativeWebSearch.resolve(instance, entry.model.id)
         } else null
-        if (enabled == com.openminis.app.provider.NativeWebSearch.active(initial)) return initial
+        val inputs = com.openminis.app.provider.openai.GptInputs.resolve(instance, entry.baseModel)
+            ?.enabled(entry.overrides.inputModalities)
+        val bound = (initial as? com.openminis.app.provider.openai.OpenAIProvider)?.gptInputs
+        if (enabled == com.openminis.app.provider.NativeWebSearch.active(initial) && inputs == bound) return initial
         val apiKey = providerRepository.usableApiKey(instance) ?: return initial
         return ProviderFactory.create(instance, apiKey, entry.model, context,
-            sessionId = activeSessionId, overrides = entry.overrides).also { modelState.currentProvider = it }
+            sessionId = activeSessionId, overrides = entry.overrides).also {
+                modelState.currentProvider = it
+                modelState.currentModel = it.model
+            }
     }
     return try {
         val entry = modelState.activeEntryId.value?.let { id ->
@@ -611,7 +627,7 @@ internal fun ChatViewModel.retryLastImpl() {
                 p !is AgentContentPart.ToolResult || com.openminis.app.provider.ToolPairing.key(p.id) in liveToolUseIds
             }
             when {
-                cleanedParts.isEmpty() && m.contentParts.isNotEmpty() && m.content.isBlank() && m.imageParts.isEmpty() && m.audioParts.isEmpty() ->
+                cleanedParts.isEmpty() && m.contentParts.isNotEmpty() && m.content.isBlank() && m.imageParts.isEmpty() && m.audioParts.isEmpty() && m.inputFiles.isEmpty() ->
                     agentHistory.removeAt(i)
                 cleanedParts.size < m.contentParts.size ->
                     agentHistory[i] = m.copy(contentParts = cleanedParts)

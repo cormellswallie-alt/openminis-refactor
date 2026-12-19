@@ -231,7 +231,8 @@ internal object ChatDebugMethods {
             if (!includeHidden && entry.isHidden) continue
             val inst = cfg.instances.find { it.id == entry.providerInstanceId } ?: continue
             val effective = entry.model
-            val inputs = effective.inputModalities ?: emptyList()
+            val inputs = com.openminis.app.provider.openai.GptInputs.forEntry(inst, entry)?.modalities
+                ?: effective.inputModalities.orEmpty()
             entriesArr.put(JSONObject().apply {
                 put("id", entry.id)
                 put("modelId", effective.id)

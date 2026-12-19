@@ -368,7 +368,7 @@ object OpenAIModelsApi {
         // custom endpoints (vLLM, Ollama, relays) may serve any model ID.
         if (!isCustomBase) {
             if (!chatPrefixes.any { id.startsWith(it) }) return
-            if (excludeSuffixes.any { id.contains(it) }) return
+            if (excludeSuffixes.any { id.contains(it) } && !GptInputs.isChatAudio(id)) return
             if (id.contains(":ft-")) return
         }
 
@@ -383,6 +383,12 @@ object OpenAIModelsApi {
             ?: obj?.optInt("outputTokenLimit", 0)?.takeIf { it > 0 }
 
         val idLower = id.lowercase()
+        val known = when {
+            isCustomBase -> null
+            idLower == GptInputs.ASTRA -> LLMModel.gpt63Astra
+            GptInputs.isChatAudio(idLower) -> LLMModel.gptAudio15
+            else -> null
+        }
         val knownReasoning = idLower.startsWith("gpt-5") ||
             idLower.startsWith("gpt-6") ||
             idLower.startsWith("o1") ||
@@ -395,11 +401,12 @@ object OpenAIModelsApi {
                 id = id,
                 displayName = displayName,
                 provider = if (isCustomBase) "Custom" else "OpenAI",
-                contextWindow = contextWindow,
-                maxOutputTokens = maxOutputTokens,
-                inputModalities = inputModalities,
+                contextWindow = contextWindow ?: known?.contextWindow,
+                maxOutputTokens = maxOutputTokens ?: known?.maxOutputTokens,
+                inputModalities = known?.inputModalities ?: inputModalities,
+                reasoningEffortValues = known?.reasoningEffortValues,
                 outputModalities = outputModalities,
-                supportsReasoning = if (knownReasoning) true else null,
+                supportsReasoning = known?.supportsReasoning ?: if (knownReasoning) true else null,
             ),
         )
     }

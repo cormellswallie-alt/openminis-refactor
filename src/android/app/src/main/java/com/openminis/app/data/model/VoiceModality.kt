@@ -170,7 +170,8 @@ object VoiceRole {
  */
 val LLMModel.isVoiceInputCandidate: Boolean
     get() = when (voiceRole) {
-        null -> hasAudioInput
+        // Astra accepts recordings through Responses, not the voice transcription endpoint.
+        null -> hasAudioInput && !(provider == "OpenAI" && id == "gpt-6.3-astra")
         VoiceRole.STT -> true
         else -> id in VoiceRole.OPENROUTER_CHAT_AUDIO_MODELS
     }

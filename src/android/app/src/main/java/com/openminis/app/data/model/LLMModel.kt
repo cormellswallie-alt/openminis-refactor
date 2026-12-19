@@ -158,7 +158,13 @@ data class LLMModel(
         val o4Mini = LLMModel("o4-mini", "o4 Mini", "OpenAI", supportsReasoning = true)
         val codexMini = LLMModel("codex-mini-latest", "Codex Mini", "OpenAI", supportsReasoning = true)
 
-        val allOpenAI = listOf(gpt55, gpt53Codex, gpt52Codex, gpt51CodexMax, gpt52, gpt4o, gpt4oMini, o3, o4Mini, codexMini)
+        val gpt63Astra = LLMModel("gpt-6.3-astra", "GPT-6.3 Astra", "OpenAI", contextWindow = 1_050_000,
+            maxOutputTokens = 128_000, supportsReasoning = true, reasoningEffortValues = listOf("low", "medium", "high", "xhigh", "max"),
+            inputModalities = listOf("text", "image", "pdf", "audio", "video"))
+        val gptAudio15 = LLMModel("gpt-audio-1.5", "GPT Audio 1.5", "OpenAI", contextWindow = 128_000,
+            maxOutputTokens = 16_384, supportsReasoning = false, inputModalities = listOf("text", "audio"))
+        val allOpenAI = listOf(gpt55, gpt53Codex, gpt52Codex, gpt51CodexMax, gpt52, gpt4o, gpt4oMini, o3, o4Mini, codexMini,
+            gpt63Astra, gptAudio15)
 
         // OpenRouter (matching iOS built-in set)
         val orClaudeSonnet4 = LLMModel("anthropic/claude-sonnet-4", "Claude Sonnet 4", "OpenRouter")
@@ -326,6 +332,7 @@ data class LLMModel(
                 return 1_000_000
             }
             // OpenAI family
+            if (lid == "gpt-6.3-astra") return 1_050_000
             if (lid.contains("gpt-3.5")) return 16_000
             if (lid.contains("gpt-4o") || lid.contains("gpt-4-turbo")) return 128_000
             if (lid.contains("gpt-5")) return 400_000

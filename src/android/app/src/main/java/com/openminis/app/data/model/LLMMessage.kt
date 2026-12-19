@@ -29,7 +29,14 @@ data class LLMMessage(
      * reasoning_content once `thinking` is enabled.
      */
     val reasoningContent: String? = null,
+    // File references only. Heavy media stays off the heap and out of summaries.
+    val inputFiles: List<InputFile> = emptyList(),
 ) {
+    data class InputFile(
+        val file: java.io.File, val name: String, val mime: String, val instanceId: String,
+        val pcmRate: Int? = null,
+    )
+
     enum class Role(val value: String) {
         USER("user"),
         ASSISTANT("assistant"),

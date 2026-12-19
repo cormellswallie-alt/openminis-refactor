@@ -91,6 +91,7 @@ internal data class PreparedAttachments(
     val imageUploadPaths: List<String>,
     val attachedFilesXml: String?,
     val nonImageUris: List<Uri>,
+    val inputFiles: List<LLMMessage.InputFile> = emptyList(),
     val imageModelNotes: List<String?> = emptyList(),
 )
 
@@ -106,6 +107,8 @@ internal fun ChatViewModel.prepareUserAttachments(
     val imageUris = mutableListOf<Uri>()
     val imageNames = mutableListOf<String>()
     val nonImageNames = mutableListOf<String>()
+    val inputFiles = mutableListOf<LLMMessage.InputFile>()
+    val inputs = com.openminis.app.provider.openai.GptInputs.from(providerRepository.config.value, activeEntryId.value)
     val nonImageUris = mutableListOf<Uri>()
     val imageMediaRefPartsJson = mutableListOf<String>()
     val nonImageMediaRefPartsJson = mutableListOf<String>()
@@ -157,7 +160,7 @@ internal fun ChatViewModel.prepareUserAttachments(
         }
 
         // Stream-copy non-image attachments directly to avoid OOM on large files (T150).
-        nonImageNames.add(attachment.fileName)
+        val format = inputs?.format(attachment.fileName, attachment.mimeType, attachment.pcmRate)
         val safeName = uniqueUploadFileName(uploadsHostDir, attachment.fileName)
         val dest = File(uploadsHostDir, safeName)
         val uploadOk = try {
@@ -169,7 +172,10 @@ internal fun ChatViewModel.prepareUserAttachments(
             runCatching { dest.delete() }
             false
         }
-        if (!uploadOk) continue
+        if (!uploadOk) {
+            if (format != null) throw AttachmentReadFailure(attachment.fileName)
+            continue
+        }
 
         val ref = try {
             dest.inputStream().use { input ->
@@ -180,8 +186,16 @@ internal fun ChatViewModel.prepareUserAttachments(
             null
         }
         if (ref != null) {
-            nonImageMediaRefPartsJson.add(buildMediaRefPartJson(ref))
-            nonImageUris.add(Uri.fromFile(File(mediaStore.mediaBaseDir, ref.relativePath)))
+            val original = File(mediaStore.mediaBaseDir, ref.relativePath)
+            val owner = inputs?.instanceId?.takeIf { format != null }
+            if (owner != null) {
+                inputFiles.add(LLMMessage.InputFile(original, attachment.fileName, ref.mimeType, owner, attachment.pcmRate))
+            }
+            nonImageNames.add(attachment.fileName)
+            nonImageMediaRefPartsJson.add(buildMediaRefPartJson(ref, inputOwner = owner, pcmRate = attachment.pcmRate))
+            nonImageUris.add(Uri.fromFile(original))
+        } else if (format != null) {
+            throw AttachmentReadFailure(attachment.fileName)
         }
         metas.add(UploadMeta("/var/minis/attachments/uploads/$safeName", dest.length(), nowStr))
     }
@@ -231,6 +245,7 @@ internal fun ChatViewModel.prepareUserAttachments(
         imageModelNotes = imageModelNotes,
         attachedFilesXml = xml,
         nonImageUris = nonImageUris,
+        inputFiles = inputFiles,
     )
 }
 
@@ -249,13 +264,21 @@ internal fun ChatViewModel.uniqueUploadFileName(dir: File, original: String): St
     }
 }
 
-internal fun ChatViewModel.buildMediaRefPartJson(ref: MediaRef, linuxPath: String? = null): String {
+internal class AttachmentReadFailure(val name: String) : java.io.IOException(name)
+
+internal fun ChatViewModel.buildMediaRefPartJson(
+    ref: MediaRef, linuxPath: String? = null, inputOwner: String? = null, pcmRate: Int? = null,
+): String {
     val value = JSONObject()
         .put("id", ref.id)
         .put("relativePath", ref.relativePath)
         .put("mimeType", ref.mimeType)
     if (ref.originalFileName != null) value.put("originalFileName", ref.originalFileName)
     if (linuxPath != null) value.put("linuxPath", linuxPath)
+    if (inputOwner != null) {
+        value.put("openAIInputOwner", inputOwner)
+        if (pcmRate != null) value.put("pcmRate", pcmRate)
+    }
     return JSONObject().put("type", "mediaRef").put("value", value).toString()
 }
 

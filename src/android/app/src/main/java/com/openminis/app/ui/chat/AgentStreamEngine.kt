@@ -65,6 +65,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
         val turnCap: Int,
         var pendingScriptedTurn: ScriptedToolTurn?,
     ) {
+        val fileSession = com.openminis.app.provider.openai.GptFileSession()
         val allToolBlocks: MutableList<AssistantBlock> = Collections.synchronizedList(mutableListOf())
         // Each delta is cumulative. Both the early and normal paths only consume the latest one.
         val latestToolInputs: MutableMap<String, String> = ConcurrentHashMap()
@@ -172,6 +173,14 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
             host.appendAssistantPlaceholder(state.assistantId, state.turnThinkingLevel)
         }
 
+        try {
+            runTurns(state)
+        } finally {
+            state.fileSession.close()
+        }
+    }
+
+    private suspend fun runTurns(state: RunState) {
         var turn = -1
         while (true) {
             turn++
@@ -531,7 +540,7 @@ internal class AgentStreamEngine(private val host: AgentStreamHost) {
                     thinkingLevel = if (state.loopProvider.model.supportsReasoning == true) host.thinkingLevel else ThinkingLevel.OFF,
                 )
                 if (state.helperWrapUpInjected) responseStream
-                else responseStream.flowOn(com.openminis.app.provider.ChatSearchScope())
+                else responseStream.flowOn(com.openminis.app.provider.ChatSearchScope() + state.fileSession)
             }
 
             turnChunks.collect { chunk ->

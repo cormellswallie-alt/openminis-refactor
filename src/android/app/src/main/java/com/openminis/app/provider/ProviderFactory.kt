@@ -284,6 +284,12 @@ object ProviderFactory {
         // custom-rule path (Gemini/Anthropic use their own emitters), so this is the
         // only type that needs it.
         (provider as? OpenAIProvider)?.thinkingRuleInstanceId = instance.id
+        if (provider is OpenAIProvider) {
+            val inputs = com.openminis.app.provider.openai.GptInputs.resolve(instance, model)
+                ?.enabled(overrides?.inputModalities)
+            provider.gptInputs = inputs
+            if (inputs != null && inputs.direct) provider.model = inputs.applyTo(model)
+        }
         // [T-android-opencode-session-header] Hand the conversation id to the
         // provider; it derives OpenCode Go's `x-opencode-session` per request
         // (gated on host + on the id being persisted, so nothing else sees it).

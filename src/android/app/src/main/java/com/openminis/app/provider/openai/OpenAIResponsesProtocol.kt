@@ -58,6 +58,7 @@ internal object OpenAIResponsesProtocol {
         imageParts: List<LLMMessage.ImagePart> = emptyList(),
         tools: List<AgentToolDefinition> = emptyList(),
         thinkingLevel: ThinkingLevel = ThinkingLevel.OFF,
+        media: GptMedia = GptMedia.EMPTY,
     ): JSONObject {
         val supportsImages = model.hasImageInput
         val body = JSONObject()
@@ -92,7 +93,8 @@ internal object OpenAIResponsesProtocol {
                 dialect.explicitOffEffort(model.id)?.let { offEffort ->
                     val safe = ThinkingRuleResolver.clampOffEffort(
                         offEffort,
-                        model.reasoningEffortValues,
+                        if (model.id == GptInputs.ASTRA && GptInputs.official(dialect.basePath)) GptInputs.ASTRA_EFFORTS
+                        else model.reasoningEffortValues,
                     )
                     body.put("reasoning", JSONObject().put("effort", safe))
                 }
@@ -126,6 +128,8 @@ internal object OpenAIResponsesProtocol {
         val input = JSONArray()
         val lastUserIdx = messages.indexOfLast { it.role == LLMMessage.Role.USER }
         for ((msgIndex, msg) in messages.withIndex()) {
+            val attachments = media.parts[msgIndex].orEmpty()
+            val hasMedia = attachments.isNotEmpty() || msg.audioParts.isNotEmpty()
             val attachTopLevelImages =
                 msgIndex == lastUserIdx && msg.role == LLMMessage.Role.USER && imageParts.isNotEmpty()
             if (msg.contentParts.isNotEmpty()) {
@@ -189,8 +193,10 @@ internal object OpenAIResponsesProtocol {
 
                         val textParts = msg.contentParts.filterIsInstance<AgentContentPart.Text>()
                         val imgParts = msg.contentParts.filterIsInstance<AgentContentPart.ImageData>()
-                        if (imgParts.isNotEmpty()) {
+                        if (imgParts.isNotEmpty() || hasMedia) {
                             val contentArray = JSONArray()
+                            for (block in attachments) contentArray.put(block)
+                            GptMedia.addAudio(contentArray, msg, dialect, model.id, responses = true)
                             for (part in msg.contentParts) {
                                 when (part) {
                                     is AgentContentPart.Text -> {
@@ -274,17 +280,10 @@ internal object OpenAIResponsesProtocol {
                         })
                     }
                 }
-            } else if (msg.audioParts.isNotEmpty()) {
+            } else if (hasMedia) {
                 val contentArray = JSONArray()
-                for (audio in msg.audioParts) {
-                    contentArray.put(JSONObject().apply {
-                        put("type", "input_audio")
-                        put("input_audio", JSONObject().apply {
-                            put("data", audio.base64Data)
-                            put("format", audio.format)
-                        })
-                    })
-                }
+                for (block in attachments) contentArray.put(block)
+                GptMedia.addAudio(contentArray, msg, dialect, model.id, responses = true)
                 if (msg.content.isNotEmpty()) {
                     contentArray.put(JSONObject().apply {
                         put("type", "input_text")
@@ -341,6 +340,7 @@ internal object OpenAIResponsesProtocol {
 
         dialect.mergeModelOverridesBody(body, model.id, modelOverrides, explicitTemperature = null)
         dialect.mergeChatExtraBody(body, model.id, chatExtraBody)
+        media.addVideoTool(body)
 
         return body
     }

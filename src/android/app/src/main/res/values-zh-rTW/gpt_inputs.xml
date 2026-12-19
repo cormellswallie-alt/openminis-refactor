@@ -1,0 +1,9 @@
+<resources>
+    <string name="gpt_api_only">音訊、影片及 PDF 需要使用 OpenAI 官方 API 金鑰。</string>
+    <string name="gpt_responses_required">如需音訊與影片，請在服務商設定中開啟 Responses API。</string>
+    <string name="gpt_chat_required">此音訊模型使用 Chat Completions，請在服務商設定中關閉 Responses API。</string>
+    <string name="gpt_files_hint">支援的檔案將上傳至 OpenAI，回覆結束後請求刪除，並設定一小時自動到期。</string>
+    <string name="gpt_attached">將傳送給 OpenAI %1$d 個</string>
+    <string name="gpt_local">僅儲存到工作區 %1$d 個</string>
+    <string name="gpt_read_failed">無法儲存 %1$s，請檢查檔案權限和剩餘空間。</string>
+</resources>

@@ -9,6 +9,7 @@ data class InputAttachment(
     val uri: Uri,
     val mimeType: String,
     val kind: Kind,
+    val pcmRate: Int? = null,
 ) {
     enum class Kind { IMAGE, DOCUMENT }
 

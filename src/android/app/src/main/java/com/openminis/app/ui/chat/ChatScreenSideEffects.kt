@@ -145,9 +145,12 @@ internal fun rememberChatMediaLaunchers(
     ) { uris: List<Uri> ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         for (uri in uris.take(ATTACHMENT_PICK_LIMIT)) {
-            val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
-            val isVideo = mimeType.startsWith("video/")
-            val fileName = getFileName(context, uri) ?: if (isVideo) "video.mp4" else "image.jpg"
+            val name = getFileName(context, uri)
+            val mimeType = context.contentResolver.getType(uri)
+                ?.takeUnless { it == "application/octet-stream" }
+                ?: with(viewModel) { guessMimeType(name.orEmpty(), "application/octet-stream") }
+            val isVideo = !mimeType.startsWith("image/")
+            val fileName = name ?: if (isVideo) "video" else "image.jpg"
             viewModel.addAttachment(
                 InputAttachment(
                     fileName = fileName,

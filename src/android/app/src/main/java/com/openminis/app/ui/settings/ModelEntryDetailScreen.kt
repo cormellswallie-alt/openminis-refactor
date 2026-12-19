@@ -23,6 +23,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import com.openminis.app.data.model.ModelOverrides
+import com.openminis.app.provider.openai.GptInputs
 import com.openminis.app.data.model.effectiveInputModalities
 import com.openminis.app.data.model.effectiveOutputModalities
 import com.openminis.app.data.model.normalizeModalityName
@@ -92,8 +93,10 @@ fun ModelEntryDetailScreen(
     // yet (Fable 5.1 on its release day) shows its real capabilities instead of
     // every switch OFF. Precedence is unchanged above that: a user override
     // still wins, then the model's own list, and only then the provider table.
+    val gpt = GptInputs.resolve(instance, baseModel.copy(id = modelId))
     val effectiveInput = (
         overrides.inputModalities
+            ?: gpt?.modalities
             ?: baseModel.effectiveInputModalities
             ?: emptyList()
         ).map { it.normalizeModalityName() }
@@ -102,10 +105,10 @@ fun ModelEntryDetailScreen(
             ?: baseModel.effectiveOutputModalities
             ?: emptyList()
         ).map { it.normalizeModalityName() }
-    var imageInput by remember(entryId) { mutableStateOf("image" in effectiveInput) }
-    var pdfInput by remember(entryId) { mutableStateOf("pdf" in effectiveInput) }
-    var audioInput by remember(entryId) { mutableStateOf("audio" in effectiveInput) }
-    var videoInput by remember(entryId) { mutableStateOf("video" in effectiveInput) }
+    var imageInput by remember(entryId, gpt) { mutableStateOf("image" in effectiveInput) }
+    var pdfInput by remember(entryId, gpt) { mutableStateOf("pdf" in effectiveInput) }
+    var audioInput by remember(entryId, gpt) { mutableStateOf("audio" in effectiveInput) }
+    var videoInput by remember(entryId, gpt) { mutableStateOf("video" in effectiveInput) }
     var imageOutput by remember(entryId) { mutableStateOf("image" in effectiveOutput) }
     var audioOutput by remember(entryId) { mutableStateOf("audio" in effectiveOutput) }
     // One flag per dimension, not per switch: the override is a LIST covering
@@ -147,10 +150,11 @@ fun ModelEntryDetailScreen(
                     // an untouched Save now writes nothing regardless of which
                     // baseline would have been chosen.
                     val newInputs = buildList {
-                        if (imageInput) add("image")
-                        if (pdfInput) add("pdf")
-                        if (audioInput) add("audio")
-                        if (videoInput) add("video")
+                        if (gpt != null) add("text")
+                        if (imageInput && gpt?.image != false) add("image")
+                        if (pdfInput && gpt?.pdf != false) add("pdf")
+                        if (audioInput && gpt?.audio != false) add("audio")
+                        if (videoInput && gpt?.video != false) add("video")
                     }
                     val newOutputs = buildList {
                         if (imageOutput) add("image")
@@ -254,7 +258,8 @@ fun ModelEntryDetailScreen(
             }
             SettingsSwitchRow(
                 title = stringResource(R.string.modeldetail_thinking),
-                checked = thinkingEnabled,
+                checked = thinkingEnabled && gpt?.audioModel != true,
+                enabled = gpt?.audioModel != true,
                 onCheckedChange = { thinkingEnabled = it; thinkingTouched = true },
             )
             NativeSearchSetting(instance, modelId, webSearch) { webSearch = it }
@@ -276,28 +281,17 @@ fun ModelEntryDetailScreen(
         // ── Input Modality ──────────────────────────────────────────────
         SettingsSection(
             header = stringResource(R.string.modeldetail_section_input_modality),
+            footer = gptInputHint(gpt),
         ) {
-            SettingsSwitchRow(
-                title = stringResource(R.string.modeldetail_image_input),
-                checked = imageInput,
-                onCheckedChange = { imageInput = it; inputModalitiesTouched = true },
-            )
-            SettingsSwitchRow(
-                title = stringResource(R.string.modeldetail_pdf_input),
-                checked = pdfInput,
-                onCheckedChange = { pdfInput = it; inputModalitiesTouched = true },
-            )
-            SettingsSwitchRow(
-                title = stringResource(R.string.modeldetail_audio_input),
-                checked = audioInput,
-                onCheckedChange = { audioInput = it; inputModalitiesTouched = true },
-            )
-            SettingsSwitchRow(
-                title = stringResource(R.string.modeldetail_video_input),
-                checked = videoInput,
-                onCheckedChange = { videoInput = it; inputModalitiesTouched = true },
-                showDivider = false,
-            )
+            GptInputRows(gpt, imageInput, pdfInput, audioInput, videoInput) { key, value ->
+                when (key) {
+                    "image" -> imageInput = value
+                    "pdf" -> pdfInput = value
+                    "audio" -> audioInput = value
+                    "video" -> videoInput = value
+                }
+                inputModalitiesTouched = true
+            }
         }
 
         // ── Output Modality ─────────────────────────────────────────────
@@ -459,5 +453,48 @@ internal fun NativeSearchSetting(
             Text(stringResource(R.string.model_native_search_enable))
         } },
         dismissButton = { MinisTextButton(onClick = { confirm = false }) { Text(stringResource(R.string.common_cancel)) } },
+    )
+}
+
+@Composable
+internal fun gptInputHint(gpt: GptInputs?): String? = when {
+    gpt == null -> null
+    !gpt.direct -> stringResource(R.string.gpt_api_only)
+    gpt.astra && !gpt.responses -> stringResource(R.string.gpt_responses_required)
+    gpt.audioModel && gpt.responses -> stringResource(R.string.gpt_chat_required)
+    gpt.pdf || gpt.video -> stringResource(R.string.gpt_files_hint)
+    else -> null
+}
+
+@Composable
+internal fun GptInputRows(
+    gpt: GptInputs?, image: Boolean, pdf: Boolean, audio: Boolean, video: Boolean,
+    onChange: (String, Boolean) -> Unit,
+) {
+    SettingsSwitchRow(
+        title = stringResource(R.string.modeldetail_image_input),
+        checked = image && gpt?.image != false, enabled = gpt?.image != false,
+        onCheckedChange = { onChange("image", it) },
+    )
+    SettingsSwitchRow(
+        title = stringResource(R.string.modeldetail_pdf_input),
+        checked = pdf && gpt?.pdf != false, enabled = gpt?.pdf != false,
+        onCheckedChange = { onChange("pdf", it) },
+    )
+    SettingsSwitchRow(
+        title = stringResource(R.string.modeldetail_audio_input),
+        checked = audio && gpt?.audio != false, enabled = gpt?.audio != false,
+        subtitle = when {
+            gpt?.audio != true -> null
+            gpt.responses -> "WAV · MP3 · M4A · WebM · OGG · PCM"
+            else -> "WAV · MP3"
+        },
+        onCheckedChange = { onChange("audio", it) },
+    )
+    SettingsSwitchRow(
+        title = stringResource(R.string.modeldetail_video_input),
+        checked = video && gpt?.video != false, enabled = gpt?.video != false,
+        subtitle = if (gpt?.video == true) "MP4 · video_read" else null,
+        onCheckedChange = { onChange("video", it) }, showDivider = false,
     )
 }

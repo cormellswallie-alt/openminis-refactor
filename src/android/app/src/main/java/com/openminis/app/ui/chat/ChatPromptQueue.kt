@@ -205,7 +205,23 @@ private suspend fun ChatViewModel.commitQueuedUserTurn(
 ): Unit? {
     val promptIds = prompts.mapTo(mutableSetOf()) { it.id }
     val session = ensureSession()
-    val attachments = prepareUserAttachments(prompts.flatMap { it.attachments }, session)
+    val attachments = try {
+        withContext(Dispatchers.IO) {
+            prepareUserAttachments(prompts.flatMap { it.attachments }, session)
+        }
+    } catch (e: AttachmentReadFailure) {
+        // Keep unrelated queued turns and return these attachments to the composer.
+        val before = runState.claimPromptBatchAtomically(promptIds)
+        if (before.count { it.id in promptIds } != promptIds.size) return null
+        _messages.update { messages -> messages.filterNot { it.queuedPromptId in promptIds } }
+        withContext(Dispatchers.Main.immediate) {
+            overlaysStore.replaceAttachments(prompts.flatMap { it.attachments } + overlaysStore.attachments.value)
+            val draft = (prompts.map { it.text } + draftStore.inputText.value).filter { it.isNotBlank() }
+            draftStore.setInputText(draft.joinToString("\n\n"))
+            runState.setError(context.getString(com.openminis.app.R.string.gpt_read_failed, e.name))
+        }
+        return null
+    }
     val captions = prompts.mapNotNull { prompt ->
         val text = if (scheduledInsert) insertedScheduledEnvelope(prompt.text) else prompt.text
         text.takeIf { it.isNotEmpty() }
@@ -259,6 +275,7 @@ private suspend fun ChatViewModel.commitQueuedUserTurn(
                     role = LLMMessage.Role.USER,
                     content = paste?.modelText ?: displayText,
                     imageParts = attachments.imageParts,
+                    inputFiles = attachments.inputFiles,
                     contentParts = queuedUserContentParts(captions, paste?.modelText, attachmentParts),
                     dbMessageId = row.id,
                 ),

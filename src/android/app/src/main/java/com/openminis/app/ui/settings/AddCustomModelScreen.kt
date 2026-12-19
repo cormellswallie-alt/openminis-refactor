@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openminis.app.data.model.ModelOverrides
+import com.openminis.app.provider.openai.GptInputs
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -54,6 +55,8 @@ fun AddCustomModelScreen(
     var supportsVision by remember(instanceId) { mutableStateOf(false) }
 
     val trimmedId = modelId.trim()
+    val gpt = GptInputs.resolve(instance, LLMModel(trimmedId, trimmedId, instance.providerType.displayName))
+    var activeInputs by remember(gpt) { mutableStateOf(gpt?.modalities.orEmpty()) }
     val isDuplicateId = trimmedId.isNotEmpty() && config.modelEntries.any {
         it.providerInstanceId == instanceId && it.baseModel.id.equals(trimmedId, ignoreCase = true)
     }
@@ -97,10 +100,11 @@ fun AddCustomModelScreen(
         ) {
             SettingsSwitchRow(
                 title = stringResource(R.string.modeldetail_thinking),
-                checked = supportsThinking,
+                checked = supportsThinking && gpt?.audioModel != true,
+                enabled = gpt?.audioModel != true,
                 onCheckedChange = { supportsThinking = it },
             )
-            SettingsSwitchRow(
+            if (gpt == null) SettingsSwitchRow(
                 title = stringResource(R.string.modeldetail_image_input),
                 checked = supportsVision,
                 onCheckedChange = { supportsVision = it },
@@ -108,6 +112,15 @@ fun AddCustomModelScreen(
             NativeSearchSetting(instance, trimmedId, webSearch) { webSearch = it }
         }
 
+        if (gpt != null) SettingsSection(
+            header = stringResource(R.string.modeldetail_section_input_modality),
+            footer = gptInputHint(gpt),
+        ) {
+            GptInputRows(gpt, "image" in activeInputs, "pdf" in activeInputs,
+                "audio" in activeInputs, "video" in activeInputs) { key, enabled ->
+                activeInputs = if (enabled) (activeInputs + key).distinct() else activeInputs - key
+            }
+        }
         Spacer(Modifier.height(20.dp))
         MinisButton(
             onClick = {
@@ -116,13 +129,15 @@ fun AddCustomModelScreen(
                     id = trimmedId,
                     displayName = name,
                     provider = instance.providerType.displayName,
-                    supportsReasoning = if (supportsThinking) true else null,
-                    inputModalities = if (supportsVision) listOf("image") else null,
+                    supportsReasoning = if (supportsThinking && gpt?.audioModel != true) true else null,
+                    inputModalities = gpt?.modalities ?: if (supportsVision) listOf("image") else null,
                 )
                 val overrides = ModelOverrides(
                     nativeWebSearch = webSearch && com.openminis.app.provider.NativeWebSearch.resolve(instance, trimmedId) != null,
-                    supportsReasoning = if (supportsThinking) true else null,
-                    inputModalities = if (supportsVision) listOf("image") else null,
+                    supportsReasoning = if (supportsThinking && gpt?.audioModel != true) true else null,
+                    inputModalities = if (gpt == null) {
+                        if (supportsVision) listOf("image") else null
+                    } else activeInputs.takeUnless { it.toSet() == gpt.modalities.toSet() },
                 )
                 val entry = ModelEntry(
                     providerInstanceId = instanceId,
