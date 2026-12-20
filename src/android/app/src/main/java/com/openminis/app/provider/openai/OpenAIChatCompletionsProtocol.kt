@@ -415,6 +415,18 @@ internal class ChatCompletionsStreamSession(
         sawFinishReason = true
     }
 
+    internal suspend fun fastText(text: String, emit: suspend (LLMStreamChunk) -> Unit) {
+        sseEventCount++
+        contentLen += text.length
+        if (text.isEmpty()) return
+        val out = thinkParser.feed(text)
+        if (out.thinking.isNotEmpty()) {
+            reasoningAccum.append(out.thinking)
+            emit(LLMStreamChunk.ThinkingDelta(out.thinking))
+        }
+        if (out.visible.isNotEmpty()) emit(LLMStreamChunk.Text(out.visible))
+    }
+
     override suspend fun processEvent(
         event: JSONObject,
         emit: suspend (LLMStreamChunk) -> Unit,

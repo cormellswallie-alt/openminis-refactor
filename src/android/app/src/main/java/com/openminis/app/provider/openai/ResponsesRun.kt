@@ -119,6 +119,12 @@ internal class ResponsesRun {
         }
 
         // Called BEFORE dispatch. Never replay after an output, tool start, or unknown event.
+        fun observeDelta() {
+            if (current == null) return
+            canRetry = false
+            if (completed != null) invalid = true
+        }
+
         fun observe(event: JSONObject): Boolean {
             if (current == null) return false
             when (event.optString("type")) {

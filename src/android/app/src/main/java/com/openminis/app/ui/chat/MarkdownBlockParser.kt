@@ -421,6 +421,13 @@ internal fun debugParseIncrementalRaws(chunks: List<String>): List<String> =
 internal fun stableParsePrefixEnd(content: String, searchFrom: Int): Int {
     var idx = content.lastIndexOf("\n\n")
     if (idx < searchFrom) return searchFrom
+    // No opening delimiter and a non-list final line prove this cut without scanning each paragraph.
+    if (idx >= 1024 && content.indexOf('`') < 0 && content.indexOf('$') < 0 && content.indexOf('\\') < 0) {
+        val start = content.lastIndexOf('\n', idx - 1) + 1
+        if (start < idx && !content[start].isWhitespace() && content[start] !in "-*+" && !content[start].isDigit()) {
+            return idx + 2
+        }
+    }
     // An ordinary paragraph generally seals at the first try. Avoid copying the
     // entire stream for JNI unless we would have to re-scan a rejected prefix.
     if (content.length in 1024..4_194_304 && com.openminis.app.core.MinisCore.available) {
@@ -486,7 +493,9 @@ internal fun isSealedBoundary(content: String, end: Int): Boolean {
             // A single-line `$$ … $$` opens and closes on the same line.
             maths += if (content.indexOf("$$", p + 2).let { it in 0 until lineEnd }) 0 else 1
         }
-        if (p < lineEnd && content.substring(p, lineEnd).isNotBlank()) {
+        var visible = p
+        while (visible < lineEnd && content[visible].isWhitespace()) visible++
+        if (visible < lineEnd) {
             lastNonBlankStart = lineStart
             lastNonBlankEnd = lineEnd
         }

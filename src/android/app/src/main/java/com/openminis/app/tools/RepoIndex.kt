@@ -3,8 +3,6 @@ package com.openminis.app.tools
 import com.openminis.app.core.MinisCore
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import java.util.concurrent.locks.ReentrantLock
@@ -13,7 +11,7 @@ internal fun checkRepoCancelled() {
     if (Thread.currentThread().isInterrupted) throw CancellationException("Repo map interrupted")
 }
 
-/** Incremental file facts plus one validated ranking. Owner changes invalidate all edges. */
+/** Incremental file facts plus one validated ranking. Changes invalidate affected callers, including ambiguous references. */
 internal object RepoIndex {
     private data class Entry(
         val stamp: WorkspaceIndex.Stamp?, val digest: ByteArray, val facts: RepoFacts, val cost: Int, val outlined: Boolean,
@@ -32,11 +30,14 @@ internal object RepoIndex {
                 sources[i].path == current[i].path && sources[i].facts === current[i].facts
             }
     }
+    private var graph: Pair<String, RepoGraph.Links>? = null
+    internal val relinked: Int get() = synchronized(entries) { graph?.second?.relinked ?: 0 }
     private var lastRanking: Ranking? = null
     // Bound simultaneous parser/graph allocations. Never hold the cache monitor across I/O.
     private val scanLock = ReentrantLock(true)
 
     fun clear() = synchronized(entries) {
+        graph = null
         entries.clear()
         lastRanking = null
         generation++
@@ -73,20 +74,9 @@ internal object RepoIndex {
             val trusted = WorkspaceIndex.reliableStamp(key, info)
             if (trusted && info.same(cached?.stamp) && (!focused || cached?.outlined == true)) return cached
 
-            // No byte cache here. Transient/coarse stamps and the JVM fallback require
-            // actual content validation, even when size and mtime are identical.
-            val data = Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
-                val buffer = ByteArray(info.size.toInt())
-                var pos = 0
-                while (pos < buffer.size) {
-                    checkRepoCancelled()
-                    val n = input.read(buffer, pos, minOf(32768, buffer.size - pos))
-                    if (n <= 0) return null
-                    pos += n
-                }
-                if (input.read() != -1) return null
-                buffer
-            }
+            // Unsettled and coarse timestamps always bypass WorkspaceIndex's byte cache.
+            checkRepoCancelled()
+            val data = WorkspaceIndex.read(file, info) ?: return null
             if (!info.same(WorkspaceIndex.stat(file)) || data.contains(0.toByte())) return null
             val fingerprint = digest.digest(data)
             val same = cached?.takeIf { it.digest.contentEquals(fingerprint) }
@@ -147,9 +137,14 @@ internal object RepoIndex {
             if (complete && scan.parsed == 0 && previous != null && previous.matches(path, hints, scan.sources)) {
                 return RepoResult(previous.result.files, 0, previous.result.limited)
             }
-            val ranking = RepoGraph.rank(scan.sources, hints, scan.parsed, !complete)
+            val prior = synchronized(entries) { graph?.takeIf { it.first == path }?.second }
+            val links = RepoGraph.link(scan.sources, prior)
+            val ranking = RepoGraph.rank(links, hints, scan.parsed, !complete)
             if (complete && scan.sources.isNotEmpty() && path.length <= 4096) synchronized(entries) {
-                if (generation == scan.generation) lastRanking = Ranking(path, hints, scan.sources, ranking)
+                if (generation == scan.generation) {
+                    graph = path to links
+                    lastRanking = Ranking(path, hints, scan.sources, ranking)
+                }
             }
             return ranking
         } finally {

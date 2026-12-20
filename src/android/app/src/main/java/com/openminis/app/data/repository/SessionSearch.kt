@@ -90,6 +90,10 @@ object SessionSearch {
         ORDER BY s.updated_at DESC
     """
 
+    internal fun indexed(condition: String) = VISIBLE_SEARCH_SQL.replace(
+        "WHERE $VISIBLE_HIT_CLAUSE", "WHERE $condition AND $VISIBLE_HIT_CLAUSE",
+    )
+
     /** Fallback when the SQLite build has no JSON functions: raw-JSON LIKE, as before. */
     const val LEGACY_SEARCH_SQL = """
         SELECT s.*,

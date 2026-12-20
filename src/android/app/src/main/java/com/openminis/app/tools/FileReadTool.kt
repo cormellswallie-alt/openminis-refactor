@@ -1,6 +1,7 @@
 package com.openminis.app.tools
 
 import android.content.Context
+import com.openminis.app.core.MinisCore
 import com.openminis.app.data.model.AgentToolDefinition
 import com.openminis.app.data.model.AgentToolParam
 import com.openminis.app.sandbox.PRootKernel
@@ -117,6 +118,18 @@ object FileReadTool {
         // raw stream and decode only the bounded display window. Four bytes per
         // UTF-16 char plus headroom cover CRLF, split code points and truncation.
         val capacity = minOf(maxLength.toLong() * 4 + 16, Int.MAX_VALUE.toLong()).toInt()
+        if (size in 65537..2147483647L && MinisCore.available) {
+            val version = WorkspaceIndex.stat(file)
+            val path = file.absolutePath
+            val info = IntArray(2)
+            val chunk = MinisCore.slice(path.toByteArray(), offset, limit, capacity, tail,
+                version != null && WorkspaceIndex.reliableStamp(path, version), info) { Thread.currentThread().isInterrupted }
+            if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException("Read interrupted")
+            if (chunk != null && version != null && version.size == size && version.same(WorkspaceIndex.stat(file))) {
+                return formatSlice(displayPath, size, info[0], info[1], tail, offset, maxLength, toolTitle,
+                    chunk.decodeToString(), tail)
+            }
+        }
         val window = ByteWindow(capacity, tail)
         var totalLines = 0
         var selectedCount = 0
@@ -179,10 +192,17 @@ object FileReadTool {
         }
         if (inLine) totalLines++
         if (tail) selectedCount = minOf(limit, totalLines)
-        var rawContent = if (selectedCount == 0) "" else window.value()
+        val rawContent = if (selectedCount == 0) "" else window.value()
+        return formatSlice(displayPath, size, totalLines, selectedCount, tail, offset, maxLength, toolTitle,
+            rawContent, tail || selectedCount < limit)
+    }
+
+    private fun formatSlice(displayPath: String, size: Long, totalLines: Int, selectedCount: Int,
+        tail: Boolean, offset: Int, maxLength: Int, toolTitle: String, raw: String, trimEnd: Boolean): ToolExecutionResult {
+        var rawContent = raw
         if ('\r' in rawContent) rawContent = rawContent.replace("\r\n", "\n").replace('\r', '\n')
         // Remove a terminal delimiter, but keep earlier empty lines.
-        if (tail || selectedCount < limit) rawContent = rawContent.removeSuffix("\n")
+        if (trimEnd) rawContent = rawContent.removeSuffix("\n")
         if (tail && selectedCount in 1 until totalLines) {
             var left = selectedCount
             for (i in rawContent.lastIndex downTo 0) {
@@ -193,7 +213,7 @@ object FileReadTool {
             }
         }
 
-        val showStart = if (direction == "tail") {
+        val showStart = if (tail) {
             (totalLines - selectedCount) + 1
         } else {
             offset
@@ -210,7 +230,7 @@ object FileReadTool {
         var wasTruncated = false
         if (content.length > maxLength) {
             wasTruncated = true
-            if (direction == "tail") {
+            if (tail) {
                 content = content.takeLast(maxLength)
                 val firstNewline = content.indexOf('\n')
                 if (firstNewline in 0 until content.length - 1) {

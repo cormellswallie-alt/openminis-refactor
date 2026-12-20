@@ -2,14 +2,22 @@ package com.openminis.app.core
 
 import androidx.annotation.Keep
 
-/** ABI 11. Nullable results mean the input is outside the native operation's domain. */
+/** ABI 12. Nullable results mean the input is outside the native operation's domain. */
 @Keep
 internal object MinisCore {
     val available: Boolean = try {
         System.loadLibrary("minis_core")
-        abi() == 11
+        abi() == 12
     } catch (_: UnsatisfiedLinkError) { false }
 
+    external fun deltas(bytes: ByteArray, mode: Int): ByteArray?
+    external fun grams(bytes: ByteArray, query: Boolean): ByteArray?
+    external fun entries(dir: ByteArray, names: ByteArray): LongArray?
+    external fun forget(path: ByteArray)
+    external fun slice(path: ByteArray, offset: Int, limit: Int, capacity: Int, tail: Boolean,
+        cache: Boolean, info: IntArray, interrupted: java.util.function.BooleanSupplier): ByteArray?
+    external fun replaceFile(base: ByteArray, path: ByteArray, old: ByteArray, replacement: ByteArray,
+        all: Boolean, interrupted: java.util.function.BooleanSupplier): ByteArray?
     external fun outline(input: ByteArray): ByteArray?
     external fun rank(offsets: IntArray, edges: IntArray): DoubleArray?
     private external fun abi(): Int
@@ -18,6 +26,8 @@ internal object MinisCore {
     external fun patch(old: ByteArray, new: ByteArray, budget: Int): ByteArray?
     external fun sanitize(text: CharArray): CharArray?
     external fun count(utf8: ByteArray, encoding: Int): Int
+    external fun concatenate(root: ByteArray, workspace: ByteArray, paths: Array<ByteArray>,
+        interrupted: java.util.function.BooleanSupplier?): String?
     external fun read(
         root: ByteArray, workspace: ByteArray?, paths: Array<ByteArray>, op: Int, lines: Int,
         interrupted: java.util.function.BooleanSupplier?,

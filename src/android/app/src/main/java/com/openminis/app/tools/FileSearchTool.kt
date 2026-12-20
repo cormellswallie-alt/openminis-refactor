@@ -220,11 +220,10 @@ object FileSearchTool {
             fun path() = if (rel.isEmpty()) normalizedDisplayRoot else displayPrefix + rel
             if (matcher == null) return emitEntry("${path()} (${formatSize(info.size)})")
             if (info.size > MAX_CONTENT_FILE_BYTES) { skipped++; return true }
-            val bytes = try { WorkspaceIndex.read(file, info) } catch (_: java.io.IOException) { null }
+            val snapshot = try { WorkspaceIndex.snapshot(file, info) } catch (_: java.io.IOException) { null }
                 ?: return true
-            for (i in 0 until minOf(bytes.size, 8192)) {
-                if (bytes[i] == 0.toByte()) { skipped++; return true }
-            }
+            if (snapshot.binary) { skipped++; return true }
+            val bytes = snapshot.data
             if (bytes.isEmpty() || filter?.maybe(bytes) == false) return true
             if (nativeTerms != null && MinisCore.available) {
                 val hits = MinisCore.find(bytes, nativeTerms, ignoreCase, safeMaxResults - emitted)
@@ -278,13 +277,13 @@ object FileSearchTool {
                 val (dir, rel) = stack.removeLast()
                 val info = if (dir == root) initial else WorkspaceIndex.stat(dir) ?: continue
                 if (!info.directory) continue
-                val names = WorkspaceIndex.children(dir, info) ?: continue
+                val listing = WorkspaceIndex.directory(dir, info) ?: continue
                 val children = ArrayList<Pair<File, String>>()
-                for (name in names) {
+                for ((i, name) in listing.names.withIndex()) {
                     if (!includeHidden && name.startsWith('.')) continue
                     checkSearchCancelled()
                     val file = File(dir, name)
-                    val child = WorkspaceIndex.stat(file) ?: continue
+                    val child = listing.version(i, file) ?: continue
                     val path = if (rel.isEmpty()) name else "$rel/$name"
                     if (child.directory) {
                         if (includeHidden || name !in DEFAULT_SKIP_DIRS) children.add(file to path)

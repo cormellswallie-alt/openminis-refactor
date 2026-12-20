@@ -347,7 +347,7 @@ class MinisApp : Application(), ImageLoaderFactory {
                 )
             }
             database = AppDatabase.getInstance(this)
-            chatRepository = ChatRepository(database.chatDao())
+            chatRepository = ChatRepository(database.chatDao(), database)
             com.openminis.app.agent.jobs.AgentSettings.init(this)
             wireSubAgentFollowUpDispatcher()
             com.openminis.app.agent.jobs.AgentCallbackLabels.install(this)

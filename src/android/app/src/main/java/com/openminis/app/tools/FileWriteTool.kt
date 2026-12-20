@@ -153,6 +153,7 @@ object FileWriteTool {
                 file.writeText(content)
             }
 
+            WorkspaceIndex.invalidate(file)
             val bytes = file.length()
             // Diagnose "write reported success but nothing on disk" (Android 10
             // legacy-storage FUSE shadow writes): confirm the file is actually

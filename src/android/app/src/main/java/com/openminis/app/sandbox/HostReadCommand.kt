@@ -20,7 +20,11 @@ internal object HostReadCommand {
             if (MinisCore.available) {
                 val part = MinisCore.read(workspace.absolutePath.toByteArray(), null,
                     arrayOf(path.removePrefix(BASE).toByteArray()), nativeOp, lines, null)?.singleOrNull() ?: return null
-                return if (op == "wc") "${part.decodeToString()} $path\n" else render(part)
+                return when (op) {
+                    "wc" -> "${part.decodeToString()} $path\n"
+                    "head", "tail" -> part.decodeToString()
+                    else -> render(part)
+                }
             }
             if (!NativeSearch.available) return null
             val data = NativeSearch.readBelow(workspace.absolutePath.toByteArray(), path.removePrefix(BASE).toByteArray()) ?: return null

@@ -1,5 +1,6 @@
 package com.openminis.app.tools
 
+import com.openminis.app.core.MinisCore
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -29,21 +30,39 @@ internal object WorkspaceIndex {
         } catch (_: java.io.IOException) { null }
     }
 
+    // One immutable byte snapshot is shared by the search, file and symbol tools.
+    class Snapshot(val data: ByteArray) {
+        val binary = (0 until minOf(data.size, 8192)).any { data[it] == 0.toByte() }
+    }
+    class Directory(val file: File, val names: Array<String>) {
+        private val packed: LongArray? = if (names.size in 12..4096 && MinisCore.available &&
+            NativeSearch.available && names.none { '\uFFFD' in it }) {
+            MinisCore.entries(file.absolutePath.toByteArray(), names.joinToString("\u0000").toByteArray())
+        } else null
+        fun version(i: Int, child: File): Stamp? {
+            val rows = packed ?: return stat(child)
+            val j = i * 7
+            return if (rows[j] == 0L) null else Stamp(rows[j] == 2L, rows[j+3], rows[j+2], rows[j+4],
+                rows[j+5], rows[j+1], rows[j+6])
+        }
+    }
+    fun directory(dir: File, info: Stamp) = children(dir, info)?.let { Directory(dir, it) }
+
     private class Item(val version: Stamp, val data: Any, val cost: Int)
     private val limit = (Runtime.getRuntime().maxMemory() / 12).coerceIn(2L shl 20, 24L shl 20)
     private val items = LinkedHashMap<String, Item>(512, .75f, true)
     private var bytes = 0L
     private val locks = Array(32) { Any() }
 
-    // BasicFileAttributes.creationTime is not ctime. A same-size rewrite can restore mtime.
+    // BasicFileAttributes.creationTime is not ctime. A same-size rewrite can restore mtime,
+    // while native ctime still changes. Both values belong to the file snapshot key.
     internal fun reliableStamp(path: String, version: Stamp): Boolean {
-        if (!NativeSearch.available) return false
-        // Don't cache synthetic, external shared storage or coarse timestamps.
-        // Even nanosecond stat fields can share one kernel clock tick. Only memoize
-        // settled entries, including directories. Imports with restored mtime have a new ctime.
-        val stableBefore = (System.currentTimeMillis() - 2000L) * 1_000_000L
-        if (version.key == null || version.modified >= stableBefore || version.changed >= stableBefore ||
-            version.modified % 1_000_000_000L == 0L || version.changed % 1_000_000_000L == 0L) return false
+        if (!NativeSearch.available || version.key == null) return false
+        // A rewrite can share the exact same filesystem tick. A whole-second mtime
+        // on imported files is safe only with an independent, settled fine-grained ctime.
+        val settled = (System.currentTimeMillis() - 2000L) * 1_000_000L
+        if (version.modified >= settled || version.changed >= settled ||
+            version.changed % 1_000_000_000L == 0L) return false
         return !path.startsWith("/proc/") && !path.startsWith("/sys/") && !path.startsWith("/storage/") &&
             !path.startsWith("/sdcard/") && !path.startsWith("/mnt/")
     }
@@ -60,7 +79,7 @@ internal object WorkspaceIndex {
             }
             val value = load() ?: return null
             val weight = path.length * 2 + 256 + when (value) {
-                is ByteArray -> value.size
+                is Snapshot -> value.data.size
                 is Array<*> -> value.sumOf { 48 + (it as String).length * 2 }
                 else -> return value
             }
@@ -82,10 +101,12 @@ internal object WorkspaceIndex {
         shared(dir, info) { dir.list()?.also { it.sort() } } as? Array<String>
 
     /** Callers must never mutate shared buffers. Keep a hard bound even if a file grows while open. */
-    fun read(file: File, info: Stamp): ByteArray? {
+    fun read(file: File, info: Stamp): ByteArray? = snapshot(file, info)?.data
+
+    fun snapshot(file: File, info: Stamp): Snapshot? {
         if (info.directory || info.size !in 0..FileSearchTool.MAX_CONTENT_FILE_BYTES) return null
         return shared(file, info) {
-            file.inputStream().use { input ->
+            Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
                 val result = ByteArray(info.size.toInt())
                 var pos = 0
                 while (pos < result.size) {
@@ -93,12 +114,24 @@ internal object WorkspaceIndex {
                     if (n <= 0) return@use null
                     pos += n
                 }
-                result
+                if (input.read() != -1) return@use null
+                Snapshot(result)
             }
-        } as? ByteArray
+        } as? Snapshot
+    }
+
+    fun invalidate(file: File) {
+        for (f in listOfNotNull(file, file.parentFile)) {
+            val path = f.absolutePath
+            synchronized(locks[path.hashCode() and 31]) {
+                synchronized(items) { bytes -= items.remove(path)?.cost ?: 0 }
+            }
+        }
+        if (MinisCore.available) MinisCore.forget(file.absolutePath.toByteArray())
     }
 
     fun clear() {
+        if (MinisCore.available) MinisCore.forget(byteArrayOf())
         synchronized(items) { items.clear(); bytes = 0 }
         RepoIndex.clear()
     }

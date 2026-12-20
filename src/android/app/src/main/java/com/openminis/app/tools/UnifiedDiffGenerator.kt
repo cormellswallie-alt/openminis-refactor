@@ -31,7 +31,10 @@ object UnifiedDiffGenerator {
         }
         if (before.length.toLong() + after.length <= 8_388_608 && MinisCore.available) {
             val header = "--- $path\n+++ $path\n"
-            val native = MinisCore.patch(before.toByteArray(), after.toByteArray(), (maxChars - header.length).coerceAtLeast(0))
+            val left = before.toByteArray()
+            val right = after.toByteArray()
+            val native = if (left.size + right.size <= 8_388_608) MinisCore.patch(left, right,
+                (maxChars.coerceAtLeast(0) - header.length).coerceAtLeast(0)) else null
             if (native != null) {
                 val text = native.decodeToString()
                 val a = text.indexOf('\n')

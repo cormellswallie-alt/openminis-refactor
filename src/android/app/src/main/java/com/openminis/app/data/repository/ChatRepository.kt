@@ -11,7 +11,9 @@ import com.openminis.app.data.model.ModelAttributionSnapshot
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
-class ChatRepository(internal val dao: ChatDao) {
+class ChatRepository(internal val dao: ChatDao, database: com.openminis.app.data.db.AppDatabase? = null) {
+    private val historyIndex = database?.let { HistoryIndex(it) }
+
 
     fun observeSessions(): Flow<List<ChatSessionEntity>> = dao.observeSessions()
 
@@ -293,7 +295,13 @@ class ChatRepository(internal val dao: ChatDao) {
         val like = "%$q%"
         var visibleOnly = true
         val rows = try {
-            dao.runSessionSearchQuery(androidx.sqlite.db.SimpleSQLiteQuery(SessionSearch.VISIBLE_SEARCH_SQL, arrayOf(like, q)))
+            val filter = historyIndex?.filter(q)
+            suspend fun run(sql: String) = dao.runSessionSearchQuery(androidx.sqlite.db.SimpleSQLiteQuery(sql, arrayOf(like, q)))
+            if (filter == null) run(SessionSearch.VISIBLE_SEARCH_SQL) else try {
+                run(SessionSearch.indexed(filter))
+            } catch (_: android.database.sqlite.SQLiteException) {
+                run(SessionSearch.VISIBLE_SEARCH_SQL)
+            }
         } catch (e: android.database.sqlite.SQLiteException) {
             android.util.Log.w("ChatRepository", "[Search] visible-field query unavailable (${e.message}) — raw-JSON fallback")
             visibleOnly = false
@@ -741,9 +749,13 @@ class ChatRepository(internal val dao: ChatDao) {
         """.trimIndent()
         args += (limit * 3)
 
-        val rows = dao.runMessageSearchQuery(
-            androidx.sqlite.db.SimpleSQLiteQuery(sql, args.toTypedArray()),
+        val filter = keywords.maxByOrNull { it.length }?.let { historyIndex?.filter(it) }
+        suspend fun run(statement: String) = dao.runMessageSearchQuery(
+            androidx.sqlite.db.SimpleSQLiteQuery(statement, args.toTypedArray()),
         )
+        val rows = if (filter == null) run(sql) else try {
+            run(sql.replace("WHERE $where", "WHERE $filter AND $where"))
+        } catch (_: android.database.sqlite.SQLiteException) { run(sql) }
         val out = mutableListOf<MessageSearchMatch>()
         for (r in rows) {
             val text = extractTextForOffload(r.partsJson)

@@ -425,6 +425,27 @@ internal class ResponsesStreamSession(
         sawFinishReason = true
     }
 
+    internal suspend fun fastDelta(kind: Int, text: String, id: String, emit: suspend (LLMStreamChunk) -> Unit) {
+        sseEventCount++
+        if (text.isEmpty()) return
+        when (kind) {
+            1 -> {
+                contentLen += text.length
+                if (!sawNonBlankText && text.isNotBlank()) sawNonBlankText = true
+                emit(LLMStreamChunk.Text(text))
+            }
+            2 -> {
+                reasoningLen += text.length
+                sawReasoningDelta = true
+                emit(LLMStreamChunk.ThinkingDelta(text))
+            }
+            3 -> responsesToolCalls[id]?.let { acc ->
+                acc.args.append(text)
+                emit(acc.args.snapshot(OpenAIResponsesProtocol.combineResponsesAPIIds(acc.callId, id)))
+            }
+        }
+    }
+
     override suspend fun processEvent(
         event: JSONObject,
         emit: suspend (LLMStreamChunk) -> Unit,

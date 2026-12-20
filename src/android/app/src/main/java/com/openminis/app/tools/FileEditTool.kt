@@ -1,6 +1,7 @@
 package com.openminis.app.tools
 
 import android.content.Context
+import com.openminis.app.core.MinisCore
 import com.openminis.app.data.ContextOffload
 import com.openminis.app.data.model.AgentToolDefinition
 import com.openminis.app.data.model.AgentToolParam
@@ -74,6 +75,21 @@ object FileEditTool {
                     !file.exists() || !file.canRead() || !file.canWrite()
             )
 
+            if (!useRootBridge && MinisCore.available && path.startsWith("/var/minis/workspace/") &&
+                sessionId.isNotBlank() && '/' !in sessionId && file.isFile && file.canWrite() &&
+                file.length() in 65537..2147483647L && oldString.length <= 262144 && newString.length <= 1048576 &&
+                file.absoluteFile == file.canonicalFile && oldString.toByteArray().decodeToString() == oldString &&
+                newString.toByteArray().decodeToString() == newString) {
+                val relative = "minis-sessions/$sessionId/workspace/" + path.removePrefix("/var/minis/workspace/")
+                if (java.io.File(context.filesDir, relative) == file && relative.toByteArray().decodeToString() == relative) {
+                    val response = MinisCore.replaceFile(context.filesDir.absolutePath.toByteArray(), relative.toByteArray(),
+                        oldString.toByteArray(), newString.toByteArray(), replaceAll) { Thread.currentThread().isInterrupted }
+                    // Never replay an edit after an uncertain JNI result.
+                    WorkspaceIndex.invalidate(file)
+                    return editResult(path, response?.decodeToString().orEmpty(), toolTitle)
+                }
+            }
+
             val content = if (useRootBridge) {
                 com.openminis.app.sandbox.root.RootFileBridge.readFullText(file.absolutePath).getOrElse { err ->
                     return ToolExecutionResult("Error reading file (root): ${err.message}", false, toolTitle = toolTitle)
@@ -125,15 +141,32 @@ object FileEditTool {
             } else {
                 file.writeText(newContent)
             }
+            WorkspaceIndex.invalidate(file)
             val replacements = if (replaceAll) count else 1
             val diff = UnifiedDiffGenerator.generate(path = path, before = content, after = newContent)
             val diffBlock = if (diff.unifiedText.isNotEmpty()) "\n\n${diff.unifiedText}" else ""
             ToolExecutionResult(
-                "Edited $path ($replacements replacement(s), ${diff.statsSummary}, ${newContent.length} bytes)$diffBlock",
+                "Edited $path ($replacements replacement(s), ${diff.statsSummary}, ${newContent.toByteArray().size} bytes)$diffBlock",
                 true, toolTitle = toolTitle
             )
         } catch (e: Exception) {
             ToolExecutionResult("Error editing file: ${e.message}", false)
+        }
+    }
+
+    internal fun editResult(path: String, response: String, title: String): ToolExecutionResult {
+        val rows = response.split('\n', limit = 6)
+        fun message(text: String, ok: Boolean = false) = ToolExecutionResult(text, ok, toolTitle = title)
+        return when (rows.first()) {
+            "ok" -> {
+                val diff = if (rows[3] == "preview") rows[4] + "\n" + rows.getOrElse(5) { "" }
+                    else "+${rows[3]}/-${rows[4]}" + if (rows.getOrNull(5).isNullOrEmpty()) "" else
+                        "\n--- $path\n+++ $path\n${rows[5].trimEnd()}"
+                message("Edited $path (${rows[1]} replacement(s), ${rows[2]} bytes)\n$diff", true)
+            }
+            "miss" -> if (rows[1] == "0") message("Error: old_string not found in $path") else
+                message("Error: old_string found ${rows[1]} times in $path. Use replace_all=true to replace all occurrences, or provide a more specific old_string that matches exactly once.")
+            else -> message("Error editing $path: " + rows.getOrElse(1) { "Check file state before retrying." })
         }
     }
 }

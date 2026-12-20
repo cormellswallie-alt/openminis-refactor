@@ -736,6 +736,13 @@ class OpenAIProvider private constructor(
                 val emitChunk: suspend (LLMStreamChunk) -> Unit = { send(it) }
                 val events = StreamEvents(response.body!!.source())
                 while (true) {
+                    if (citations == null && events.drainDeltas(if (usesChatCompletionsAPI) 2 else 1) { kind, delta, id ->
+                            attempt?.observeDelta()
+                            when (parser) {
+                                is ResponsesStreamSession -> parser.fastDelta(kind, delta, id, emitChunk)
+                                is ChatCompletionsStreamSession -> parser.fastText(delta, emitChunk)
+                            }
+                        }) continue
                     val payload = events.next() ?: break
                     if (payload.isBlank()) continue
                     if (payload == "[DONE]") {

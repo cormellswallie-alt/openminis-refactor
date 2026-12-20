@@ -24,6 +24,32 @@ internal class StreamEvents(private val source: BufferedSource) {
     var event: String? = null
         private set
 
+    /** Parse only complete, already resident data lines. Never pull more bytes to form a batch. */
+    suspend fun drainDeltas(mode: Int, consume: suspend (Int, String, String) -> Unit): Boolean {
+        if (skipLf || !com.openminis.app.core.MinisCore.available) return false
+        if (buffer.size == 0L && !source.request(1)) return false
+        if (buffer.size < 48 || buffer[0] != DATA[0]) return false
+        val bytes = buffer.snapshot(minOf(32768L, buffer.size).toInt()).toByteArray()
+        val batch = com.openminis.app.core.MinisCore.deltas(bytes, mode) ?: return false
+        val input = java.nio.ByteBuffer.wrap(batch).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val consumed = input.int
+        check(consumed in 1..bytes.size)
+        buffer.skip(consumed.toLong())
+        event = null
+        first = false
+        while (input.hasRemaining()) {
+            val kind = input.get().toInt()
+            val idSize = input.short.toInt() and 65535
+            val length = input.int
+            val pos = input.position()
+            val id = if (idSize == 0) "" else batch.decodeToString(pos, pos + idSize)
+            val end = pos + idSize + length
+            consume(kind, batch.decodeToString(pos + idSize, end), id)
+            input.position(end)
+        }
+        return true
+    }
+
     fun next(): String? {
         var data: String? = null
         var joined: StringBuilder? = null

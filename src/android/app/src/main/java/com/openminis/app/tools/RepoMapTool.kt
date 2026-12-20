@@ -220,23 +220,23 @@ object RepoMapTool {
             return visit(file, relative, info)
         }
         if (!initial.directory) return index(root, initial)
-        class Directory(val file: File, val names: Array<String>, var next: Int = 0)
+        class Directory(val file: File, val listing: WorkspaceIndex.Directory, var next: Int = 0)
         val stack = ArrayDeque<Directory>()
-        stack.addLast(Directory(root, WorkspaceIndex.children(root, initial) ?: return true))
+        stack.addLast(Directory(root, WorkspaceIndex.directory(root, initial) ?: return true))
         while (stack.isNotEmpty()) {
             checkRepoCancelled()
             val dir = stack.last()
-            if (dir.next == dir.names.size) {
+            if (dir.next == dir.listing.names.size) {
                 stack.removeLast()
                 continue
             }
             if (--entries < 0) return false
-            val name = dir.names[dir.next++]
+            val name = dir.listing.names[dir.next++]
             if (name.startsWith('.') || name in SKIP_DIRS) continue
             val file = File(dir.file, name)
-            val info = WorkspaceIndex.stat(file) ?: continue
+            val info = dir.listing.version(dir.next - 1, file) ?: continue
             if (info.directory) {
-                val names = WorkspaceIndex.children(file, info) ?: continue
+                val names = WorkspaceIndex.directory(file, info) ?: continue
                 stack.addLast(Directory(file, names))
             } else if (!index(file, info)) return false
         }

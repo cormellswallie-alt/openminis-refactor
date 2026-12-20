@@ -187,6 +187,16 @@ class AnthropicProvider(
             var initialInput: JSONObject? = null
             val events = StreamEvents(response.body!!.source())
             while (true) {
+                if (citations == null && events.drainDeltas(3) { kind, text, _ ->
+                        if (text.isNotEmpty()) when (kind) {
+                            1 -> send(LLMStreamChunk.Text(text))
+                            2 -> send(LLMStreamChunk.ThinkingDelta(text))
+                            3 -> currentToolId?.let { id ->
+                                toolInputBuffer.append(text)
+                                send(toolInputBuffer.snapshot(id))
+                            }
+                        }
+                    }) continue
                 val payload = events.next() ?: break
                 if (payload.isBlank()) continue
                 if (payload == "[DONE]") break

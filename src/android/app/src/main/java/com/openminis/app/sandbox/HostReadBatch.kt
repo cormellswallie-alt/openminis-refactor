@@ -17,6 +17,10 @@ internal class HostReadBatch private constructor(private val files: List<HostRea
         val relative = workspace.absolutePath.removePrefix(base)
         if (!relative.startsWith("minis-sessions/") || !relative.endsWith("/workspace") ||
             relative.count { it == '/' } != 2) return null
+        if (MinisCore.available && op == "cat") {
+            // The native reader validates each operand separately, then returns one complete string.
+            return MinisCore.concatenate(filesDir.absolutePath.toByteArray(), relative.toByteArray(), paths, interrupted)
+        }
         if (MinisCore.available) {
             val req = files.first()
             val data = MinisCore.read(filesDir.absolutePath.toByteArray(), relative.toByteArray(),
@@ -34,7 +38,7 @@ internal class HostReadBatch private constructor(private val files: List<HostRea
 
     private fun render(bytes: Array<ByteArray>, native: Boolean): String? {
         if (bytes.size != files.size) return null
-        val output = StringBuilder()
+        val output = if (op == "cat") StringBuilder(bytes.sumOf { it.size }) else StringBuilder()
         var total = 0
         for ((i, request) in files.withIndex()) {
             val data = bytes[i]
@@ -43,7 +47,7 @@ internal class HostReadBatch private constructor(private val files: List<HostRea
                 total += count
                 output.append(count.toString().padStart(9)).append(' ').append(request.path).append('\n')
             } else {
-                val text = request.render(data) ?: return null
+                val text = if (native && op != "cat") data.decodeToString() else request.render(data) ?: return null
                 if ('\u001b' in text) return null
                 if (op != "cat") {
                     if (i > 0) output.append('\n')

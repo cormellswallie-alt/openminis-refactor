@@ -157,6 +157,10 @@ class GeminiProvider(
             var sawDone = false
             val events = StreamEvents(response.body!!.source())
             while (true) {
+                if (citations == null && events.drainDeltas(4) { kind, text, _ ->
+                        if (!started) { send(LLMStreamChunk.Started); started = true }
+                        if (text.isNotEmpty()) send(if (kind == 2) LLMStreamChunk.ThinkingDelta(text) else LLMStreamChunk.Text(text))
+                    }) continue
                 val payload = events.next() ?: break
                 if (payload == "[DONE]") { sawDone = true; break }
                 if (payload.isBlank()) continue
