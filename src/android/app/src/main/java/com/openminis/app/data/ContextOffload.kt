@@ -3,6 +3,9 @@ package com.openminis.app.data
 import android.content.Context
 import com.openminis.app.logging.AppLogger
 import java.io.File
+import okio.buffer
+import okio.sink
+import com.openminis.app.provider.writeJsonRange
 
 /**
  * Per-session offload storage helpers — write large tool outputs to disk so
@@ -82,6 +85,16 @@ object ContextOffload {
      * on any I/O failure — caller should still update the in-history part
      * with a stub so the model isn't left holding the original bytes.
      */
+    internal fun writeOutput(file: File, content: String) {
+        if (content.length < 131072) return file.writeText(content, Charsets.UTF_8)
+        val tmp = File.createTempFile(".output-", ".tmp", file.parentFile)
+        try {
+            tmp.sink().buffer().use { it.writeJsonRange(content, 0, content.length) }
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally { tmp.delete() }
+    }
+
     fun offloadContent(
         context: Context,
         sessionId: String,
@@ -94,7 +107,7 @@ object ContextOffload {
         val fileName = "${sanitize(toolName)}_${shortToolId(toolId)}.$ext"
         val file = File(dir, fileName)
         return try {
-            file.writeText(content)
+            writeOutput(file, content)
             "$LINUX_OFFLOADS_DIR/tools/$fileName"
         } catch (e: Exception) {
             AppLogger.warning(TAG, "offloadContent failed: ${e.message}")

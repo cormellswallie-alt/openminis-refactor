@@ -20,7 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
-import com.openminis.app.provider.JsonRequestBody
+import com.openminis.app.provider.openai.GptMedia
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -61,11 +61,12 @@ class GeminiProvider(
         tools: List<AgentToolDefinition>,
         thinkingLevel: ThinkingLevel,
     ): LLMResponse = withContext(Dispatchers.IO) {
-        val body = buildRequestBody(messages, systemPrompt, maxTokens, temperature, imageParts, tools, thinkingLevel)
+        val media = GptMedia()
+        val body = buildRequestBody(messages, systemPrompt, maxTokens, temperature, imageParts, tools, thinkingLevel, media = media)
         val url = buildGenerateUrl(stream = false)
         val request = Request.Builder()
             .url(url)
-            .post(JsonRequestBody(body.toString(), includeCharset = true))
+            .post(media.requestBody(body.toString(), includeCharset = true))
             .applyGeminiAuth()
             // [T-android-default-ua] Brand the outbound UA so server logs
             // can trace the request back to the Minis build (or apply custom UA).
@@ -107,12 +108,12 @@ class GeminiProvider(
      * path only had the budget. An image that cannot be made sendable becomes
      * a text part.
      */
-    private fun inlinePart(data: ByteArray, declaredMime: String?): JSONObject {
+    private fun inlinePart(data: ByteArray, declaredMime: String?, media: GptMedia): JSONObject {
         val upload = ImageBudget.prepareForUpload(data, declaredMime)
             ?: return JSONObject().put("text", ImageBudget.UNSENDABLE_IMAGE_PLACEHOLDER)
         return JSONObject().put("inlineData", JSONObject().apply {
             put("mimeType", upload.mimeType)
-            put("data", upload.base64())
+            put("data", media.inline(upload.bytes))
         })
     }
 
@@ -125,14 +126,15 @@ class GeminiProvider(
         tools: List<AgentToolDefinition>,
         thinkingLevel: ThinkingLevel,
     ): Flow<LLMStreamChunk> = channelFlow {
-        val body = buildRequestBody(messages, systemPrompt, maxTokens, temperature, imageParts, tools, thinkingLevel)
+        val media = GptMedia()
+        val body = buildRequestBody(messages, systemPrompt, maxTokens, temperature, imageParts, tools, thinkingLevel, media = media)
         val search = nativeSearch?.takeIf { coroutineContext[com.openminis.app.provider.ChatSearchScope.Key] != null }
         search?.applyTo(body)
         val citations = search?.let { com.openminis.app.provider.WebCitations() }
         val url = buildGenerateUrl(stream = true)
         val request = Request.Builder()
             .url(url)
-            .post(JsonRequestBody(body.toString(), includeCharset = true))
+            .post(media.requestBody(body.toString(), includeCharset = true))
             .applyGeminiAuth()
             // [T-android-default-ua] same intent as the non-streaming
             // branch above — brand outbound requests with Minis/<version>.
@@ -230,6 +232,7 @@ class GeminiProvider(
         // [T-android-thinking-level-arch] Already clamped to the model ceiling by
         // LLMProvider.streamMessage/sendMessage before reaching here.
         thinkingLevel: ThinkingLevel = ThinkingLevel.OFF,
+        media: GptMedia,
     ): JSONObject {
         val body = JSONObject()
 
@@ -328,7 +331,7 @@ class GeminiProvider(
                                 parts.put(JSONObject().put("text", narratedToolResult(part.content, part.isError)))
                                 val trBytes = part.imageData
                                 if (trBytes != null && trBytes.isNotEmpty()) {
-                                    parts.put(inlinePart(trBytes, part.imageMimeType))
+                                    parts.put(inlinePart(trBytes, part.imageMimeType, media))
                                 }
                             } else {
                                 val responseObj = JSONObject()
@@ -346,12 +349,12 @@ class GeminiProvider(
                                 // so the bytes go straight after as inlineData.
                                 val trBytes = part.imageData
                                 if (trBytes != null && trBytes.isNotEmpty()) {
-                                    parts.put(inlinePart(trBytes, part.imageMimeType))
+                                    parts.put(inlinePart(trBytes, part.imageMimeType, media))
                                 }
                             }
                         }
                         is AgentContentPart.ImageData -> {
-                            parts.put(inlinePart(part.data, part.mimeType))
+                            parts.put(inlinePart(part.data, part.mimeType, media))
                         }
                     }
                 }
@@ -359,7 +362,7 @@ class GeminiProvider(
                 // Legacy: plain text with optional images
                 if (index == lastUserIndex && imageParts.isNotEmpty()) {
                     for (part in imageParts) {
-                        parts.put(inlinePart(part.data, part.mimeType))
+                        parts.put(inlinePart(part.data, part.mimeType, media))
                     }
                 }
                 val legacyText = msg.content.ifEmpty { " " }

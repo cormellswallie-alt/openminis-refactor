@@ -169,7 +169,7 @@ internal object OpenAIChatCompletionsProtocol {
                                             if (upload != null) JSONObject().apply {
                                                 put("type", "image_url")
                                                 put("image_url", JSONObject().apply {
-                                                    put("url", upload.dataUrl())
+                                                    put("url", media.dataUrl(upload))
                                                 })
                                             } else JSONObject().apply {
                                                 put("type", "text")
@@ -205,7 +205,7 @@ internal object OpenAIChatCompletionsProtocol {
                                                     if (upload != null) JSONObject().apply {
                                                         put("type", "image_url")
                                                         put("image_url", JSONObject().apply {
-                                                            put("url", upload.dataUrl())
+                                                            put("url", media.dataUrl(upload))
                                                         })
                                                     } else JSONObject().apply {
                                                         put("type", "text")
@@ -260,7 +260,7 @@ internal object OpenAIChatCompletionsProtocol {
                                 contentArray.put(
                                     if (upload != null) JSONObject().apply {
                                         put("type", "image_url")
-                                        put("image_url", JSONObject().put("url", upload.dataUrl()))
+                                        put("image_url", JSONObject().put("url", media.dataUrl(upload)))
                                     } else JSONObject().apply {
                                         put("type", "text")
                                         put("text", com.openminis.app.provider.ImageBudget.UNSENDABLE_IMAGE_PLACEHOLDER)

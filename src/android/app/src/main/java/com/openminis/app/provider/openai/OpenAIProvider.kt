@@ -538,7 +538,12 @@ class OpenAIProvider private constructor(
         tools: List<AgentToolDefinition>,
         thinkingLevel: ThinkingLevel,
     ): Flow<LLMStreamChunk> = channelFlow {
-        val media = coroutineContext[GptFileSession]?.prepare(this@OpenAIProvider, messages, this) ?: GptMedia.EMPTY
+        val prepared = coroutineContext[GptFileSession]?.prepare(this@OpenAIProvider, messages, this) ?: GptMedia.EMPTY
+        val media = if (prepared === GptMedia.EMPTY && perRequestHeaders == null && !isCodexImageModel &&
+            (imageParts.isNotEmpty() || messages.any { msg -> msg.imageParts.isNotEmpty() || msg.contentParts.any { part ->
+                part is com.openminis.app.data.model.AgentContentPart.ImageData ||
+                    (part is com.openminis.app.data.model.AgentContentPart.ToolResult && part.imageData != null)
+            } })) GptMedia() else prepared
         val search = nativeSearch?.takeIf { coroutineContext[com.openminis.app.provider.ChatSearchScope.Key] != null }
         val responses = coroutineContext[GptFileSession]?.responses?.let {
             if (usesChatCompletionsAPI || isCodexImageModel || search != null ||

@@ -8,11 +8,14 @@ import com.openminis.app.provider.JsonRequestBody
 import okhttp3.RequestBody
 import com.openminis.app.provider.writeJsonRange
 import okio.BufferedSink
-import okio.utf8Size
 import org.json.JSONArray
 import org.json.JSONObject
+import com.openminis.app.core.MinisCore
+import com.openminis.app.provider.jsonUtf8Size
 import java.io.File
-import java.io.FilterOutputStream
+import java.io.IOException
+import com.openminis.app.provider.ImageBudget
+import okhttp3.MediaType.Companion.toMediaType
 import java.util.Base64
 import java.util.UUID
 
@@ -99,42 +102,73 @@ internal class GptMedia {
 
     // Encode inline media directly into the HTTP body to keep long
     // recordings out of the transcript, JSONObject, debug logs and contiguous heap buffers.
-    fun requestBody(json: String): RequestBody {
-        if (payloads.isEmpty()) return JsonRequestBody(json)
-        val starts = IntArray(payloads.size)
-        var offset = 0
-        var size = 0L
-        for ((index, entry) in payloads.entries.withIndex()) {
-            val (marker, part) = entry
-            val start = json.indexOf(marker, offset)
-            if (start < 0 || !json.startsWith("\"", start + marker.length)) {
-                throw LLMError.ProviderError("Custom request body replaced media input")
+    private val images = linkedMapOf<String, ByteArray>()
+    fun inline(bytes: ByteArray): String {
+        if (this === EMPTY || bytes.size < 32768) return java.util.Base64.getEncoder().encodeToString(bytes)
+        val tag = "minis_${UUID.randomUUID()}"
+        images[tag] = bytes
+        return tag
+    }
+    fun dataUrl(image: ImageBudget.UploadImage) = "data:${image.mimeType};base64,${inline(image.bytes)}"
+
+    private class Segment(val start: Int, val end: Int, val file: File?, val data: ByteArray?, val count: Long)
+    fun requestBody(json: String, includeCharset: Boolean = false): RequestBody {
+        if (payloads.isEmpty() && images.isEmpty()) return JsonRequestBody(json, includeCharset)
+        val slots = ArrayList<Segment>()
+        fun add(tag: String, file: File?, bytes: ByteArray?, size: Long) {
+            var at = json.indexOf(tag)
+            if (at < 0 && file != null) throw LLMError.ProviderError("Custom request body replaced media input")
+            while (at >= 0) {
+                if (json.getOrNull(at + tag.length) != '"') throw LLMError.ProviderError("Invalid inline media")
+                slots.add(Segment(at, at + tag.length, file, bytes, size))
+                at = json.indexOf(tag, at + tag.length)
             }
-            starts[index] = start
-            size += json.utf8Size(offset, start) + 4 * ((part.bytes + 2) / 3)
-            offset = start + marker.length
         }
-        size += json.utf8Size(offset, json.length)
+        for ((tag, payload) in payloads) add(tag, payload.file, null, payload.bytes)
+        for ((tag, bytes) in images) add(tag, null, bytes, bytes.size.toLong())
+        slots.sortBy { it.start }
+        val length = json.jsonUtf8Size() + slots.sumOf { ((it.count + 2) / 3) * 4 - (it.end - it.start) }
         return object : RequestBody() {
-            override fun contentType() = JSON_MEDIA_TYPE
-            override fun contentLength() = size
+            override fun contentType() = if (includeCharset) "application/json; charset=utf-8".toMediaType() else JSON_MEDIA_TYPE
+            override fun contentLength() = length
             override fun writeTo(sink: BufferedSink) {
-                var from = 0
-                for ((index, entry) in payloads.entries.withIndex()) {
-                    val (marker, part) = entry
-                    sink.writeJsonRange(json, from, starts[index])
-                    from = starts[index] + marker.length
-                    val out = object : FilterOutputStream(sink.outputStream()) {
-                        override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
-                        override fun close() = Unit
-                    }
-                    Base64.getEncoder().wrap(out).use { encoded ->
-                        part.file.inputStream().use {
-                            if (it.copyTo(encoded, 64 * 1024) != part.bytes) throw java.io.IOException("Attachment size changed")
-                        }
-                    }
+                val raw = if (slots.any { it.file != null }) ByteArray(48 * 1024) else null
+                val encoded = ByteArray(64 * 1024)
+                fun encode(source: ByteArray, pos: Int, n: Int) {
+                    val size = if (MinisCore.available) MinisCore.base64(source, pos, n, encoded) else 0
+                    if (size == ((n+2)/3)*4) sink.write(encoded, 0, size)
+                    else sink.write(java.util.Base64.getEncoder().encode(source.copyOfRange(pos, pos+n)))
                 }
-                sink.writeJsonRange(json, from, json.length)
+                var last = 0
+                for (slot in slots) {
+                    if (last < slot.start) sink.writeJsonRange(json, last, slot.start)
+                    val data = slot.data
+                    if (data != null) {
+                        var p = 0
+                        while (p < data.size) {
+                            val n = minOf(49152, data.size-p)
+                            encode(data, p, n)
+                            p += n
+                        }
+                    } else slot.file!!.inputStream().use { input ->
+                        val buffer = raw!!
+                        var left = slot.count
+                        while (left > 0) {
+                            val size = minOf(buffer.size.toLong(), left).toInt()
+                            var pos = 0
+                            while (pos < size) {
+                                val n = input.read(buffer, pos, size - pos)
+                                if (n <= 0) throw IOException("Media shortened while sending")
+                                pos += n
+                            }
+                            encode(buffer, 0, size)
+                            left -= size
+                        }
+                        if (input.read() != -1) throw IOException("Media grew while sending")
+                    }
+                    last = slot.end
+                }
+                if (last < json.length) sink.writeJsonRange(json, last, json.length)
             }
         }
     }

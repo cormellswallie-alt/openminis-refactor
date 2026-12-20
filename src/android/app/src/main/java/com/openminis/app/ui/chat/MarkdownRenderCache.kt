@@ -72,6 +72,12 @@ internal object MarkdownParseCaches {
     //     33 KB tail of the distribution.
     private const val CHAR_BUDGET_PER_CACHE = 2_000_000
 
+    fun trim() {
+        synchronized(blocksLru) { blocksLru.clear() }
+        synchronized(inlineLru) { inlineLru.clear() }
+        synchronized(mathLru) { mathLru.clear() }
+    }
+
     /**
      * Access-order LinkedHashMap with eviction driven by a running
      * character total rather than entry count. [sizer] returns the number
@@ -102,11 +108,6 @@ internal object MarkdownParseCaches {
             // when the same key is re-put with a different value.
             if (prior != null) totalChars -= sizer(key, prior).coerceAtLeast(0)
             totalChars += sizer(key, value).coerceAtLeast(0)
-            // Trim eldest entries until under budget. Always keep at
-            // least one entry alive so a single message larger than
-            // budget still gets cached (its first parse is the
-            // expensive one; we eat the over-budget transient until
-            // any other put displaces it).
             while (totalChars > budget && size > 1) {
                 val eldest = entries.iterator().next()
                 totalChars -= sizer(eldest.key, eldest.value).coerceAtLeast(0)

@@ -262,7 +262,7 @@ internal suspend fun OpenAIProvider.editImageImpl(
             val b64 = item.safeOptString("b64_json", "")
             if (b64.isNotEmpty()) {
                 val bytes = try {
-                    Base64.decode(b64, Base64.DEFAULT)
+                    decodeBase64Image(b64)
                 } catch (e: IllegalArgumentException) {
                     com.openminis.app.logging.AppLogger.warning(
                         "OpenAIProvider",
@@ -448,7 +448,7 @@ internal suspend fun OpenAIProvider.editImageImpl(
         val b64 = b64Result
         if (b64 != null) {
             val bytes = try {
-                Base64.decode(b64, Base64.DEFAULT)
+                decodeBase64Image(b64)
             } catch (e: Exception) {
                 throw LLMError.ProviderError("Failed to decode generated image: ${e.message}")
             }
@@ -505,3 +505,9 @@ private fun Request.Builder.applyOpenAIImageAuth(token: String, azure: Boolean):
         azure -> header("api-key", token)
         else -> header("Authorization", "Bearer $token")
     }
+
+private fun decodeBase64Image(value: String): ByteArray {
+    val core = com.openminis.app.core.MinisCore
+    if (value.length >= 32768 && core.available) core.unbase64(value)?.let { return it }
+    return Base64.decode(value, Base64.DEFAULT)
+}

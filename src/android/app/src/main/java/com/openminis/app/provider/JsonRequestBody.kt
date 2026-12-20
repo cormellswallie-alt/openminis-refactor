@@ -1,5 +1,6 @@
 package com.openminis.app.provider
 
+import com.openminis.app.core.MinisCore
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
@@ -43,7 +44,11 @@ internal class JsonRequestBody(json: String, includeCharset: Boolean = false) : 
 // Large code blocks and base64 often have long ASCII runs. Test eight
 // UTF-16 units at a time. The first mixed block and the entire remainder
 // go to Okio so a surrogate pair never straddles the two counters.
-private fun String.jsonUtf8Size(): Long {
+internal fun String.jsonUtf8Size(): Long {
+    if (length >= 131072 && MinisCore.available) {
+        val size = MinisCore.wireSize(this, 0, length)
+        if (size >= length) return size
+    }
     var i = 0
     while (i <= length - 8) {
         val mask = this[i].code or this[i + 1].code or this[i + 2].code or this[i + 3].code or
@@ -59,6 +64,18 @@ private fun String.jsonUtf8Size(): Long {
 internal fun BufferedSink.writeJsonRange(json: String, start: Int, end: Int) {
     if (end - start <= WRITE_SIZE) {
         writeUtf8(json, start, end)
+        return
+    }
+    if (end - start >= 131072 && MinisCore.available) {
+        val buffer = ByteArray(12288 * 3)
+        var pos = start
+        while (pos < end) {
+            var last = pos + minOf(end - pos, 12288)
+            if (last < end && json[last - 1].isHighSurrogate() && json[last].isLowSurrogate()) last--
+            val n = MinisCore.utf8(json, pos, last - pos, buffer)
+            if (n > 0) write(buffer, 0, n) else writeUtf8(json, pos, last)
+            pos = last
+        }
         return
     }
     val encoder = Charsets.UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPLACE)

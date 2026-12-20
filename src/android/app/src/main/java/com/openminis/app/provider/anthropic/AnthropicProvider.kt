@@ -20,7 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
-import com.openminis.app.provider.JsonRequestBody
+import com.openminis.app.provider.openai.GptMedia
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -83,8 +83,9 @@ class AnthropicProvider(
         tools: List<AgentToolDefinition>,
         thinkingLevel: ThinkingLevel,
     ): LLMResponse = withContext(Dispatchers.IO) {
-        val body = buildRequestBody(messages, systemPrompt, maxTokens, stream = false, temperature = temperature, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel)
-        val request = buildRequest(body.toString(), body)
+        val media = GptMedia()
+        val body = buildRequestBody(messages, systemPrompt, maxTokens, stream = false, temperature = temperature, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel, media = media)
+        val request = buildRequest(body.toString(), body, media)
         val response = client.newCall(request).execute()
         val responseBody = response.body?.string() ?: ""
 
@@ -117,7 +118,8 @@ class AnthropicProvider(
         tools: List<AgentToolDefinition>,
         thinkingLevel: ThinkingLevel,
     ): Flow<LLMStreamChunk> = channelFlow {
-        val body = buildRequestBody(messages, systemPrompt, maxTokens, stream = true, temperature = temperature, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel)
+        val media = GptMedia()
+        val body = buildRequestBody(messages, systemPrompt, maxTokens, stream = true, temperature = temperature, imageParts = imageParts, tools = tools, thinkingLevel = thinkingLevel, media = media)
         val search = nativeSearch?.takeIf { coroutineContext[com.openminis.app.provider.ChatSearchScope.Key] != null }
         search?.applyTo(body)
         val citations = search?.let { com.openminis.app.provider.WebCitations() }
@@ -126,7 +128,7 @@ class AnthropicProvider(
         // here, once inside buildRequest); each emitted string was tens of
         // MB on long agent loops and stacked under GC pressure.
         val bodyStr = body.toString()
-        val request = buildRequest(bodyStr, body)
+        val request = buildRequest(bodyStr, body, media)
 
         val startTime = System.currentTimeMillis()
 
@@ -395,6 +397,7 @@ class AnthropicProvider(
         // [T-android-thinking-level-arch] Already clamped to the model ceiling by
         // LLMProvider.streamMessage/sendMessage before reaching here.
         thinkingLevel: ThinkingLevel = ThinkingLevel.OFF,
+        media: GptMedia,
     ): JSONObject {
         val body = JSONObject()
         body.put("model", model.id)
@@ -502,7 +505,7 @@ class AnthropicProvider(
         }
 
         // Build and merge messages
-        val rawMessages = buildMessages(messages, imageParts)
+        val rawMessages = buildMessages(messages, imageParts, media)
         val merged = mergeConsecutiveSameRole(rawMessages)
 
         // Inject cache_control on last 2 user messages
@@ -605,6 +608,7 @@ class AnthropicProvider(
     private fun buildMessages(
         rawMessages: List<LLMMessage>,
         imageParts: List<LLMMessage.ImagePart>,
+        media: GptMedia,
     ): JSONArray {
         // Sanitize orphan tool_results before serialization. Operates on a
         // copy — caller's stored history is untouched.
@@ -666,7 +670,7 @@ class AnthropicProvider(
                                 // never went through the composer's budget pass.
                                 // Re-encode in-place if a single part already blows
                                 // the per-image cap so we don't 413 on replay.
-                                resultContent.put(imageBlock(part.imageData, part.imageMimeType))
+                                resultContent.put(imageBlock(part.imageData, part.imageMimeType, media))
                             }
                             contentArray.put(JSONObject().apply {
                                 put("type", "tool_result")
@@ -680,7 +684,7 @@ class AnthropicProvider(
                             // image bytes that bypassed the composer budget
                             // (restored sessions, retry-after-edit, agent-emitted
                             // ImageData). Composer already capped fresh sends.
-                            contentArray.put(imageBlock(part.data, part.mimeType))
+                            contentArray.put(imageBlock(part.data, part.mimeType, media))
                         }
                     }
                 }
@@ -696,7 +700,7 @@ class AnthropicProvider(
                         // pre-T132). Composer already runs ImageBudget but this
                         // arm is also reached on session restore where
                         // contentParts may not be populated.
-                        contentArray.put(imageBlock(part.data, part.mimeType))
+                        contentArray.put(imageBlock(part.data, part.mimeType, media))
                     }
                     contentArray.put(JSONObject().apply {
                         put("type", "text")
@@ -744,7 +748,7 @@ class AnthropicProvider(
      * an image that cannot be made sendable becomes a text block instead of a
      * request the API rejects on every retry.
      */
-    private fun imageBlock(data: ByteArray, declaredMime: String?): JSONObject {
+    private fun imageBlock(data: ByteArray, declaredMime: String?, media: GptMedia): JSONObject {
         val upload = ImageBudget.prepareForUpload(data, declaredMime)
             ?: return JSONObject().apply {
                 put("type", "text")
@@ -755,7 +759,7 @@ class AnthropicProvider(
             put("source", JSONObject().apply {
                 put("type", "base64")
                 put("media_type", upload.mimeType)
-                put("data", upload.base64())
+                put("data", media.inline(upload.bytes))
             })
         }
     }
@@ -1011,7 +1015,7 @@ class AnthropicProvider(
      * inspects fields like `thinking`. See OpenAIProvider.buildRequest
      * for the same pattern.
      */
-    private fun buildRequest(bodyStr: String, body: JSONObject): Request {
+    private fun buildRequest(bodyStr: String, body: JSONObject, media: GptMedia): Request {
         // T192: `basePath` may already end in `/v1` because
         // `ProviderInstance.effectiveBaseURL` appends `/v1` when
         // `appendV1Suffix=true` and the user-entered base doesn't end in `/v1`.
@@ -1024,7 +1028,7 @@ class AnthropicProvider(
         }
         val builder = Request.Builder()
             .url("$cleanBase/v1/messages")
-            .post(JsonRequestBody(bodyStr, includeCharset = true))
+            .post(media.requestBody(bodyStr, includeCharset = true))
             .header("anthropic-version", "2023-06-01")
             .header("content-type", "application/json")
 

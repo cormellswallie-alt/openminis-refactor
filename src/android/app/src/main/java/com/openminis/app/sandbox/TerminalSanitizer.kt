@@ -265,10 +265,19 @@ internal class BoundedHeadTailBuffer(
         { dst, at, from, size -> chunk.toCharArray(dst, at, from, from + size) },
     )
 
-    fun append(chunk: CharArray, length: Int) = appendRange(length,
-        { from, size -> head.append(chunk, from, size) },
-        { dst, at, from, size -> chunk.copyInto(dst, at, from, from + size) },
+    fun append(chunk: CharArray, length: Int) = appendPart(chunk, 0, length)
+    fun appendPart(chunk: CharArray, start: Int, length: Int) = appendRange(length,
+        { from, size -> head.append(chunk, start + from, size) },
+        { dst, at, from, size -> chunk.copyInto(dst, at, start + from, start + from + size) },
     )
+
+    fun reset() {
+        totalChars = 0
+        writePos = 0
+        tail = null
+        head.setLength(0)
+        if (head.capacity() > 16384) head.trimToSize()
+    }
 
     fun append(ch: Char) = appendRange(1, { _, _ -> head.append(ch) }, { dst, at, _, _ -> dst[at] = ch })
 

@@ -185,23 +185,7 @@ internal class FreshProcessShell(
         }
 
         val exitCode = try {
-            // [T-android-fresh-utf8-stream] Decode through a STATEFUL reader,
-            // not per read(): an 8 KB read ends at an arbitrary byte offset, so
-            // decoding each chunk on its own split any multibyte character on
-            // the boundary into U+FFFD (a long CJK / emoji output came back
-            // with replacement characters sprinkled through it). The reader's
-            // decoder carries the incomplete tail into the next read. Closing
-            // process.inputStream (watchdog / Stop) still unblocks it, since
-            // the reader's read blocks in that same stream.
-            val buf = CharArray(8192)
-            val stream = java.io.InputStreamReader(process.inputStream, StandardCharsets.UTF_8)
-            while (true) {
-                val n = stream.read(buf)
-                if (n < 0) break
-                lastReadAt.set(System.currentTimeMillis())
-                output.append(buf, n)
-                lineCallback?.let { feedLinesInto(lineBuffer, buf, n, it) }
-            }
+            ProcessOutputPipe.drain(process.inputStream, output, { lastReadAt.set(System.currentTimeMillis()) }, lineCallback)
             readEof.set(true)
             resolveExitCode(process, statusFile, closedOnStatus.get())
         } catch (e: Exception) {

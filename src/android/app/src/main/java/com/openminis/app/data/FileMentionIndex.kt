@@ -254,6 +254,7 @@ class FileMentionIndex(
         val sorted = deduped.sortedWith(defaultOrdering)
         withContext(Dispatchers.Main) {
             if (currentScanToken != token) return@withContext
+            prepared = null
             _entries.value = sorted
         }
     }
@@ -273,12 +274,66 @@ class FileMentionIndex(
      * the maximum sum of all secondary signals (600 + 50 + 80 = 730), so a
      * stronger name match always wins regardless of scope.
      */
+    private class Prepared(val entries: List<Entry>, val packed: ByteArray, val boosts: IntArray, val generation: Long)
+    @Volatile private var prepared: Prepared? = null
+    private fun accelerated(all: List<Entry>, q: String, limit: Int, now: Long): List<Entry>? {
+        val core = com.openminis.app.core.MinisCore
+        if (!core.available || all.size !in 48..GLOBAL_SCAN_BUDGET || limit !in 1..512 || '\u0000' in q ||
+            q.toByteArray().decodeToString() != q) return null
+        val current = trimEpoch
+        val index = prepared?.takeIf { it.entries === all && it.generation == current } ?: run {
+            if (all.sumOf { it.linuxPath.length.toLong() } > 640000) return null
+            val boosts = IntArray(all.size)
+            val names = StringBuilder()
+            for ((i,e) in all.withIndex()) {
+                if ('\u0000' in e.linuxPath || '\uFFFD' in e.linuxPath) return null
+                if (i > 0) names.append('\u0000')
+                names.append(e.linuxPath.lowercase())
+                boosts[i] = e.scope.rankBoost + if (isTopLevelScopeRoot(e)) 50 else 0
+            }
+            val bytes = names.toString().toByteArray()
+            if (bytes.size > 2_097_152) return null
+            Prepared(all, bytes, boosts, current).also {
+                if (all === _entries.value && current == trimEpoch) {
+                    synchronized(instances) {
+                        if (current == trimEpoch && all === _entries.value) {
+                            prepared = it
+                            instances[this] = Unit
+                        }
+                    }
+                }
+            }
+        }
+        val scores = core.nameTiers(index.packed, q.toByteArray())?.takeIf { it.size == all.size } ?: return null
+        val order = Comparator<Int> { i, j ->
+            val a = all[i]
+            val b = all[j]
+            var c = scores[j].compareTo(scores[i])
+            if (c == 0) c = a.scope.order.compareTo(b.scope.order)
+            if (c == 0) c = b.modifiedAt.compareTo(a.modifiedAt)
+            if (c == 0) c = a.linuxPath.length.compareTo(b.linuxPath.length)
+            if (c == 0) i.compareTo(j) else c
+        }
+        val top = java.util.PriorityQueue(limit, order.reversed())
+        for (i in scores.indices) {
+            if (scores[i] == 0) continue
+            val age = (now - all[i].modifiedAt).coerceAtLeast(0L)
+            scores[i] += index.boosts[i] + (80.0 * (1.0 - (age / 4838400000.0).coerceIn(0.0, 1.0))).toInt()
+            if (top.size < limit) top.add(i) else if (order.compare(i, top.peek()) < 0) {
+                top.poll()
+                top.add(i)
+            }
+        }
+        return top.sortedWith(order).map { all[it] }
+    }
+
     fun matches(query: String, limit: Int = DEFAULT_MATCH_LIMIT): List<Entry> {
         val all = _entries.value
         if (query.isBlank()) return all.take(limit)
         val q = query.lowercase()
 
         val now = System.currentTimeMillis()
+        accelerated(all, q, limit, now)?.let { return it }
         val recencyDayCapMs: Long = 56L * 24 * 60 * 60 * 1000 // 8 weeks → 0..80
 
         val scored = mutableListOf<Pair<Int, Entry>>()
@@ -389,6 +444,13 @@ class FileMentionIndex(
         .thenByDescending { it.modifiedAt }
 
     companion object {
+        @Volatile private var trimEpoch = 0L
+        private val instances = java.util.WeakHashMap<FileMentionIndex, Unit>()
+        internal fun trim() = synchronized(instances) {
+            trimEpoch++
+            for (index in instances.keys) index.prepared = null
+            instances.clear()
+        }
         const val DEFAULT_CACHE_TTL_MS = 10L * 60 * 1000
         const val DEFAULT_MATCH_LIMIT = 100
         const val GLOBAL_SCAN_BUDGET = 5000

@@ -1120,7 +1120,12 @@ internal fun ChatViewModel.offloadWarmUpScanPlan(): Pair<List<Int>, Set<String>>
                         context, sid, content,
                         toolId = part.id, toolName = part.name,
                     )
-                    val newInput = org.json.JSONObject(part.input.toString())
+                    val newInput = org.json.JSONObject()
+                    val keys = part.input.keys()
+                    while (keys.hasNext()) {
+                        val name = keys.next()
+                        if (name != "content") newInput.put(name, part.input.get(name))
+                    }
                     // [T-offload-stub-system-reminder GH#374] A pruned ARGUMENT
                     // gets the <system-reminder> notice, not the content-shaped
                     // legacy text: this value goes back to the model as its own

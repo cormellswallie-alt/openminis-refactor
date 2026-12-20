@@ -24,6 +24,7 @@ class AdvancedMemoryEngine(
     private val memoryDir: File,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
+    private val postingsOwner = Any()
     companion object {
         const val GRAPH_FILE = "memory_graph.json"
         const val INDEX_FILE = "MEMORY.md"
@@ -410,8 +411,8 @@ class AdvancedMemoryEngine(
 
         val native = if (docs.size in 8..2048 && queryTerms.size <= 256 && com.openminis.app.core.MinisCore.available &&
             docs.sumOf { it.terms.length.toLong() } <= 4_000_000L) {
-            com.openminis.app.core.MinisCore.scores(queryTerms.map { it.toByteArray() }.toTypedArray(),
-                Array(docs.size) { docs[it].terms.toByteArray() })?.takeIf { it.size == docs.size }
+            MemoryPostings.rank(postingsOwner, Array(docs.size) { docs[it].terms },
+                queryTerms.map { it.toByteArray() }.toTypedArray())?.takeIf { it.size == docs.size }
         } else null
         val local = if (native == null) docs.map { frequencies(it.terms) } else emptyList()
         val docCount = docs.size

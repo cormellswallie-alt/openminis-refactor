@@ -705,6 +705,19 @@ class MinisApp : Application(), ImageLoaderFactory {
      * healthy devices, and re-rendering formulas on every mild dip would trade a
      * real user-visible cost for little memory.
      */
+    override fun onLowMemory() {
+        super.onLowMemory()
+        releaseComputations()
+    }
+
+    private fun releaseComputations() {
+        com.openminis.app.ui.chat.MarkdownParseCaches.trim()
+        com.openminis.app.data.FileMentionIndex.trim()
+        com.openminis.app.data.memory.MemoryPostings.clear()
+        com.openminis.app.tools.WorkspaceIndex.clear()
+        com.openminis.app.data.ModelTokenMeter.trim()
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
 
@@ -717,9 +730,8 @@ class MinisApp : Application(), ImageLoaderFactory {
             -> true
             else -> false
         }
+        if (dropFormulaCaches) releaseComputations()
         if (!dropFormulaCaches) return
-        com.openminis.app.tools.WorkspaceIndex.clear()
-        com.openminis.app.data.ModelTokenMeter.trim()
 
         Log.i("MinisApp", "onTrimMemory(level=$level): releasing formula bitmap caches")
         runCatching { com.openminis.app.ui.chat.KatexWebViewPool.evictAll() }

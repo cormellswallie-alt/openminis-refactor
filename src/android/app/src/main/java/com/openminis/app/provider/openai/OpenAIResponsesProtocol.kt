@@ -26,11 +26,12 @@ internal object OpenAIResponsesProtocol {
         mimeType: String,
         supportsImages: Boolean,
         noVisionPlaceholder: String?,
+        media: GptMedia = GptMedia.EMPTY,
     ): JSONObject = if (supportsImages) {
         val upload = com.openminis.app.provider.ImageBudget.prepareForUpload(data, mimeType)
         if (upload != null) JSONObject().apply {
             put("type", "input_image")
-            put("image_url", upload.dataUrl())
+            put("image_url", media.dataUrl(upload))
         } else JSONObject().apply {
             put("type", "input_text")
             put("text", com.openminis.app.provider.ImageBudget.UNSENDABLE_IMAGE_PLACEHOLDER)
@@ -184,7 +185,7 @@ internal object OpenAIResponsesProtocol {
                                                 trBytes,
                                                 tr.imageMimeType ?: "image/jpeg",
                                                 supportsImages,
-                                                null,
+                                                null, media,
                                             ),
                                         )
                                     })
@@ -215,7 +216,7 @@ internal object OpenAIResponsesProtocol {
                                             contentArray.put(
                                                 if (upload != null) JSONObject().apply {
                                                     put("type", "input_image")
-                                                    put("image_url", upload.dataUrl())
+                                                    put("image_url", media.dataUrl(upload))
                                                 } else JSONObject().apply {
                                                     put("type", "input_text")
                                                     put("text", com.openminis.app.provider.ImageBudget.UNSENDABLE_IMAGE_PLACEHOLDER)
@@ -242,7 +243,7 @@ internal object OpenAIResponsesProtocol {
                             if (attachTopLevelImages) {
                                 for (p in imageParts) {
                                     contentArray.put(
-                                        responsesImageBlock(p.data, p.mimeType, supportsImages, p.noVisionPlaceholder),
+                                        responsesImageBlock(p.data, p.mimeType, supportsImages, p.noVisionPlaceholder, media),
                                     )
                                 }
                             }
@@ -261,7 +262,7 @@ internal object OpenAIResponsesProtocol {
                             }
                             for (p in imageParts) {
                                 contentArray.put(
-                                    responsesImageBlock(p.data, p.mimeType, supportsImages, p.noVisionPlaceholder),
+                                    responsesImageBlock(p.data, p.mimeType, supportsImages, p.noVisionPlaceholder, media),
                                 )
                             }
                             input.put(JSONObject().apply {
@@ -295,7 +296,7 @@ internal object OpenAIResponsesProtocol {
                 if (attachTopLevelImages) {
                     for (p in imageParts) {
                         contentArray.put(
-                            responsesImageBlock(p.data, p.mimeType, supportsImages, p.noVisionPlaceholder),
+                            responsesImageBlock(p.data, p.mimeType, supportsImages, p.noVisionPlaceholder, media),
                         )
                     }
                 }
@@ -313,7 +314,7 @@ internal object OpenAIResponsesProtocol {
                 }
                 for (p in imageParts) {
                     contentArray.put(
-                        responsesImageBlock(p.data, p.mimeType, supportsImages, p.noVisionPlaceholder),
+                        responsesImageBlock(p.data, p.mimeType, supportsImages, p.noVisionPlaceholder, media),
                     )
                 }
                 input.put(JSONObject().apply {

@@ -2,14 +2,20 @@ package com.openminis.app.core
 
 import androidx.annotation.Keep
 
-/** ABI 12. Nullable results mean the input is outside the native operation's domain. */
+/** ABI 13. Nullable results mean the input is outside the native operation's domain. */
 @Keep
 internal object MinisCore {
     val available: Boolean = try {
         System.loadLibrary("minis_core")
-        abi() == 12
+        abi() == 13
     } catch (_: UnsatisfiedLinkError) { false }
 
+    external fun lineEnds(chars: CharArray, n: Int, dest: IntArray): Int
+    external fun plainCode(text: String, offset: Int, length: Int): Int
+    external fun wireSize(text: String, offset: Int, length: Int): Long
+    external fun utf8(text: String, offset: Int, length: Int, dest: ByteArray): Int
+    external fun base64(input: ByteArray, offset: Int, length: Int, dest: ByteArray): Int
+    external fun unbase64(input: String): ByteArray?
     external fun deltas(bytes: ByteArray, mode: Int): ByteArray?
     external fun grams(bytes: ByteArray, query: Boolean): ByteArray?
     external fun entries(dir: ByteArray, names: ByteArray): LongArray?
@@ -32,6 +38,10 @@ internal object MinisCore {
         root: ByteArray, workspace: ByteArray?, paths: Array<ByteArray>, op: Int, lines: Int,
         interrupted: java.util.function.BooleanSupplier?,
     ): Array<ByteArray>?
+    external fun postings(version: Long, total: Int, rows: IntArray, changes: Array<ByteArray>, query: Array<ByteArray>): DoubleArray?
+    external fun clearIndex()
+    external fun nameTiers(paths: ByteArray, query: ByteArray): IntArray?
+    external fun packedCounts(data: CharArray, ends: IntArray, count: Int, encoding: Int): IntArray?
     external fun scores(terms: Array<ByteArray>, docs: Array<ByteArray>): DoubleArray?
     external fun sealedEnd(text: CharArray, from: Int): Int
     external fun colors(text: CharArray, language: ByteArray): IntArray?

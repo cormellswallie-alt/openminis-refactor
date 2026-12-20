@@ -397,6 +397,9 @@ internal class IncrementalParseState {
     // lookahead. No substring copy. A suffix hash misses edits earlier in the
     // prefix, and validating only prefixLength can miss a changed list breaker.
     var sealedInput: String = ""
+    // Reuse the exact text reference, without maintaining a second copy of the code body.
+    var openFence: String? = null
+    var codeStart = 0
 }
 
 /**
@@ -563,6 +566,21 @@ internal suspend fun parseMarkdownIncremental(
     // Split the unparsed remainder at its newest sealed boundary, so the part
     // that can never change again is parsed exactly once, here, and then
     // frozen into the prefix for every later tick.
+    val core = com.openminis.app.core.MinisCore
+    if (content.length - head >= 2048 && content.startsWith("```", head) && core.available) {
+        val old = state.openFence
+        val resume = old != null && content.startsWith(old) && old.startsWith("```", head) &&
+            old.indexOf('\n', head) + 1 == state.codeStart
+        val start = if (resume) state.codeStart else content.indexOf('\n', head) + 1
+        val check = if (resume) old!!.length else head + 3
+        if (start in (head+4)..(head+512) && core.plainCode(content, check, content.length-check) == 1) {
+            state.openFence = content.takeIf { it.length <= 1_048_576 }
+            state.codeStart = start
+            return@withPermit state.prefixBlocks + MdBlock.CodeBlock(content.substring(head),
+                content.substring(head + 3, start-1).trim(), content.substring(start))
+        }
+    }
+    state.openFence = null
     val sealedEnd = stableParsePrefixEnd(content, head)
     val sealedTail = if (sealedEnd > head) {
         parseMarkdownBlocks(content.substring(head, sealedEnd))
@@ -570,7 +588,12 @@ internal suspend fun parseMarkdownIncremental(
         emptyList()
     }
     val liveTail = if (sealedEnd < content.length) {
-        parseMarkdownBlocks(content.substring(sealedEnd))
+        val text = content.substring(sealedEnd)
+        // A single paragraph with no line, media or math delimiters needs no block scanner.
+        if (text.length >= 512 && text[0].isLetter() && text.indexOf('\n') < 0 && text.indexOf('\r') < 0 &&
+            text.indexOf('!') < 0 && text.indexOf('$') < 0 && text.indexOf('\\') < 0) {
+            listOf(MdBlock.Paragraph(text))
+        } else parseMarkdownBlocks(text)
     } else {
         emptyList()
     }
