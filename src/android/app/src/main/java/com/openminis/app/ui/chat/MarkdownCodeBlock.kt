@@ -105,6 +105,18 @@ internal fun RenderMarkdownCodeBlock(block: MdBlock.CodeBlock, colors: MdColors)
                 )
             }
         }
+        // Always publish the current source immediately. A stale annotation must
+        // never replace text from a newer stream frame or a different language.
+        val plain = remember(block.code) { androidx.compose.ui.text.AnnotatedString(block.code) }
+        val highlighted = androidx.compose.runtime.key(block.code, block.language) {
+            androidx.compose.runtime.produceState(plain) {
+                if (block.language.isBlank() || block.code.length > 524288) return@produceState
+                if (block.code.length > 4096) delay(90)
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    com.openminis.app.ui.markdown.SyntaxHighlighter.highlight(block.code, block.language)
+                }
+            }
+        }
         val vScroll = rememberScrollState()
         val hScroll = rememberScrollState()
         Box(
@@ -119,7 +131,7 @@ internal fun RenderMarkdownCodeBlock(block: MdBlock.CodeBlock, colors: MdColors)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 Text(
-                    text = block.code,
+                    text = highlighted.value,
                     fontSize = BaseFontSize * 0.85f,
                     fontFamily = FontFamily.Monospace,
                     color = colors.codeText,

@@ -78,48 +78,67 @@ internal fun scanSessionDisk(
     if (!includeOrphans && ids.isEmpty()) return result
     val cutoff = nowMs - SessionStorage.ORPHAN_GRACE_MS
 
-    // walkFileTree opens a directory before preVisitDirectory. Filter names one level
-    // earlier so a detail visit opens only the requested sessions, even with thousands of rows.
-    fun visit(parent: Path, dateLevels: Int, sizes: MutableMap<String, Long>, mediaKeys: HashSet<Any>?) {
+    // Discover just the requested roots. Batch each ownership group once so that
+    // shared hard links across all media dates have one consistent first owner.
+    val work = mutableListOf<Path>()
+    val media = mutableListOf<Path>()
+    val orphans = mutableListOf<Path>()
+    fun visit(parent: Path, levels: Int, paths: MutableList<Path>) {
         checkActive()
         if (!Files.isDirectory(parent, NOFOLLOW_LINKS)) return
         try {
             Files.newDirectoryStream(parent).use { entries ->
                 for (path in entries) {
                     checkActive()
-                    if (dateLevels > 0) {
-                        visit(path, dateLevels - 1, sizes, mediaKeys)
-                        continue
-                    }
-                    val id = path.fileName.toString()
-                    if (id in ids) {
-                        // Deduplicate within each workspace and across all dates for media.
-                        val bytes = scanTreeSize(path, mediaKeys ?: HashSet(), checkActive)
-                        if (bytes > 0L) sizes[id] = (sizes[id] ?: 0L) + bytes
+                    if (levels > 0) {
+                        visit(path, levels - 1, paths)
+                    } else if (path.fileName.toString() in ids) {
+                        paths.add(path)
                     } else if (includeOrphans) {
                         val attrs = try {
                             Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-                        } catch (_: NoSuchFileException) {
-                            continue
-                        }
-                        if (attrs.isDirectory && attrs.lastModifiedTime().toMillis() < cutoff) {
-                            result.orphanCount++
-                            result.orphanBytes += scanTreeSize(path, HashSet(), checkActive)
-                        }
+                        } catch (_: NoSuchFileException) { continue }
+                        if (attrs.isDirectory && attrs.lastModifiedTime().toMillis() < cutoff) orphans.add(path)
                     }
                 }
             }
-        } catch (_: NoSuchFileException) {
-            // The directory disappeared between the attribute read and listing.
+        } catch (_: NoSuchFileException) { /* Concurrent removal. */ }
+    }
+    visit(storage.sessionsRoot.toPath(), 0, work)
+    visit(storage.mediaRoot.toPath(), 3, media)
+    fun count(roots: List<Path>, sizes: MutableMap<String, Long>?, shared: Boolean) {
+        if (roots.isEmpty()) return
+        val native = treeSizes(roots, shared, checkActive)
+        val keys = if (shared) HashSet<Any>() else null
+        roots.forEachIndexed { i, path ->
+            checkActive()
+            val n = native?.get(i) ?: scanTreeSize(path, keys ?: HashSet(), checkActive)
+            val id = path.fileName.toString()
+            if (sizes == null) {
+                result.orphanCount++
+                result.orphanBytes += n
+            } else if (n > 0L) sizes[id] = (sizes[id] ?: 0L) + n
         }
     }
-    visit(storage.sessionsRoot.toPath(), 0, result.workspaces, null)
-    visit(storage.mediaRoot.toPath(), 3, result.media, HashSet())
+    count(work, result.workspaces, false)
+    count(media, result.media, true)
+    count(orphans, null, false)
     return result
 }
 
+private fun treeSizes(roots: List<Path>, shared: Boolean, check: () -> Unit): LongArray? {
+    if (!com.openminis.app.core.MinisCore.available || roots.size > 65536) return null
+    val names = Array(roots.size) { i ->
+        check()
+        val path = roots[i].toAbsolutePath()
+        if (path.toString().contains('\uFFFD')) return null
+        path.toString().toByteArray()
+    }
+    return com.openminis.app.core.MinisCore.treeBytes(names, shared, Runnable { check() })?.takeIf { it.size == roots.size }
+}
+
 internal fun scanShellSize(root: File, checkActive: () -> Unit = {}): Long =
-    scanTreeSize(root.toPath(), HashSet(), checkActive)
+    treeSizes(listOf(root.toPath()), false, checkActive)?.first() ?: scanTreeSize(root.toPath(), HashSet(), checkActive)
 
 /** Files.walkFileTree does not follow links by default. Check cancellation even in a single huge directory. */
 private fun scanTreeSize(start: Path, keys: HashSet<Any>, checkActive: () -> Unit): Long {

@@ -420,6 +420,17 @@ internal fun debugParseIncrementalRaws(chunks: List<String>): List<String> =
 
 internal fun stableParsePrefixEnd(content: String, searchFrom: Int): Int {
     var idx = content.lastIndexOf("\n\n")
+    if (idx < searchFrom) return searchFrom
+    // An ordinary paragraph generally seals at the first try. Avoid copying the
+    // entire stream for JNI unless we would have to re-scan a rejected prefix.
+    if (content.length in 1024..4_194_304 && com.openminis.app.core.MinisCore.available) {
+        if (isSealedBoundary(content, idx + 2)) return idx + 2
+        if (idx == 0) return searchFrom
+        idx = content.lastIndexOf("\n\n", idx - 1)
+        if (idx < searchFrom) return searchFrom
+        val end = com.openminis.app.core.MinisCore.sealedEnd(content.toCharArray(), searchFrom)
+        if (end in searchFrom..idx + 2) return end
+    }
     while (idx >= searchFrom) {
         val candidate = idx + 2
         if (isSealedBoundary(content, candidate)) return candidate

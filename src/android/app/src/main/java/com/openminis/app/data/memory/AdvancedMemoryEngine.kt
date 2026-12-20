@@ -326,7 +326,7 @@ class AdvancedMemoryEngine(
             val updatedAtMs: Long,
             val accessCount: Int,
             val relatedIds: List<String>,
-            val terms: Frequencies,
+            val terms: String,
             val isNode: Boolean,
         )
 
@@ -345,7 +345,7 @@ class AdvancedMemoryEngine(
                     updatedAtMs = n.updatedAtMs,
                     accessCount = n.accessCount,
                     relatedIds = n.relatedIds,
-                    terms = frequencies("${n.content} ${n.tags.joinToString(" ")} ${n.key.orEmpty()}"),
+                    terms = "${n.content} ${n.tags.joinToString(" ")} ${n.key.orEmpty()}",
                     isNode = true,
                 ),
             )
@@ -375,7 +375,7 @@ class AdvancedMemoryEngine(
                         updatedAtMs = fileMtime,
                         accessCount = 0,
                         relatedIds = emptyList(),
-                        terms = frequencies(trimmed),
+                        terms = trimmed,
                         isNode = false,
                     ),
                 )
@@ -408,21 +408,30 @@ class AdvancedMemoryEngine(
                 }
         }
 
-        // Compute IDF table across corpus.
+        val native = if (docs.size in 8..2048 && queryTerms.size <= 256 && com.openminis.app.core.MinisCore.available &&
+            docs.sumOf { it.terms.length.toLong() } <= 4_000_000L) {
+            com.openminis.app.core.MinisCore.scores(queryTerms.map { it.toByteArray() }.toTypedArray(),
+                Array(docs.size) { docs[it].terms.toByteArray() })?.takeIf { it.size == docs.size }
+        } else null
+        val local = if (native == null) docs.map { frequencies(it.terms) } else emptyList()
         val docCount = docs.size
-        val avgDocLen = docs.sumOf { it.terms.length }.toDouble() / docCount
+        val avgDocLen = local.sumOf { it.length }.toDouble() / docCount
         val idfByTerm = docFreq.mapValues { (_, df) -> ln(1.0 + (docCount - df + 0.5) / (df + 0.5)) }
         val queryLower = query.trim().lowercase()
         val scored = mutableListOf<Pair<CorpusDoc, Double>>()
-        for (doc in docs) {
-            if (doc.terms.length == 0) continue
-            var bm25 = 0.0
-            val dl = doc.terms.length.toDouble()
-            for (term in queryTerms) {
-                val tf = doc.terms.counts[term]?.toDouble() ?: continue
-                val idf = idfByTerm.getValue(term)
-                val denom = tf + BM25_K1 * (1.0 - BM25_B + BM25_B * (dl / avgDocLen.coerceAtLeast(1.0)))
-                bm25 += idf * ((tf * (BM25_K1 + 1.0)) / denom)
+        for ((i, doc) in docs.withIndex()) {
+            var bm25 = native?.get(i) ?: 0.0
+            if (bm25 < 0.0) continue
+            if (native == null) {
+                val f = local[i]
+                if (f.length == 0) continue
+                val dl = f.length.toDouble()
+                for (term in queryTerms) {
+                    val tf = f.counts[term]?.toDouble() ?: continue
+                    val idf = idfByTerm.getValue(term)
+                    val denom = tf + BM25_K1 * (1.0 - BM25_B + BM25_B * (dl / avgDocLen.coerceAtLeast(1.0)))
+                    bm25 += idf * ((tf * (BM25_K1 + 1.0)) / denom)
+                }
             }
             // Exact phrase/substring boost for code symbols or Chinese phrases.
             val exactBonus = if (queryLower.length >= 2 && doc.content.lowercase().contains(queryLower)) 1.25 else 0.0

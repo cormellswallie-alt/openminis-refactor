@@ -134,30 +134,44 @@ class BackupBlobStore(
             return Outcome.SkippedTooLarge(size)
         }
 
-        val crc = java.util.zip.CRC32()
-        val hash = MessageDigest.getInstance("SHA-256")
-        var bytes = 0L
-        file.inputStream().use { input ->
-            while (true) {
-                checkActive()
-                val n = input.read(buffer)
-                if (n < 0) break
-                hash.update(buffer, 0, n)
-                crc.update(buffer, 0, n)
-                bytes += n
-                scanned += n
-                if (scanned >= nextUpdate) {
-                    nextUpdate = scanned + (64L shl 20)
-                    onScannedMiB?.invoke(scanned shr 20)
-                }
+        val initialProgress = scanned
+        fun progress(position: Long) {
+            checkActive()
+            scanned = initialProgress + position
+            if (scanned >= nextUpdate) {
+                nextUpdate = scanned + (64L shl 20)
+                onScannedMiB?.invoke(scanned shr 20)
             }
         }
-        if (bytes != size) throw BackupException("File changed during backup: $logicalPath")
-        val digest = hash.digest().toHex()
+        val native = verifyFile(file, size, java.util.function.LongConsumer { progress(it) })
+        val digest: String
+        val crcValue: Long
+        if (native != null) {
+            digest = native.copyOf(32).toHex()
+            crcValue = java.nio.ByteBuffer.wrap(native, 32, 4).int.toLong() and 0xffffffffL
+        } else {
+            val crc = java.util.zip.CRC32()
+            val hash = MessageDigest.getInstance("SHA-256")
+            var bytes = 0L
+            file.inputStream().use { input ->
+                while (true) {
+                    checkActive()
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    hash.update(buffer, 0, n)
+                    crc.update(buffer, 0, n)
+                    bytes += n
+                    progress(bytes)
+                }
+            }
+            if (bytes != size) throw BackupException("File changed during backup: $logicalPath")
+            digest = hash.digest().toHex()
+            crcValue = crc.value
+        }
         if (digest in seen) return Outcome.Duplicate(digest, size)
 
         if (deferCopy) {
-            sources["blobs/${digest.take(2)}/$digest"] = Source(file, size, crc.value)
+            sources["blobs/${digest.take(2)}/$digest"] = Source(file, size, crcValue)
         } else {
             val dest = blobFile(digest)
             dest.parentFile?.mkdirs()
@@ -218,7 +232,14 @@ class BackupBlobStore(
             return digest.digest().toHex()
         }
 
-        fun sha256OfFile(file: File): String = file.inputStream().buffered().use { sha256(it) }
+        private fun verifyFile(file: File, length: Long, progress: java.util.function.LongConsumer?): ByteArray? {
+            if (length < 131072 || !com.openminis.app.core.MinisCore.available || '\uFFFD' in file.path) return null
+            return com.openminis.app.core.MinisCore.checksums(file.absolutePath.toByteArray(), length, progress)
+                ?.takeIf { it.size == 36 }
+        }
+
+        fun sha256OfFile(file: File): String = verifyFile(file, file.length(), null)?.copyOf(32)?.toHex()
+            ?: file.inputStream().buffered().use { sha256(it) }
 
         private val hashBuffer = ThreadLocal.withInitial { ByteArray(128 * 1024) }
         internal fun ByteArray.toHex(): String = buildString(size * 2) {

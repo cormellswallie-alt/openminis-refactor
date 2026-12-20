@@ -41,7 +41,30 @@ object SyntaxHighlighter {
         """(//[^\n]*|#[^\n]*|/\*[\s\S]*?\*/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(\b\d+\.?\d*\b)|(\b[a-zA-Z_]\w*\b)|([^\s\w]+|\s+)"""
     )
 
-    fun highlight(code: String, language: String): AnnotatedString = buildAnnotatedString {
+    private val styles by lazy { arrayOf(keywordColor, typeColor, stringColor, commentColor, numberColor).map { SpanStyle(color = it) } }
+
+    fun highlight(code: String, language: String): AnnotatedString {
+        if (language.isBlank() || code.isEmpty() || code.length > 524288) return AnnotatedString(code)
+        if (com.openminis.app.core.MinisCore.available) {
+            val ranges = com.openminis.app.core.MinisCore.colors(
+                code.toCharArray(), language.take(64).trim().lowercase().toByteArray(),
+            )
+            if (ranges != null && ranges.size % 3 == 0) {
+                val result = AnnotatedString.Builder(code)
+                for (i in ranges.indices step 3) {
+                    val start = ranges[i]
+                    val end = ranges[i + 1]
+                    val type = ranges[i + 2] - 1
+                    if (start < 0 || end > code.length || end <= start || type !in styles.indices) return AnnotatedString(code)
+                    result.addStyle(styles[type], start, end)
+                }
+                return result.toAnnotatedString()
+            }
+        }
+        return fallback(code, language).takeIf { it.text == code } ?: AnnotatedString(code)
+    }
+
+    private fun fallback(code: String, language: String): AnnotatedString = buildAnnotatedString {
         if (language.isEmpty()) {
             pushStyle(SpanStyle(color = defaultColor))
             append(code)
