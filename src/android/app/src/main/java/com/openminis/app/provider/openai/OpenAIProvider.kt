@@ -76,6 +76,7 @@ class OpenAIProvider private constructor(
     private val dialect = OpenAIVendorDialect(
         basePath, extraHeaders, useResponsesAPI, forceChatCompletions,
         customUserAgent, isAzure, azureBase, oauthTokenProvider != null,
+        cacheSession = { sessionId },
     )
 
     /**

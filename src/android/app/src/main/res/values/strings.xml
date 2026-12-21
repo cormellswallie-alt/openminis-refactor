@@ -794,7 +794,12 @@
     <string name="memory_section_files">Files</string>
     <string name="memory_section_footer">GLOBAL.md contains persistent instructions visible to the Agent. Daily logs are created automatically during conversations.</string>
     <string name="memory_delete_confirm_title">Delete %1$s?</string>
-    <string name="memory_delete_confirm_text">This will permanently remove this memory log.</string>
+    <string name="memory_clear_all">Clear all memories</string>
+    <string name="memory_clear_all_body">Permanently delete GLOBAL.md, all daily logs, the structured memory graph and its index. Chats, workspaces and SOUL.md will be kept.</string>
+    <string name="memory_delete_index_body">Delete all indexed long-term memories and matching daily log entries? Other notes and GLOBAL.md will be kept.</string>
+    <string name="memory_index_detail">Generated from saved memories. Edit the corresponding daily log to update the content.</string>
+    <string name="memory_delete_failed">Some memories could not be removed. Check storage and try again.</string>
+    <string name="memory_delete_confirm_text">Delete this daily log and its matching structured memories?</string>
     <string name="memory_editor_placeholder">Enter content…</string>
     <string name="perm_title">Permissions</string>
     <string name="perm_reset_all">Reset All</string>

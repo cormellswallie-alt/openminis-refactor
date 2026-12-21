@@ -156,7 +156,7 @@ fun SessionMemorySheet(
                     mode = MemorySheetMode.AutoFile(
                         name = item.fileName,
                         content = item.content,
-                        editable = true,
+                        editable = item.fileName != com.openminis.app.data.memory.AdvancedMemoryEngine.INDEX_FILE,
                     )
                 },
                 onWriteClick = { rec -> mode = MemorySheetMode.Write(rec) },
@@ -525,27 +525,11 @@ private fun buildAutoInjectedItems(context: Context, memoryRepository: MemoryRep
         ))
     }
 
-    // Today + yesterday
-    val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    val today = dateFmt.format(Date())
-    val yesterday = dateFmt.format(Date(Date().time - 86400_000L))
-
-    for (dateStr in listOf(today, yesterday)) {
-        val fileName = "$dateStr.md"
-        val label = if (dateStr == today) context.getString(R.string.time_today) else context.getString(R.string.time_yesterday)
-        val content = memoryRepository.readFile(fileName)
-        if (content.isNotBlank()) {
-            val lineCount = content.lines().size
-            val injected = minOf(lineCount, 200)
-            val detail = if (lineCount > 200) "$injected/$lineCount lines injected" else "$lineCount lines (full)"
-            items.add(AutoItem(
-                name = "$label — $fileName",
-                detail = detail,
-                fileName = fileName,
-                content = content,
-            ))
-        }
-    }
+    val index = com.openminis.app.data.memory.AdvancedMemoryEngine.INDEX_FILE
+    val text = memoryRepository.readFile(index)
+    if (text.isNotBlank()) items.add(AutoItem(
+        name = index, detail = context.getString(R.string.memory_index_detail), fileName = index, content = text,
+    ))
 
     return items
 }

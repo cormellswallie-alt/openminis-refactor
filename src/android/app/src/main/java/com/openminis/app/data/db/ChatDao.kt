@@ -283,6 +283,13 @@ interface ChatDao {
     @Query("DELETE FROM messages WHERE session_id = :sessionId")
     suspend fun deleteMessages(sessionId: String)
 
+    @Transaction
+    suspend fun clearConversation(sessionId: String) {
+        deleteMessages(sessionId)
+        deleteCompactMarkers(sessionId)
+        updateLastMessage(sessionId, null, System.currentTimeMillis())
+    }
+
     @Query("DELETE FROM messages WHERE session_id = :sessionId AND sort_order >= :keepCount")
     suspend fun deleteMessagesAfter(sessionId: String, keepCount: Int)
 

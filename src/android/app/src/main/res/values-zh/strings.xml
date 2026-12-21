@@ -720,7 +720,12 @@
     <string name="memory_section_files">文件</string>
     <string name="memory_section_footer">GLOBAL.md 包含 Agent 可见的持久指令。每日日志在对话期间自动创建。</string>
     <string name="memory_delete_confirm_title">删除 %1$s？</string>
-    <string name="memory_delete_confirm_text">这将永久删除该记忆日志。</string>
+    <string name="memory_clear_all">清空全部记忆</string>
+    <string name="memory_clear_all_body">将永久删除 GLOBAL.md、所有每日日志、结构化记忆和索引。保留聊天记录、工作区和 SOUL.md。</string>
+    <string name="memory_delete_index_body">删除索引中的所有长期记忆及每日日志中的对应条目？其他日志条目和 GLOBAL.md 会保留。</string>
+    <string name="memory_index_detail">此索引由已保存的记忆生成。请在对应的每日日志中编辑内容。</string>
+    <string name="memory_delete_failed">部分记忆未能清除，请检查存储空间后重试。</string>
+    <string name="memory_delete_confirm_text">删除这份每日日志及其对应的结构化记忆？</string>
     <string name="memory_editor_placeholder">输入内容…</string>
     <string name="perm_title">权限</string>
     <string name="perm_reset_all">全部重置</string>

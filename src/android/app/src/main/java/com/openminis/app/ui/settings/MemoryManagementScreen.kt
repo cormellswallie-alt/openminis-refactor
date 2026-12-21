@@ -1,6 +1,11 @@
 package com.openminis.app.ui.settings
 
 import com.openminis.app.R
+import androidx.compose.runtime.rememberCoroutineScope
+import com.openminis.app.data.memory.AdvancedMemoryEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.openminis.app.ui.components.MinisTextButton
 
 import androidx.compose.foundation.clickable
@@ -58,6 +63,9 @@ fun MemoryManagementScreen(
     onFileClick: (fileName: String, isGlobal: Boolean) -> Unit = { _, _ -> },
 ) {
     var files by remember { mutableStateOf<List<MemoryRepository.MemoryFileInfo>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+    var confirmClear by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     var deleteFileName by remember { mutableStateOf<String?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     // [T-memory-global-toggle-settings-ui-android] Global default for
@@ -71,7 +79,7 @@ fun MemoryManagementScreen(
     }
 
     LaunchedEffect(Unit) {
-        files = memoryRepository.listAllFiles()
+        files = withContext(Dispatchers.IO) { memoryRepository.listAllFiles() }
     }
 
     SettingsScaffold(title = stringResource(R.string.memory_title), onBack = onBack) {
@@ -90,6 +98,9 @@ fun MemoryManagementScreen(
         }
         Spacer(modifier = Modifier.height(16.dp))
 
+        MinisTextButton(onClick = { if (!deleting) confirmClear = true }) {
+            Text(stringResource(R.string.memory_clear_all), color = MaterialTheme.colorScheme.error)
+        }
         if (files.isEmpty()) {
             Column(
                 modifier = Modifier
@@ -127,26 +138,46 @@ fun MemoryManagementScreen(
     }
 
     // Delete confirmation
-    if (deleteFileName != null) {
+    if (confirmClear || deleteFileName != null) {
         AlertDialog(
             shape = androidx.compose.foundation.shape.RoundedCornerShape(androidx.compose.ui.unit.Dp(28f)),
             containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
-            onDismissRequest = { deleteFileName = null },
-            title = { Text(stringResource(R.string.memory_delete_confirm_title, deleteFileName ?: "")) },
-            text = { Text(stringResource(R.string.memory_delete_confirm_text)) },
+            onDismissRequest = { deleteFileName = null; confirmClear = false },
+            title = { Text(if (confirmClear) stringResource(R.string.memory_clear_all)
+                else stringResource(R.string.memory_delete_confirm_title, deleteFileName.orEmpty())) },
+            text = { Text(stringResource(when {
+                confirmClear -> R.string.memory_clear_all_body
+                deleteFileName == AdvancedMemoryEngine.INDEX_FILE -> R.string.memory_delete_index_body
+                else -> R.string.memory_delete_confirm_text
+            })) },
             confirmButton = {
                 MinisTextButton(onClick = {
-                    deleteFileName?.let {
-                        memoryRepository.deleteFile(it)
-                        files = memoryRepository.listAllFiles()
-                    }
+                    val target = deleteFileName
+                    val all = confirmClear
+                    confirmClear = false
                     deleteFileName = null
+                    if (!deleting) scope.launch {
+                        deleting = true
+                        try {
+                            files = withContext(Dispatchers.IO) {
+                                if (all) memoryRepository.clearAllMemory()
+                                else check(memoryRepository.deleteFile(requireNotNull(target)))
+                                memoryRepository.listAllFiles()
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            android.widget.Toast.makeText(context, R.string.memory_delete_failed, android.widget.Toast.LENGTH_LONG).show()
+                        } finally {
+                            deleting = false
+                        }
+                    }
                 }) {
                     Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                MinisTextButton(onClick = { deleteFileName = null }) {
+                MinisTextButton(onClick = { deleteFileName = null; confirmClear = false }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },
@@ -280,6 +311,8 @@ fun MemoryFileEditScreen(
     memoryRepository: MemoryRepository,
     onBack: () -> Unit,
 ) {
+    val isIndex = fileName == AdvancedMemoryEngine.INDEX_FILE
+    val scope = rememberCoroutineScope()
     var content by remember { mutableStateOf("") }
     var saveError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -292,7 +325,7 @@ fun MemoryFileEditScreen(
     val savedToastText = stringResource(R.string.memory_save_toast)
 
     LaunchedEffect(fileName) {
-        content = memoryRepository.readFile(fileName)
+        content = withContext(Dispatchers.IO) { memoryRepository.readFile(fileName) }
     }
 
     Scaffold(
@@ -308,11 +341,12 @@ fun MemoryFileEditScreen(
                 actions = {
                     // [T-global-memory-save-always-visible] Always render Save —
                     // no hasChanges gate (see KDoc above).
-                    com.openminis.app.ui.components.MinisSmallButton(
+                    if (!isIndex) com.openminis.app.ui.components.MinisSmallButton(
                         modifier = Modifier.padding(end = 8.dp),
                         onClick = {
-                            try {
-                                memoryRepository.saveFile(fileName, content)
+                            val text = content
+                            scope.launch { try {
+                                withContext(Dispatchers.IO) { memoryRepository.saveFile(fileName, text) }
                                 saveError = null
                                 android.widget.Toast.makeText(
                                     context,
@@ -321,7 +355,7 @@ fun MemoryFileEditScreen(
                                 ).show()
                             } catch (e: Exception) {
                                 saveError = e.message
-                            }
+                            } }
                         },
                     ) {
                         Text("Save")
@@ -341,6 +375,7 @@ fun MemoryFileEditScreen(
             // Editor
             DialogTextField(
                 value = content,
+                readOnly = isIndex,
                 onValueChange = {
                     content = it
                 },
@@ -352,6 +387,7 @@ fun MemoryFileEditScreen(
                 modifier = Modifier.weight(1f),
             )
 
+            if (isIndex) Text(stringResource(R.string.memory_index_detail))
             // Footer text
             if (isGlobal) {
                 Text(

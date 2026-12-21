@@ -33,6 +33,24 @@ internal class ChatRunStateStore(initialMemoryEnabled: Boolean) {
     /** [T-android-stale-streamjob-clears-isstreaming] Volatile for cross-dispatcher identity checks. */
     @Volatile
     var streamJob: Job? = null
+    var setupJob: Job? = null
+    var restoreJob: Job? = null
+    var cancellationWrite: Job? = null
+    @Volatile var clearing = false
+
+    fun resetTurnState() {
+        clearPromptQueue()
+        clearToolSteers()
+        drainPendingSteers()
+        clearGoals()
+        clearStepChecklist()
+        setMemoryToolRecords(emptyList())
+        cancelActiveQuestionnaire()
+        clearRetryState()
+        setStreaming(false)
+        setCanResume(false)
+        setError(null)
+    }
 
     var lastTurnWasCancelled: Boolean = false
 

@@ -140,7 +140,7 @@ Memory system (currently ENABLED):
             """
 
 Memory system (currently DISABLED):
-- The user has turned OFF memory injection and memory tools for this session. GLOBAL.md and recent daily logs are NOT included in this prompt, and the memory_write / memory_get tools are NOT available — do not attempt to call them.
+- The user has turned OFF memory injection and memory tools for this session. GLOBAL.md and the durable memory index are NOT included in this prompt, and the memory_write / memory_get tools are NOT available — do not attempt to call them.
 - If the user asks why earlier memories aren't visible, or asks you to save something, tell them memory is currently disabled and point them at the /memory slash command or [Settings → Memory](minis://settings/memory) to re-enable it.
 - SOUL.md (personality / identity) is unaffected by this toggle; the persona section above still applies."""
         }
@@ -297,9 +297,7 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
         val skillFragment = skillRepository?.skillPromptFragment(activeSessionId)
         mcpRepository?.reloadFromDisk()
         val mcpFragment = mcpRepository?.mcpPromptFragment(activeSessionId)
-        val globalMemoryFragment = if (memoryEnabled) memoryRepository?.loadGlobalMemoryFragment() else null
-        val structuredMemoryFragment = if (memoryEnabled) memoryRepository?.loadStructuredMemoryIndexFragment() else null
-        val dailyMemoryFragment = if (memoryEnabled) memoryRepository?.loadRecentDailyMemoryFragment() else null
+        val memoryFragments = memoryRepository?.promptFragments(memoryEnabled).orEmpty()
 
         AppLogger.info(
             "XSessionDiag",
@@ -307,8 +305,7 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
                 "memoryEnabled=$memoryEnabled " +
                 "projectInstrFiles=${projectInstructions?.files?.size ?: 0} " +
                 "projectInstrChars=${projectInstructions?.promptFragment?.length ?: 0} " +
-                "globalChars=${globalMemoryFragment?.length ?: 0} " +
-                "dailyChars=${dailyMemoryFragment?.length ?: 0}",
+                "memoryChars=${memoryFragments.sumOf { it.length }}",
         )
 
         return buildString {
@@ -325,17 +322,9 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
                 append("\n\n")
                 append(mcpFragment)
             }
-            if (globalMemoryFragment != null) {
+            for (fragment in memoryFragments) {
                 append("\n\n")
-                append(globalMemoryFragment)
-            }
-            if (structuredMemoryFragment != null) {
-                append("\n\n")
-                append(structuredMemoryFragment)
-            }
-            if (dailyMemoryFragment != null) {
-                append("\n\n")
-                append(dailyMemoryFragment)
+                append(fragment)
             }
             append("\n\nRuntime context:\n")
             append("- Current date: ").append(dateStr).append(" (").append(tzId).append(")\n")

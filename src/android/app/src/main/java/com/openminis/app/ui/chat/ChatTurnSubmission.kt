@@ -58,6 +58,7 @@ internal fun ChatViewModel.submitPromptImpl(
         // public sendMessage, and are new work too.
         com.openminis.app.agent.jobs.AgentJobRegistry.clearDelegationMute(activeSessionId)
         // [T-android-paste-mediaref] `[Pasted#N]` markers are NOT expanded here any more.
+        if (runState.clearing) return SubmitOutcome.Rejected("clearing_history")
         val trimmed = text.trim()
         // While streaming, route to live user steering when the user manually
         // enabled Steering Mode (pure-text messages), otherwise enqueue as a follow-up turn.
@@ -175,7 +176,7 @@ internal fun ChatViewModel.submitPromptImpl(
         // in edit mode.
         val editingId = draftStore.takeEditingMessageId()
 
-        viewModelScope.launch {
+        runState.setupJob = viewModelScope.launch {
             var streamLaunched = false
             try {
             // [T-android-send-before-load] Never write this turn into the transcript while loadSession is
@@ -426,7 +427,7 @@ internal fun ChatViewModel.launchManagedStreamJob(
                         val merged = leftoverSteers.joinToString("\n") { it.text }
                         enqueuePromptImpl(merged, QueuedPromptOrigin.USER, includeComposerAttachments = false)
                     }
-                    drainQueuedPrompts(provider, systemPrompt, fallbackProviders, activeFallbackStrategy)
+                    drainQueuedPrompts(provider, fallbackProviders, activeFallbackStrategy)
                     AppLogger.info(TAG_STREAM, "$label drainQueuedPrompts RETURN")
                 }
             } catch (e: CancellationException) {
@@ -569,6 +570,7 @@ internal fun ChatViewModel.launchManagedStreamJob(
     }
 
 internal fun ChatViewModel.retryLastImpl() {
+        if (runState.clearing) return
         if (runState.isStreaming.value) return
         // [T-android-mute-reset-on-drain] Retry is new work, as on iOS.
         com.openminis.app.agent.jobs.AgentJobRegistry.clearDelegationMute(activeSessionId)
@@ -641,7 +643,7 @@ internal fun ChatViewModel.retryLastImpl() {
         AppLogger.info(TAG_STREAM, "retryLast _isStreaming=true (sync, sid=$activeSessionId)")
         runState.setStreaming(true)
 
-        viewModelScope.launch {
+        runState.setupJob = viewModelScope.launch {
             var streamLaunched = false
             try {
             val sid = realSessionId.takeIf { it.isNotEmpty() } ?: sessionId
@@ -860,6 +862,7 @@ internal fun ChatViewModel.cancelStreamImpl() {
             runState.clearRetryState()
             clearInlineError()
         }
+        if (runState.clearing) return
         handleUserCancelledCleanup()
 
         // T189: iOS parity (AIChatViewModel.swift L2592-2610). If the user
@@ -909,7 +912,7 @@ internal fun ChatViewModel.cancelStreamImpl() {
             }
             val provider = refreshOAuthProviderIfNeeded(initialProvider, "resumeQueueAfterCancel")
             val systemPrompt = systemPromptFor(provider, buildSystemPrompt())
-            if (runState.streamJob !== previousStream || runState.isStreaming.value || contextState.isCompacting.value ||
+            if (runState.clearing || runState.streamJob !== previousStream || runState.isStreaming.value || contextState.isCompacting.value ||
                 runState.promptQueue.value.isEmpty()
             ) return@launch
 
@@ -982,7 +985,7 @@ internal fun ChatViewModel.cancelStreamImpl() {
                     isError = true,
                 )
             }
-            viewModelScope.launch(Dispatchers.IO) {
+            runState.cancellationWrite = viewModelScope.launch(Dispatchers.IO) {
                 persistToolResultMessage(parts)
             }
             // [T-android-group-pause-badge-restamp] A LIVE interruption just
@@ -1041,7 +1044,7 @@ internal fun ChatViewModel.cancelStreamImpl() {
                     contentParts = parts,
                 )
             )
-            viewModelScope.launch(Dispatchers.IO) {
+            runState.cancellationWrite = viewModelScope.launch(Dispatchers.IO) {
                 val partsJson = buildAssistantPartsJson(parts)
                 chatRepository.appendMessage(activeSessionId, "assistant", partsJson)
             }
@@ -1066,6 +1069,7 @@ internal fun ChatViewModel.cancelStreamImpl() {
     }
 
 internal fun ChatViewModel.resumeImpl() {
+        if (runState.clearing) return
         if (runState.isStreaming.value || !runState.canResume.value) return
         // [T-android-mute-reset-on-drain] Resume is new work, as on iOS.
         com.openminis.app.agent.jobs.AgentJobRegistry.clearDelegationMute(activeSessionId)
@@ -1111,7 +1115,7 @@ internal fun ChatViewModel.resumeImpl() {
             }
         }
 
-        viewModelScope.launch {
+        runState.setupJob = viewModelScope.launch {
             val systemPrompt = systemPromptFor(provider, buildSystemPrompt())
             AppLogger.info(TAG_STREAM, "resume _isStreaming=true (sid=$activeSessionId)")
             runState.setStreaming(true)

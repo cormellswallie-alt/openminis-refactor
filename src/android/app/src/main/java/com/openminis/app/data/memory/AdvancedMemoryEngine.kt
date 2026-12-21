@@ -233,27 +233,37 @@ class AdvancedMemoryEngine(
         )
     }
 
-    /** Forget / delete active memory nodes by ID, topic_key, or content match. */
-    fun forget(target: String): Int = synchronized(lock) {
+    /** Return the exact bodies so the repository can remove matching daily log copies. */
+    internal fun forgetMatching(match: (MemoryNode) -> Boolean): List<String> = synchronized(lock) {
+        val nodes = loadNodesLocked()
+        val removed = nodes.filter(match)
+        if (removed.isEmpty()) return emptyList()
+        val ids = removed.mapTo(HashSet()) { it.id }
+        val kept = nodes.filterNot { it.id in ids }.map { node ->
+            if (node.relatedIds.none { it in ids }) node
+            else node.copy(relatedIds = node.relatedIds.filterNot { it in ids })
+        }
+        saveNodesLocked(kept)
+        rebuildIndexFileLocked(kept)
+        removed.map { it.content.trim() }
+    }
+
+    internal fun forgetEntries(target: String): List<String> {
         val needle = target.trim()
-        if (needle.isEmpty()) return 0
-        val needleLower = needle.lowercase()
-        val nodes = loadNodesLocked().toMutableList()
-        var removed = 0
-        val kept = nodes.filter { node ->
-            val match = node.isActive && (
-                node.id.equals(needle, ignoreCase = true) ||
-                    node.key.equals(needleLower, ignoreCase = true) ||
-                    node.content.trim().equals(needle, ignoreCase = true)
-                )
-            if (match) removed++
-            !match
+        if (needle.isEmpty()) return emptyList()
+        return forgetMatching { node ->
+            node.id.equals(needle, ignoreCase = true) || node.key.equals(needle, ignoreCase = true) ||
+                node.content.trim().equals(needle, ignoreCase = true)
         }
-        if (removed > 0) {
-            saveNodesLocked(kept)
-            rebuildIndexFileLocked(kept)
+    }
+
+    fun forget(target: String): Int = forgetEntries(target).size
+
+    internal fun clearStoredMemory() = synchronized(lock) {
+        for (name in listOf(INDEX_FILE, GRAPH_FILE, "$GRAPH_FILE.tmp")) {
+            val file = File(memoryDir, name)
+            if (file.exists() && !file.delete()) throw java.io.IOException("Cannot delete $name")
         }
-        removed
     }
 
     /** Replace content of a matching active node (keeps UI edit/revoke in sync). */
@@ -526,16 +536,9 @@ class AdvancedMemoryEngine(
      */
     fun loadStructuredIndexFragment(): String? = synchronized(lock) {
         val file = File(memoryDir, INDEX_FILE)
-        val content = if (file.exists()) {
-            runCatching { file.readText() }.getOrNull().orEmpty()
-        } else {
-            val nodes = loadNodesLocked()
-            if (nodes.any { it.isActive && it.type.includeInIndex }) {
-                rebuildIndexFileLocked(nodes)
-            } else {
-                ""
-            }
-        }
+        // An absent index may have been explicitly deleted. Reads must never reconstruct it.
+        if (!file.exists()) return null
+        val content = runCatching { file.readText() }.getOrNull().orEmpty()
         if (content.isBlank()) return null
         "Structured long-term memory index ($INDEX_FILE — typed durable facts across sessions; " +
             "user preferences, feedback rules, project conventions, and references. " +
@@ -782,7 +785,7 @@ class AdvancedMemoryEngine(
         val durable = nodes.filter { it.isActive && it.type.includeInIndex }
         val file = File(memoryDir, INDEX_FILE)
         if (durable.isEmpty()) {
-            if (file.exists()) file.delete()
+            if (file.exists() && !file.delete()) throw java.io.IOException("Cannot clear $INDEX_FILE")
             return ""
         }
         val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)

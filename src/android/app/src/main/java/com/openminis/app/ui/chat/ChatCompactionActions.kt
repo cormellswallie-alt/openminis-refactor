@@ -291,8 +291,8 @@ internal inline fun ChatViewModel.compactAllImpl(
                     announceContextUsageAfterCompaction()
                     AppLogger.info(TAG, "[CtxMeter] compacted marker=${contextState.cachedLatestMarker?.id?.take(8)} measured $compactMeasuredBefore→${measureOutboundContextTokens()}")
                 }
-                onFinished?.invoke(succeeded)
-                if (succeeded && runState.promptQueue.value.isNotEmpty()) {
+                onFinished?.invoke(succeeded && !runState.clearing)
+                if (!runState.clearing && succeeded && runState.promptQueue.value.isNotEmpty()) {
                     AppLogger.info(TAG, "[Compact] success with ${runState.promptQueue.value.size} queued prompt(s) — kicking drain")
                     resumeQueueAfterCancel()
                 }

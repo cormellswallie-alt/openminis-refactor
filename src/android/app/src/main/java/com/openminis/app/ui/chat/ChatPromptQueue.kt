@@ -152,7 +152,6 @@ internal suspend fun ChatViewModel.injectQueuedPromptsAsNewTurn(
 
 internal suspend fun ChatViewModel.drainQueuedPrompts(
     provider: LLMProvider,
-    systemPrompt: String?,
     fallbackProviders: List<FallbackCandidate>,
     fallbackStrategy: FallbackStrategy,
 ) {
@@ -174,7 +173,7 @@ internal suspend fun ChatViewModel.drainQueuedPrompts(
         try {
             runAgentLoop(
                 provider = provider,
-                systemPrompt = systemPrompt,
+                systemPrompt = systemPromptFor(provider, buildSystemPrompt()),
                 fallbackProviders = fallbackProviders,
                 fallbackStrategy = fallbackStrategy,
                 prefill = queued.flatMap { it.prefill },

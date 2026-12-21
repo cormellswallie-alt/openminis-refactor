@@ -6,6 +6,7 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Singleton that tracks two independent kinds of "session is alive":
@@ -378,26 +379,25 @@ object SessionActivityTracker {
 
     private var appContext: Context? = null
 
-    /**
-     * The service should run iff at least one session is streaming OR
-     * the user is currently present in at least one chat. Both inputs
-     * are independently mutated, so we always recompute from the live
-     * state flows rather than tracking a derived flag.
-     */
-    /**
-     * [T-android-fgs-start-after-stop] Public read of the same predicate, for
-     * [com.openminis.app.service.AgentForegroundService]'s GH#329 backstop.
-     *
-     * Deliberately NOT taking `serviceLock`: this is called from
-     * `onStartCommand` on the main thread, and a start that raced a stop is
-     * exactly the case it must catch. A momentarily stale `false` costs one
-     * promote/demote cycle; a stale `true` just runs the normal path, which
-     * promotes anyway. Neither can violate the contract.
-     */
+    private val scheduledRuns = java.util.concurrent.atomic.AtomicInteger()
+
+    // A scheduled task needs protection while resolving its chat, before setActive runs.
+    internal fun beginScheduledRun() {
+        scheduledRuns.incrementAndGet()
+        updateService()
+    }
+
+    internal fun endScheduledRun() {
+        scheduledRuns.decrementAndGet()
+        updateService()
+    }
+
+    internal fun hasBackgroundWork() = _activeSessions.value.isNotEmpty() || scheduledRuns.get() > 0
+
     fun shouldRunServiceNow(): Boolean = shouldRunService()
 
     private fun shouldRunService(): Boolean =
-        _activeSessions.value.isNotEmpty() || _presentSessions.value.isNotEmpty() ||
+        hasBackgroundWork() || _presentSessions.value.isNotEmpty() ||
             _overlayCompletionPending.value
 
     /**
@@ -431,7 +431,7 @@ object SessionActivityTracker {
         // Releasing the last reason to live must actually stop the service —
         // the flag is set while the stream is already gone, so nothing else
         // will re-evaluate this for us.
-        if (!pending && !shouldRunService()) stopService()
+        if (!pending && !shouldRunService()) updateService()
     }
 
     /**
@@ -541,12 +541,11 @@ object SessionActivityTracker {
         // [T-android-overlay-multitask] Register the capsule slot first so the
         // "① of N" indicator counts this run even if it produces no tool call.
         upsertTask(sessionId, sessionTitle)
-        val wasIdle = !shouldRunService()
         // [T-android-live-update-completed] Capture BEFORE mutating: a run
         // "begins" only on the empty → non-empty edge. A second concurrent
         // session joining an in-flight run must not restart the clock.
         val wasRunIdle = _activeSessions.value.isEmpty()
-        _activeSessions.value = _activeSessions.value + sessionId
+        _activeSessions.update { it + sessionId }
         if (onStop != null) {
             synchronized(streamCancellers) { streamCancellers[sessionId] = onStop }
         }
@@ -570,11 +569,7 @@ object SessionActivityTracker {
         }
         Log.d(TAG, "Session activated: $sessionId (total: ${_activeSessions.value.size})")
 
-        if (wasIdle) {
-            startServiceIfNeeded()
-        } else {
-            updateService()
-        }
+        updateService()
     }
 
     /**
@@ -584,7 +579,7 @@ object SessionActivityTracker {
      */
     fun setInactive(sessionId: String) {
         val wasActive = sessionId in _activeSessions.value
-        _activeSessions.value = _activeSessions.value - sessionId
+        _activeSessions.update { it - sessionId }
         // [T-android-overlay-multitask] The run is over but the capsule may
         // still be showing this task, so the slot stays (and keeps its number)
         // until the linger drops it via removeOverlayTask.
@@ -622,11 +617,7 @@ object SessionActivityTracker {
                 _lastToolOutcome.value = ToolOutcome.Error
             }
         }
-        if (!shouldRunService()) {
-            stopService()
-        } else {
-            updateService()
-        }
+        updateService()
         // T180-bg-notif: fire the completion listener AFTER service state
         // is settled so the notifier sees a stable activeSessions count.
         // Skip if the session was never marked active (defensive — keeps
@@ -655,14 +646,9 @@ object SessionActivityTracker {
      */
     fun setPresent(sessionId: String) {
         if (sessionId in _presentSessions.value) return
-        val wasIdle = !shouldRunService()
         _presentSessions.value = _presentSessions.value + sessionId
         Log.d(TAG, "Presence set: $sessionId (present total: ${_presentSessions.value.size})")
-        if (wasIdle) {
-            startServiceIfNeeded()
-        } else {
-            updateService()
-        }
+        updateService()
     }
 
     /**
@@ -675,11 +661,7 @@ object SessionActivityTracker {
         if (sessionId !in _presentSessions.value) return
         _presentSessions.value = _presentSessions.value - sessionId
         Log.d(TAG, "Presence cleared: $sessionId (present total: ${_presentSessions.value.size})")
-        if (!shouldRunService()) {
-            stopService()
-        } else {
-            updateService()
-        }
+        updateService()
     }
 
     /**
@@ -693,11 +675,7 @@ object SessionActivityTracker {
         if (_presentSessions.value.isEmpty()) return
         _presentSessions.value = emptySet()
         Log.d(TAG, "Presence cleared (all)")
-        if (!shouldRunService()) {
-            stopService()
-        } else {
-            updateService()
-        }
+        updateService()
     }
 
     /**
@@ -848,76 +826,16 @@ object SessionActivityTracker {
         }
     }
 
-    /**
-     * [T-android-fgs-start-after-stop] Serialises every start/stop decision and
-     * remembers which one won last.
-     *
-     * GH#329. Callers decide "should the service run?" by reading
-     * `_activeSessions` and then acting on the answer — a check-then-act across
-     * an unsynchronized object whose StateFlows are written from several
-     * threads (stream teardown, tool callbacks, the scheduled runner). Cancel
-     * makes the two steps race:
-     *
-     *   setInactive()                    updateToolStatus()  (in flight)
-     *     _activeSessions -> {}            reads a STALE non-empty set
-     *     shouldRunService() == false      guard passes
-     *     stopService()                    …
-     *     [service destroyed]              updateService() -> startForegroundService()
-     *
-     * The late start re-creates a service the user just cancelled, for a
-     * session that no longer exists. Android then requires that instance to
-     * call startForeground() within ~5s or it kills the PROCESS with
-     * ForegroundServiceDidNotStartInTimeException — which is the reported
-     * crash, and why it only reproduces when cancelling (the only moment the
-     * two paths overlap).
-     *
-     * The lock makes decide-and-dispatch atomic, and [serviceWanted] lets a
-     * start that lost the race be dropped instead of resurrecting the service.
-     */
-    private val serviceLock = Any()
-
-    /** Last dispatched intent: true = running, false = stopped. */
-    private var serviceWanted = false
-
-    private fun startServiceIfNeeded() {
-        val context = appContext ?: run {
-            Log.w(TAG, "Context not initialized, cannot start service")
-            return
-        }
-        synchronized(serviceLock) {
-            // Re-read INSIDE the lock. A caller that decided to start while the
-            // cancel path was emptying the set would otherwise start a service
-            // for nothing left to run.
-            if (!shouldRunService()) {
-                Log.d(TAG, "start requested but nothing needs the service — skipped")
-                return
-            }
-            serviceWanted = true
-            AgentForegroundService.startService(
-                context,
-                sessionCountForNotification(),
-                statusForNotification(),
-            )
-        }
+    // One main-loop reconciliation per burst. Never hold a tracker lock over Binder.
+    private val handler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private val posted = java.util.concurrent.atomic.AtomicBoolean()
+    private val reconcile = Runnable {
+        posted.set(false)
+        appContext?.let { AgentForegroundService.reconcile(it) }
     }
 
     private fun updateService() {
-        val context = appContext ?: return
-        synchronized(serviceLock) {
-            // An update is only ever a notification refresh for a service that
-            // should be running. Once the stop has been dispatched, "update"
-            // would mean START — the exact resurrection GH#329 crashes on.
-            if (!shouldRunService()) {
-                Log.d(TAG, "update requested after the service was stopped — skipped")
-                return
-            }
-            serviceWanted = true
-            AgentForegroundService.startService(
-                context,
-                sessionCountForNotification(),
-                statusForNotification(),
-            )
-        }
+        if (appContext != null && posted.compareAndSet(false, true)) handler.post(reconcile)
     }
 
     /**
@@ -927,9 +845,9 @@ object SessionActivityTracker {
      * but idle. Two-bucket display keeps the count honest without
      * double-counting a session that's both present and streaming.
      */
-    private fun sessionCountForNotification(): Int =
+    internal fun sessionCountForNotification(): Int =
         if (_activeSessions.value.isNotEmpty()) _activeSessions.value.size
-        else _presentSessions.value.size
+        else maxOf(_presentSessions.value.size, scheduledRuns.get())
 
     /**
      * Tool status fallback: when nothing is streaming, expose "In session"
@@ -944,9 +862,9 @@ object SessionActivityTracker {
      * `_currentToolStatus.value` when set; otherwise we synthesize
      * "%d task(s) running".
      */
-    private fun statusForNotification(): String {
+    internal fun statusForNotification(): String {
         val ctx = appContext
-        val activeCount = _activeSessions.value.size
+        val activeCount = maxOf(_activeSessions.value.size, scheduledRuns.get())
         return when {
             activeCount > 0 -> {
                 val tool = _currentToolStatus.value
@@ -968,15 +886,4 @@ object SessionActivityTracker {
         }
     }
 
-    private fun stopService() {
-        val context = appContext ?: run {
-            Log.w(TAG, "Context not initialized, cannot stop service")
-            return
-        }
-        synchronized(serviceLock) {
-            serviceWanted = false
-            AgentForegroundService.stopService(context)
-            Log.d(TAG, "All sessions complete, service stopped")
-        }
-    }
 }

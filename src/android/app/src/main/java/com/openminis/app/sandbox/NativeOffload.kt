@@ -146,6 +146,8 @@ object NativeOffloadServer {
                 "failed to bind abstract socket '$resolvedSocketName' after retries — " +
                 "previous process holding the namespace?",
             )
+        // Sweep before accepting requests so cleanup cannot delete a fresh reply.
+        sweepStaleReplies(all = true)
         serverSocket = s
         acceptThread = thread(name = "native-offload-accept", isDaemon = true) {
             runAcceptLoop(s)
@@ -153,10 +155,6 @@ object NativeOffloadServer {
         Log.i(TAG, "listening on abstract socket '$resolvedSocketName' " +
             "handlers=${handlers.keys.sorted()} tmpDir=${rootfsTmpDir?.absolutePath}")
 
-        // [T-android-offload-tmp-leak] Sweep reply files orphaned by earlier
-        // app processes. See sweepStaleReplies for why this is safe here and
-        // why the mechanism leaks in the first place.
-        sweepStaleReplies(all = true)
     }
 
     /**
@@ -194,7 +192,7 @@ object NativeOffloadServer {
             val cutoff = System.currentTimeMillis() - REPLY_TTL_MS
             var removed = 0
             var bytes = 0L
-            dir.listFiles { f -> f.isFile && f.name.startsWith(REPLY_PREFIX) }?.forEach { f ->
+            dir.listFiles { f -> f.name.startsWith(REPLY_PREFIX) && f.isFile }?.forEach { f ->
                 if (!all && f.lastModified() > cutoff) return@forEach
                 val len = f.length()
                 if (f.delete()) {

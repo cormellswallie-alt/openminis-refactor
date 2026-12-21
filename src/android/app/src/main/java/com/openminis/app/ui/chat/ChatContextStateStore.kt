@@ -123,6 +123,12 @@ internal class ChatContextStateStore(tag: String = ChatViewModel.TAG) {
     }
 
     fun resetForChatClear() {
+        contextHintGeneration++
+        pendingRevertLogMarker = null
+        _isCompacting.value = false
+        _compactProgress.value = null
+        compactCallsIssued.set(0)
+        contextMeter.seed("", emptyList())
         _compactSummary.value = null
         cachedLatestMarker = null
         _lastTurnContextTokens.value = 0

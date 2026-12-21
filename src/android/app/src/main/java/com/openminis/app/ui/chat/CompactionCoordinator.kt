@@ -22,6 +22,12 @@ import java.util.UUID
 internal class CompactionCoordinator(private val dao: ChatDao, private val scope: CoroutineScope) {
     private var job: Job? = null
 
+    suspend fun cancelAndJoin() {
+        val active = job
+        cancel()
+        active?.join()
+    }
+
     fun cancel() {
         val running = job ?: return
         if (!running.isActive) return

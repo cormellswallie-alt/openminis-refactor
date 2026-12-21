@@ -116,7 +116,11 @@ internal class ContextMeterCoordinator(private val logTag: String) {
      * measured on the iOS twin of this code. In-memory values are never older
      * than the rows', so they win; a different session starts from scratch.
      */
-    fun seed(sid: String, usageJsons: List<String>): Boolean {
+    fun seed(sid: String, usageJsons: List<String>): Boolean = seedFromCalibration(
+        sid, ContextSizeMeter.replayCalibration(usageJsons.mapNotNull(ContextSizeMeter::calibrationSample)),
+    )
+
+    fun seedFromCalibration(sid: String, seeded: ContextSizeMeter.CalibrationState): Boolean {
         val learned = if (sid.isNotEmpty() && sessionId == sid) {
             ContextSizeMeter.CalibrationState(ratios.toMap(), lastLearnedRatio, fixedTokens)
         } else {
@@ -124,7 +128,6 @@ internal class ContextMeterCoordinator(private val logTag: String) {
         }
         // [T-ctx-ratio-smoothing] Replay rows oldest → newest through the same
         // rule the live path uses, so a reload reproduces the smoothed ratio.
-        val seeded = ContextSizeMeter.replayCalibration(usageJsons.mapNotNull(ContextSizeMeter::calibrationSample))
         val state = learned?.let { seeded.carryingOver(it) } ?: seeded
         ratios.clear()
         ratios.putAll(state.ratios)

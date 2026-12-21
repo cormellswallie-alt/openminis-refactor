@@ -220,4 +220,37 @@ class AdvancedMemoryEngineTest {
         assertTrue(revoked is MemoryRepository.EntryMutationResult.Success)
         assertNull(repo.loadStructuredMemoryIndexFragment())
     }
+
+    @Test
+    fun promptFragments_doNotInjectEpisodicDailyLogIntoAnotherConversation() {
+        val dir = tmp.newFolder("mem_prompt_scope")
+        val repo = MemoryRepository(dir)
+        repo.writeMemory(
+            content = "Temporary toxic residue from the previous conversation",
+            type = "episodic",
+            importance = 3,
+        )
+
+        val fragments = repo.promptFragments(enabled = true).joinToString("\\n")
+        assertFalse(fragments.contains("Temporary toxic residue"))
+        assertTrue(repo.getMemory("toxic residue", scope = "all").contains("Temporary toxic residue"))
+    }
+
+    @Test
+    fun deletingGeneratedIndex_removesDurableGraphNodesAndDailyCopies() {
+        val dir = tmp.newFolder("mem_index_delete")
+        val repo = MemoryRepository(dir)
+        repo.writeMemory(
+            content = "Never carry this safety warning into another conversation",
+            type = "feedback",
+            topicKey = "cross_chat_warning",
+            importance = 5,
+        )
+        assertNotNull(repo.loadStructuredMemoryIndexFragment())
+
+        assertTrue(repo.deleteFile(AdvancedMemoryEngine.INDEX_FILE))
+        assertNull(repo.loadStructuredMemoryIndexFragment())
+        assertFalse(repo.promptFragments(enabled = true).joinToString("\\n").contains("cross_chat_warning"))
+        assertFalse(repo.getMemory("cross chat warning", scope = "all").contains("Never carry"))
+    }
 }

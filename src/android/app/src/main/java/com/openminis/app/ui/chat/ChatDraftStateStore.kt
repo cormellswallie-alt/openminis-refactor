@@ -87,6 +87,7 @@ internal class ChatDraftStateStore {
     }
 
     fun clearForChatReset() {
+        _inputText.value = ""
         _editingMessageId.value = null
         _pastedTexts.value = emptyList()
         _hasInjectedShareContent.value = false

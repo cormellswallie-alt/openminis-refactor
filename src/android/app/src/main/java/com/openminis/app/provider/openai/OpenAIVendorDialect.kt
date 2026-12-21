@@ -27,6 +27,7 @@ internal class OpenAIVendorDialect(
     val isAzure: Boolean,
     val azureBase: String?,
     val isOAuth: Boolean,
+    private val cacheSession: () -> String? = { null },
 ) {
     /** Detect OpenRouter base URL. */
     val isOpenRouter: Boolean = basePath.contains("openrouter.ai")
@@ -317,15 +318,24 @@ internal class OpenAIVendorDialect(
     fun derivePromptCacheKey(messages: List<LLMMessage>): String {
         for (msg in messages) {
             if (msg.role != LLMMessage.Role.USER) continue
-            val text = msg.contentParts
+            // The DB row changes on clear, even if both first prompts are identical.
+            // Avoid hashing a potentially huge attachment or pasted message for persisted chats.
+            val anchor = msg.dbMessageId?.takeIf { it.isNotBlank() } ?: msg.contentParts
                 .filterIsInstance<AgentContentPart.Text>()
                 .joinToString("") { it.text }
                 .ifEmpty { msg.content }
-            if (text.isNotEmpty()) {
+            if (anchor.isNotEmpty()) {
+                val session = cacheSession().orEmpty()
                 val digest = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(text.toByteArray(Charsets.UTF_8))
-                val hex = digest.joinToString("") { "%02x".format(it) }
-                return "minis-${hex.take(32)}"
+                    .digest("$session\u0000$anchor".toByteArray(Charsets.UTF_8))
+                val hex = "0123456789abcdef"
+                return buildString(38) {
+                    append("minis-")
+                    for (i in 0 until 16) {
+                        val byte = digest[i].toInt() and 255
+                        append(hex[byte ushr 4]).append(hex[byte and 15])
+                    }
+                }
             }
         }
         return "minis-${java.util.UUID.randomUUID().toString().lowercase()}"

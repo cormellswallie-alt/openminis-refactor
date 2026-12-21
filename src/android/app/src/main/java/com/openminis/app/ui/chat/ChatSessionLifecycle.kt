@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.openminis.app.browser.BrowserTabPool
+import com.openminis.app.data.ContextSizeMeter
 import com.openminis.app.data.db.MessageEntity
 import androidx.compose.material.icons.outlined.Build
 import com.openminis.app.logging.AppLogger
@@ -18,6 +19,7 @@ import com.openminis.app.sandbox.ExecutionCoordinator
 import com.openminis.app.service.SessionActivityTracker
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -355,7 +357,9 @@ internal fun ChatViewModel.loadSession() {
         com.openminis.app.diagnostics.PerfLongCtx.step(sessionId, "loadSession.skipped", "reason=safeMode")
         return
     }
-    viewModelScope.launch {
+    if (runState.clearing) return
+    runState.restoreJob?.cancel()
+    runState.restoreJob = viewModelScope.launch {
         val tHangDiagStart = System.currentTimeMillis()
         println("[T-HANG-DIAG] loadSession ENTER session=$sessionId isDraft=$isDraft")
         com.openminis.app.diagnostics.PerfLongCtx.step(sessionId, "loadSession.enter", "isDraft=$isDraft")
@@ -377,15 +381,14 @@ internal fun ChatViewModel.loadSession() {
             logSessionMessageShapeAsync(loaded.messages)
 
             // [T-android-revert-history-duplication] Replace rather than append so reloads are idempotent.
-            agentHistory.clear()
-            agentHistory.addAll(loaded.llmHistory)
-            restoreContextMeterAndUsage()
+            historyStore.replaceAll(loaded.llmHistory)
             println("[T-HANG-DIAG] agentHistory rebuilt session=$sessionId tookMs=${System.currentTimeMillis() - tHangDiagAfterTransform}")
 
             restoreCompactMarkerAndMessages(loaded)
+            restoreContextMeterAndUsage()
             detectInterruptedSessionTail()
         } finally {
-            runState.sessionLoaded.value = true
+            if (!runState.clearing && coroutineContext[kotlinx.coroutines.Job]?.isActive == true) runState.sessionLoaded.value = true
             val totalMs = System.currentTimeMillis() - tHangDiagStart
             println("[T-HANG-DIAG] loadSession EXIT session=$sessionId totalMs=$totalMs")
             com.openminis.app.diagnostics.PerfLongCtx.step(sessionId, "loadSession.exit", "totalMs=$totalMs")
@@ -535,15 +538,33 @@ private fun ChatViewModel.logSessionMessageShapeAsync(messages: List<com.openmin
 }
 
 private suspend fun ChatViewModel.restoreContextMeterAndUsage() {
-    runCatching {
-        contextState.contextMeter.seed(activeSessionId, chatRepository.sessionTokenUsages(activeSessionId))
+    // Keep Markdown, file I/O, usage JSON decoding and full history tokenization off Main.
+    val sid = activeSessionId
+    val modelId = modelState.currentModel?.id
+    val marker = contextState.cachedLatestMarker
+    val summary = contextState.compactSummary.value
+    val prepared = withContext(Dispatchers.IO) {
+        val samples = runCatching { chatRepository.sessionTokenUsages(sid) }.getOrDefault(emptyList())
+        val calibration = ContextSizeMeter.replayCalibration(samples.mapNotNull(ContextSizeMeter::calibrationSample))
+        val fixed = if (calibration.fixedTokens <= 0 && contextState.contextMeter.fixedTokens <= 0) {
+            runCatching { ContextSizeMeter.estimateFixedTokens(buildSystemPrompt(), agentTools) }.getOrDefault(0)
+        } else 0
+        val history = historyStore.snapshot()
+        val tokens = com.openminis.app.data.ModelTokenMeter.history(history, modelId)
+        Triple(calibration, fixed, tokens)
     }
-    withContext(Dispatchers.Main) {
+    if (runState.clearing || sid != activeSessionId) return
+    contextState.contextMeter.seedFromCalibration(sid, prepared.first)
+    if (contextState.contextMeter.fixedTokens <= 0) contextState.contextMeter.fixedTokens = prepared.second
+    withContext(Dispatchers.Main.immediate) {
         contextState.setContextUsageHint(null)
-        runCatching { publishMeasuredContextUsage() }
-        contextState.pendingRevertLogMarker?.let { marker ->
+        val measured = ContextSizeMeter.calibrated(
+            prepared.third + contextState.contextMeter.fixedTokens, contextState.contextMeter.ratioFor(modelId),
+        )
+        contextState.setLastTurnContextTokens(measured)
+        contextState.pendingRevertLogMarker?.let { markerId ->
             contextState.pendingRevertLogMarker = null
-            AppLogger.info(TAG, "[CtxMeter] reverted marker=$marker measured=${runCatching { measureOutboundContextTokens() }.getOrDefault(-1)}")
+            AppLogger.info(TAG, "[CtxMeter] reverted marker=$markerId measured=$measured")
         }
         val restored = ContextUsage.from(
             usedTokens = contextState.lastTurnContextTokens.value,
@@ -849,55 +870,49 @@ private fun ChatViewModel.detectInterruptedSessionTail() {
     }
 
 internal fun ChatViewModel.clearChatImpl() {
-        if (runState.isStreaming.value) cancelStream()
-        val sid = activeSessionId
-        // T-streaming-side-channel: ensure no stale stream delta survives a
-        // session wipe; the messages list is about to be cleared, so any
-        // pending key would be orphaned.
-        // [T-android-stream-flush-review] also cancel pending trailing flushes
-        // so none re-adds an orphan side-channel entry after the wipe.
-        clearAllStreamOverlays()
-        // Memory state — match iOS clearChat() field list one-for-one.
-        _messages.value = emptyList()
-        agentHistory.clear()
-        runState.setError(null)
-        contextState.cachedLatestMarker = null
-        toolLoopDetector.reset()
-        runState.setCanResume(false)
-        overlaysStore.clearAttachments()
-        runState.clearPromptQueue()
-        runState.clearToolSteers()
-        runState.clearStepChecklist()
-        runState.clearGoals()
-        draftStore.clearShareInjectedFlag()
-        // T261: tool-detail sheet is per-session UI state — clear it so a
-        // newly cleared chat doesn't briefly flash a stale tool's sheet
-        // before the existence-guard catches up.
-        overlaysStore.closeToolDetail()
-        // Drop any browser tabs the agent spawned for this session, and
-        // delete the persisted tab snapshot so a future open starts clean.
-        // iOS calls BrowserTabPool.deletePersistedData(for:) +
-        // BrowserUseOffloadBridge.releasePool(forSession:); on Android the
-        // pool is per-VM (lazy), so releasing tabs here is sufficient.
-        // [T-android-browser-release-all-semantics] destroyAllTabs, not the
-        // old releaseAllTabs: that one only cleared `inUse` and left every
-        // WebView alive, so clearing a chat leaked tens of MB per tab for a
-        // session whose messages were already gone.
-        if (helperConfig == null) _browserTabPoolRef?.destroyAllTabs()
-        runCatching {
-            java.io.File(context.filesDir, "browser_tabs/$sid.json").delete()
-        }
-        // Persist: drop messages + compact markers. Files (workspace,
-        // attachments, offloads) intentionally retained.
-        viewModelScope.launch {
-            chatRepository.dao.deleteMessages(sid)
-            chatRepository.dao.deleteCompactMarkers(sid)
-            // GH#325 [] Refresh the row's `updated_at` and drop the now-false preview, in the one write that
-            // owns both columns.
-            chatRepository.dao.updateLastMessage(sid, null, System.currentTimeMillis())
-            Log.i(TAG, "clearChat: session=$sid wiped (files preserved)")
+    if (runState.clearing) return
+    runState.clearing = true
+    runState.sessionLoaded.value = false
+    if (runState.isStreaming.value) cancelStream()
+    runState.clearPromptQueue()
+    runState.clearToolSteers()
+    runState.setupJob?.cancel()
+    runState.restoreJob?.cancel()
+    runState.streamJob?.cancel()
+    draftStore.clearForChatReset()
+    overlaysStore.clearAttachments()
+    overlaysStore.closeToolDetail()
+    viewModelScope.launch {
+        // Even if the user leaves the page immediately, finish the requested deletion.
+        withContext(kotlinx.coroutines.NonCancellable) {
+            try {
+                compactionCoordinator.cancelAndJoin()
+                runState.setupJob?.join()
+                runState.restoreJob?.join()
+                runState.streamJob?.cancelAndJoin()
+                runState.cancellationWrite?.join()
+                val sid = activeSessionId
+                if (helperConfig == null) _browserTabPoolRef?.destroyAllTabs()
+                withContext(Dispatchers.IO) {
+                    chatRepository.dao.clearConversation(sid)
+                    runCatching { java.io.File(context.filesDir, "browser_tabs/$sid.json").delete() }
+                }
+                clearAllStreamOverlays()
+                _messages.value = emptyList()
+                historyStore.clear()
+                contextState.resetForChatClear()
+                runState.resetTurnState()
+                toolLoopDetector.reset()
+            } catch (e: Exception) {
+                Log.e(TAG, "Unable to clear chat", e)
+                runState.setError(e.message ?: "Unable to clear chat")
+            } finally {
+                runState.clearing = false
+                runState.sessionLoaded.value = true
+            }
         }
     }
+}
 
 internal fun ChatViewModel.cleanupIfEmptyOnExitImpl() {
         val sid = realSessionId

@@ -8,7 +8,7 @@ import androidx.core.app.NotificationCompat
 import com.openminis.app.MinisApp
 import com.openminis.app.debug.HeadlessChatRunner
 import com.openminis.app.logging.AppLogger
-import com.openminis.app.service.AgentForegroundService
+import com.openminis.app.service.SessionActivityTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -102,57 +102,43 @@ object ScheduledAgentRunner {
             return null
         }
 
-        // Kick the FGS so the agent loop survives Doze / screen-off. The
-        // existing service is idempotent and reused by chat UI; we pass a
-        // generic status string so it shows up in the ongoing notification.
-        AgentForegroundService.startService(
-            context = app,
-            sessionCount = 1,
-            toolStatus = "Scheduled: ${task.label.ifBlank { "task" }}",
-        )
+        SessionActivityTracker.beginScheduledRun()
+        var transferred = false
+        try {
+            // [T-scheduled-task-detail] One timestamp for this fire, written into
+            // its envelope and its run record so the two can be matched.
+            val firedAt = System.currentTimeMillis()
+            val sessionId = withContext(Dispatchers.IO) {
+                resolveSessionId(app, task)
+            } ?: return null
 
-        // [T-scheduled-task-detail] One timestamp for this fire, written into
-        // its envelope and its run record so the two can be matched.
-        val firedAt = System.currentTimeMillis()
-        val sessionId = withContext(Dispatchers.IO) {
-            resolveSessionId(app, task)
-        } ?: return null
+            AppLogger.info(
+                TAG,
+                "running task=${task.id} label=\"${task.label}\" " +
+                    "mode=${task.targetMode.encode()} session=$sessionId wait=$waitForCompletion",
+            )
 
-        AppLogger.info(
-            TAG,
-            "running task=${task.id} label=\"${task.label}\" " +
-                "mode=${task.targetMode.encode()} session=$sessionId wait=$waitForCompletion",
-        )
-
-        if (waitForCompletion) {
-            val result = dispatch(app, task, sessionId, wait = true, firedAt = firedAt)
-            val preview = (result.responseText ?: "").take(200).ifBlank { "(no response)" }
-            val ok = result.status != "Error" && result.status != "Timeout" && result.status != "Rejected"
-            ScheduledTaskManager(app).markFired(task.id, sessionId, preview, ok = ok, firedAt = firedAt)
-            postCompletionNotification(app, task, sessionId, preview)
-            // [T-android-scheduled-triggers] Tasks waiting on this one run
-            // once its whole schedule is over.
-            if (scheduledFire) ScheduledCompletionTriggers.onScheduledRunFinished(app, task.id, result.responseText)
+            suspend fun complete() {
+                val result = dispatch(app, task, sessionId, wait = true, firedAt = firedAt)
+                val preview = (result.responseText ?: "").take(200).ifBlank { "(no response)" }
+                val ok = result.status != "Error" && result.status != "Timeout" && result.status != "Rejected"
+                ScheduledTaskManager(app).markFired(task.id, sessionId, preview, ok = ok, firedAt = firedAt)
+                postCompletionNotification(app, task, sessionId, preview)
+                // [T-android-scheduled-triggers] Tasks waiting on this one run
+                // once its whole schedule is over.
+                if (scheduledFire) ScheduledCompletionTriggers.onScheduledRunFinished(app, task.id, result.responseText)
+            }
+            if (waitForCompletion) {
+                complete()
+            } else {
+                // Transfer ownership even if the background job is cancelled before dispatch.
+                bgScope.launch { complete() }.invokeOnCompletion { SessionActivityTracker.endScheduledRun() }
+                transferred = true
+            }
             return sessionId
+        } finally {
+            if (!transferred) SessionActivityTracker.endScheduledRun()
         }
-
-        // Fire-and-forget: the session is resolved and the FGS is up, so the
-        // task HAS started. Run the actual dispatch + completion entirely off
-        // the app scope (wait=true so we still mark-fired + notify when it
-        // finishes), and return the session id immediately so the UI can show
-        // "task started" without blocking on the agent loop. Leaving the editor
-        // can't cancel it because bgScope outlives the screen.
-        bgScope.launch {
-            val result = dispatch(app, task, sessionId, wait = true, firedAt = firedAt)
-            val preview = (result.responseText ?: "").take(200).ifBlank { "(no response)" }
-            val ok = result.status != "Error" && result.status != "Timeout" && result.status != "Rejected"
-            ScheduledTaskManager(app).markFired(task.id, sessionId, preview, ok = ok, firedAt = firedAt)
-            postCompletionNotification(app, task, sessionId, preview)
-            // [T-android-scheduled-triggers] Tasks waiting on this one run
-            // once its whole schedule is over.
-            if (scheduledFire) ScheduledCompletionTriggers.onScheduledRunFinished(app, task.id, result.responseText)
-        }
-        return sessionId
     }
 
     /**

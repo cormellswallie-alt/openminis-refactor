@@ -36,23 +36,6 @@ import kotlinx.coroutines.launch
 class AgentForegroundService : Service() {
 
     companion object {
-        /**
-         * [T-STALL-DIAG] How many times onStartCommand has run in THIS process.
-         * A START_STICKY revival lands in a fresh process, so a value of 1 with
-         * `revival=true` proves the system re-created the service after the
-         * process died — distinguishing that from an ordinary in-process
-         * restart (which would show an increasing count).
-         */
-        private val onStartCommandCalls = java.util.concurrent.atomic.AtomicInteger(0)
-
-        /**
-         * [T-STALL-DIAG] Process-start reference so every diagnostic line can
-         * report how long THIS process has been alive. Pairs with the pid to
-         * tell "same dirty process the user failed to kill" apart from "clean
-         * cold start" when comparing against `adb shell ps`.
-         */
-        private val processStartElapsedMs = android.os.SystemClock.elapsedRealtime()
-
         private const val TAG = "AgentForegroundService"
         private const val CHANNEL_ID = "agent_status"
         private const val CHANNEL_NAME = "Agent Status"
@@ -103,8 +86,6 @@ class AgentForegroundService : Service() {
          */
         private const val COMPLETION_LINGER_TIMEOUT_MS = 5 * 60 * 1000L
 
-        private const val EXTRA_SESSION_COUNT = "session_count"
-        private const val EXTRA_TOOL_STATUS = "tool_status"
         // [T-android-live-update-chip] Chip timer refresh period.
         private const val CHIP_TICK_MS = 1_000L
 
@@ -115,30 +96,38 @@ class AgentForegroundService : Service() {
         private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
         private const val ACTION_STOP = "com.openminis.app.STOP_AGENT_SERVICE"
 
-        /**
-         * Starts or updates the foreground service with current status.
-         */
-        fun startService(context: Context, sessionCount: Int, toolStatus: String) {
-            val intent = Intent(context, AgentForegroundService::class.java).apply {
-                putExtra(EXTRA_SESSION_COUNT, sessionCount)
-                putExtra(EXTRA_TOOL_STATUS, toolStatus)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
-        }
+        private val dispatch = ForegroundDispatch<AgentForegroundService>()
 
-        /**
-         * Stops the foreground service.
-         */
-        fun stopService(context: Context) {
-            val intent = Intent(context, AgentForegroundService::class.java)
-            context.stopService(intent)
+        internal fun reconcile(context: Context) {
+            dispatch.reconcile(
+                wanted = SessionActivityTracker.shouldRunServiceNow(),
+                start = {
+                    val intent = Intent(context, AgentForegroundService::class.java)
+                    try {
+                        // A visible chat already has foreground execution privileges. Do not
+                        // impose an FGS startup deadline on first composition/session restore.
+                        if ((context as? MinisApp)?.isAppForeground() == true) {
+                            context.startService(intent) != null
+                        } else {
+                            context.startForegroundService(intent) != null
+                        }
+                    } catch (e: IllegalStateException) {
+                        Log.w(TAG, "Service start disallowed in current app state", e)
+                        false
+                    } catch (e: SecurityException) {
+                        Log.w(TAG, "Service start denied", e)
+                        false
+                    }
+                },
+                refresh = { it.updateStatus() },
+                stop = { it.finishService() },
+            )
         }
     }
 
+    private var promoted = false
+    private var observersStarted = false
+    private var lastStartId = 0
     private var startTimeMs: Long = 0L
     /**
      * Partial wake lock acquired while the foreground service is alive.
@@ -186,215 +175,75 @@ class AgentForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        // Safe-mode bail-out. When CrashFrequencyDetector tripped in
-        // MinisApp.onCreate, the Application skipped its lateinit init
-        // for repositories — but a sticky FG service that was running
-        // pre-crash will still be re-created by the system on the next
-        // process spawn. Reading MinisApp.backgroundSettingsRepository
-        // from ToolOverlayController.<init> here would throw
-        // UninitializedPropertyAccessException and write a second crash
-        // log, which is exactly the "detection logic recursively
-        // crashing" pattern. Skip the overlay observer and let
-        // onStartCommand satisfy the FG-deadline + stopSelf.
-        if (com.openminis.app.crash.CrashFrequencyDetector.isSafeMode()) {
-            Log.w(TAG, "safe-mode ON — skipping overlay/wake-lock bring-up")
-            createNotificationChannel()
-            return
-        }
-        createNotificationChannel()
         startTimeMs = SystemClock.elapsedRealtime()
-        acquireWakeLock()
-        startOverlayObserver()
-        Log.d(TAG, "Service created")
+        // Promote before tracker locks, logging, wake locks, overlays or rich notification work.
+        promoted = promoteImmediately()
+    }
+
+    private fun promoteImmediately(): Boolean = try {
+        createNotificationChannel()
+        val initial = Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle(getString(R.string.bg_service_notification_title))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(NOTIFICATION_ID, initial)
+        }
+        true
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Foreground promotion rejected", e)
+        false
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // [T-STALL-DIAG] Revival probe. `intent == null` means the SYSTEM
-        // re-created this service under START_STICKY after the process died —
-        // the suspected "dirty shell" path behind "killing the app doesn't
-        // help". Log the call ordinal, whether this is a revival, and the
-        // in-memory tracker state, which is what a revived process CANNOT have
-        // restored (SessionActivityTracker is a plain object + StateFlow).
-        //
-        // Reading `activeSessions` empty on a revival is the smoking gun: the
-        // service is being kept alive for streams that no longer exist.
-        val call = onStartCommandCalls.incrementAndGet()
-        val active = SessionActivityTracker.activeSessions.value
-        println(
-            "[T-STALL-DIAG] FGS onStartCommand#$call pid=${android.os.Process.myPid()} " +
-                "revival=${intent == null} flags=$flags startId=$startId " +
-                "activeSessions=${active.size}[${active.joinToString(",")}] " +
-                "processAliveMs=${android.os.SystemClock.elapsedRealtime() - processStartElapsedMs} " +
-                "slots=${SessionConcurrencyManager.diagSnapshot()}",
-        )
-        // Safe-mode: system restarted us under START_STICKY (intent==null)
-        // after a crash. Satisfy the 5-second startForeground deadline
-        // with a stub notification, then unwind. The crash share dialog
-        // owns the UX from here; running a background service in this
-        // state would re-trip the lateinit access that brought us down.
-        if (com.openminis.app.crash.CrashFrequencyDetector.isSafeMode()) {
-            try {
-                val stub = androidx.core.app.NotificationCompat.Builder(this, CHANNEL_ID)
-                    .setContentTitle("Minis")
-                    .setSmallIcon(android.R.drawable.stat_sys_warning)
-                    .setOngoing(false)
-                    .build()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        stub,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, stub)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                } else {
-                    @Suppress("DEPRECATION")
-                    stopForeground(true)
-                }
-            } catch (t: Throwable) {
-                Log.w(TAG, "safe-mode stub startForeground failed: ${t.message}")
-            }
-            stopSelf()
+        lastStartId = startId
+        if (!promoted) {
+            dispatch.failed()
+            stopSelfResult(startId)
             return START_NOT_STICKY
         }
-        // [T-android-fgs-start-after-stop] GH#329 backstop.
-        //
-        // The tracker now refuses to dispatch a start once the stop has been
-        // decided (SessionActivityTracker.serviceLock), which removes the race
-        // at its source. This is the second line of defence, for a start that
-        // reaches us anyway — a queued Intent the system had already accepted
-        // before the stop landed, or a future caller that bypasses the tracker.
-        //
-        // Android's rule is absolute: an instance created by
-        // startForegroundService() MUST call startForeground() within ~5s or the
-        // system kills the PROCESS with
-        // ForegroundServiceDidNotStartInTimeException. "There is nothing to do"
-        // is not an exemption — returning or calling stopSelf() without ever
-        // promoting is precisely what trips it. So satisfy the contract first,
-        // then unwind.
-        //
-        // The notification is removed in the same breath via
-        // STOP_FOREGROUND_REMOVE, so the user sees nothing: the promote/demote
-        // pair completes within one main-thread message, well under the frame
-        // the shade would need to draw it. This is the pattern Android's own
-        // docs prescribe for "started, but no longer needed".
-        if (intent != null && intent.action != ACTION_STOP && !SessionActivityTracker.shouldRunServiceNow()) {
-            Log.d(TAG, "start with nothing to run — satisfying the FG contract, then stopping")
-            try {
-                val stub = buildNotification(0, "Idle")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        stub,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, stub)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                } else {
-                    @Suppress("DEPRECATION")
-                    stopForeground(true)
-                }
-            } catch (t: Throwable) {
-                // Never let the backstop itself be the thing that crashes: a
-                // failure here is strictly better than the process death it
-                // exists to prevent.
-                Log.w(TAG, "FG-contract stub failed: ${t.message}")
-            }
-            stopSelf()
+        dispatch.promoted(this)
+        val ready = (application as? MinisApp)?.subsystemsReady() == true &&
+            !com.openminis.app.crash.CrashFrequencyDetector.isSafeMode()
+        if (ready && intent?.action == ACTION_STOP) SessionActivityTracker.cancelAllActiveStreams()
+        if (!ready || intent?.action == ACTION_STOP || !SessionActivityTracker.shouldRunServiceNow()) {
+            finishService()
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_STOP) {
-            // T50: the notification's Stop action — also cancel every
-            // running agent loop. Without this, stopSelf() alone leaves
-            // streamJobs running until the OS reclaims the process; the
-            // user taps Stop and sees the notification go away but tools
-            // keep firing in the background. SessionActivityTracker holds
-            // the per-session cancel callbacks registered by each VM at
-            // streamJob start.
-            SessionActivityTracker.cancelAllActiveStreams()
-            stopSelf()
-            return START_NOT_STICKY
+        if (!observersStarted) {
+            observersStarted = true
+            acquireWakeLock()
+            startOverlayObserver()
         }
+        updateStatus()
+        // All tracked work is in-process. A null-intent resurrection cannot recover a stream.
+        return START_NOT_STICKY
+    }
 
-        val sessionCount = intent?.getIntExtra(EXTRA_SESSION_COUNT, 0) ?: 0
-        val toolStatus = intent?.getStringExtra(EXTRA_TOOL_STATUS) ?: "Idle"
-
-        val notification = buildNotification(sessionCount, toolStatus)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+    private fun updateStatus() {
+        refreshOngoingNotification()
         ensureChipTicker()
+    }
 
-        return START_STICKY
+    private fun finishService() {
+        dispatch.detached(this)
+        // Do not stop a newer command that Android has accepted but has not delivered yet.
+        if (stopSelfResult(lastStartId)) {
+            promoted = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    /**
-     * Swipe-from-recents handler. Default Service behaviour on some OEM
-     * builds is to silently end the service when the task is removed
-     * even if it's a foreground service — we lose the streamJob, the
-     * notification disappears, and the user thinks "Stop" was tapped.
-     *
-     * Re-anchor the service to its own intent and call startForeground
-     * again. AOSP keeps it alive across task removal as long as at least
-     * one active session is registered; if zero sessions remain (the
-     * task removal raced a natural completion), [stopSelf] cleans up.
-     */
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        // [T-STALL-DIAG] Record the FULL keep-alive decision. The branch taken
-        // here decides whether a swipe-away leaves a service behind that the
-        // system will later revive with START_STICKY.
-        val activeAtRemoval = SessionActivityTracker.activeSessions.value
-        println(
-            "[T-STALL-DIAG] FGS onTaskRemoved pid=${android.os.Process.myPid()} " +
-                "activeSessions=${activeAtRemoval.size}[${activeAtRemoval.joinToString(",")}] " +
-                "decision=${if (activeAtRemoval.isEmpty()) "stopSelf" else "KEEP-ALIVE"} " +
-                "slots=${SessionConcurrencyManager.diagSnapshot()}",
-        )
-        // T166: swiping from recents kills the Activity but the FG
-        // service should survive iff a stream is still running. Pure
-        // presence (user was reading a chat, then swiped away) is no
-        // longer a reason to keep alive — they explicitly dismissed
-        // the app, so clear presence here and re-evaluate.
         SessionActivityTracker.clearPresence()
-        if (SessionActivityTracker.activeSessions.value.isEmpty()) {
-            Log.d(TAG, "onTaskRemoved with no active sessions, stopping self")
-            stopSelf()
-            return
-        }
-        Log.d(TAG, "onTaskRemoved with ${SessionActivityTracker.activeSessions.value.size} active session(s) — keeping service alive")
-        // Re-issue the foreground notification with current state so the
-        // OS sees us as a "live" foreground service after the task tear-
-        // down. Without this, OEM ROMs sometimes downgrade us to a plain
-        // background service and reclaim within ~60 s.
-        val notification = buildNotification(
-            SessionActivityTracker.activeSessions.value.size,
-            SessionActivityTracker.currentToolStatus.value,
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        reconcile(applicationContext)
     }
 
     // [T-android-overlay-landscape-width-rotation-drift] A Service receives
@@ -409,6 +258,8 @@ class AgentForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        dispatch.detached(this)
+        promoted = false
         releaseWakeLock()
         try {
             overlayController?.hide()
@@ -894,10 +745,11 @@ class AgentForegroundService : Service() {
     }
 
     private fun refreshOngoingNotification() {
+        if (!promoted) return
         try {
             val notification = buildNotification(
-                SessionActivityTracker.activeSessions.value.size,
-                SessionActivityTracker.currentToolStatus.value,
+                SessionActivityTracker.sessionCountForNotification(),
+                SessionActivityTracker.statusForNotification(),
             )
             getSystemService(NotificationManager::class.java)
                 ?.notify(NOTIFICATION_ID, notification)
@@ -963,8 +815,7 @@ class AgentForegroundService : Service() {
                 setShowBadge(true)
             }
             val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
-            manager.createNotificationChannel(nudgeChannel)
+            manager.createNotificationChannels(listOf(channel, nudgeChannel))
         }
     }
 

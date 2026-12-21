@@ -466,10 +466,14 @@ class MinisApp : Application(), ImageLoaderFactory {
             NativeOffloadServer.register("minis-debug", com.openminis.app.sandbox.offload.DebugOffloadHandler(this))
         }
 
-        try {
-            NativeOffloadServer.start(RootfsManager.getInstance(this).rootfsDir, packageName)
-        } catch (e: Exception) {
-            AppLogger.error("NativeOffloadServer", "start failed — continuing without shell offload: ${e.message}")
+        // Binding retries can sleep for 1.55 s. PRoot also ensures startup under the
+        // same lock before first use, with the same per-package socket name.
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                NativeOffloadServer.start(RootfsManager.getInstance(this@MinisApp).rootfsDir, packageName)
+            } catch (e: Exception) {
+                AppLogger.error("NativeOffloadServer", "start failed — continuing without shell offload: ${e.message}")
+            }
         }
     }
 
